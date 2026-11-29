@@ -255,11 +255,12 @@ end="$(cd "$R" && export SCV_TODAY=2026-11-13 && printf '%s' '오타 고쳐라' 
 if [[ "$rc" == 2 && "$crit" == 0 ]] && grep -q '^FAST_REMOVED: ' <<<"$err" && grep -qx 'TURN_PLAN: block' <<<"$end" && grep -q '진행 중 계획이 없다' <<<"$end"; then ok "T13 빠른 길 선언 → exit 2, 기준 출력 0줄, 턴 끝 막힘"
 else bad "T13 rc=$rc crit=$crit err=$err end=$end"; fi
 
-# T14 — 빠른 길 안내가 남아 있지 않다 (선언 명령의 '없어졌다' 안내 한 곳만)
+# T14 — 옛 빠른 길(크기를 재지 않던 선언) 안내가 남아 있지 않다 (선언 명령의 '없어졌다' 안내 한 곳만). 0.107.0+ 작은 일의 한 줄 기록은
+# 다른 길이다 — 턴 끝 검사가 크기를 잰다(계획 20261129-wookiya1364-one-shot-loop, 시험 test-one-shot-loop.sh T7).
 left="$(grep -lE -- '--fast|SCV_FAST_PATH_LINE_THRESHOLD|[Ff]ast-path' "$CORE/template/scv/PROMOTE.md" "$CORE/template/scv/scv_settings.example.json" \
   "$CORE/scripts/lib/settings.sh" "$CORE/template/hooks/guard.sh" "$CORE"/protocols/*.md "$CORE"/contracts/*.md "$WORKSH" 2>/dev/null | sed "s#^$CORE/##" | tr '\n' ' ')"
 if [[ "$left" == "scripts/work.sh " ]] && grep -qF '## 1.6. No change without a plan' "$CORE/template/scv/PROMOTE.md" \
-   && grep -qF 'Two exceptions only: a release and a Core sync' "$CORE/template/scv/PROMOTE.md" && ! grep -q 'FAST_CRITERIA' "$WORKSH"; then ok "T14 빠른 길을 말하는 곳 1 (없어졌다는 안내)"
+   && grep -qF 'A small change is one line' "$CORE/template/scv/PROMOTE.md" && ! grep -q 'FAST_CRITERIA' "$WORKSH"; then ok "T14 빠른 길을 말하는 곳 1 (없어졌다는 안내)"
 else bad "T14 남은 곳: $left"; fi
 
 # T15 — 계획 없이 해도 되는 예외는 릴리스 · 동기화뿐

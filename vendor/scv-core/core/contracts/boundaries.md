@@ -12,6 +12,8 @@
 
 1. **범위 밖 파일** — 계획의 범위(`scope:` 또는 Suggested path 가 자연히 정하는 범위) 밖의 파일을 지우거나 옮기지 않는다.
    고치는 것은 먼저 사용자에게 묻고 답을 받은 뒤에만 한다(codegen 의 범위 경고가 그 질문이다).
+   범위 안에서는 반대다(0.107.0+): 이번 계획의 변경으로 부르는 곳이 없어진 코드와 그 시험 · 사전 항목은 묻지 않고 그 단계에서 지운다 —
+   남겨 두면 계획을 끝낼 수 없다(work 9b 의 끝내는 문, `scripts/dead-code.sh`). 전부터 안 쓰이던 코드는 이 예외가 아니다: 목록으로 보일 뿐 지우지 않는다.
 2. **보관된 TESTS.md 본문** — 보관 폴더의 TESTS.md 는 고쳐 쓰지 않는다. 폐기(obsolete) 표시는 그 폴더 PLAN.md
    프런트매터의 세 필드로만 한다: `status: obsolete` · `obsoleted_at` · `obsoleted_by`.
 3. **ARCHIVED_AT.md 와 보관 폴더의 나머지** — 보관 기록은 불변이다. supersede 전파(work 9c · regression 삭감)도

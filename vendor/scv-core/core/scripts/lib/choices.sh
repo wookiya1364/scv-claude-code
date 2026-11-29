@@ -11,15 +11,28 @@
 # 꺾쇠 글자는 쓰지 않는다 — 순수성 검사가 리다이렉션으로 본다(인용 표시는 \x3e 로 만든다).
 
 # @pure
-# 역할: 묻기 모드 설정 값을 all · ends 로 가른다 — ends(대소문자 무관)만 ends, 없거나 다른 값은 all(기본, 지금과 같음)
+# 역할: 묻기 모드 설정 값을 all · ends 로 가른다 — every(대소문자 무관)만 all(결정마다 묻기), 없거나 다른 값은 ends(기본: 처음과 끝만 묻기)
 # 종류: 판정/ask
+# 예: "every" → "all"
+# 예: " Every " → "all"
+# 예: "" → "ends"
 # 예: "ends" → "ends"
-# 예: " ENDS " → "ends"
-# 예: "" → "all"
-# 예: "start" → "all"
+# 예: "all" → "ends"
+# 0.107.0+ 기본이 ends 다(계획 20261129-wookiya1364-one-shot-loop). 0.97 ~ 0.106 은 기본값 all 을 설정 파일에 자동으로 적었으므로
+# all 은 '고른 값'인지 '적힌 기본값'인지 가릴 수 없다 — 그래서 기본과 같이 읽고, 결정마다 묻기는 새 값 every 로 고른다.
 scv_ask_mode() {
   local v="${1:-}"; v="${v//[[:space:]\"\']/}"
-  case "$v" in [Ee][Nn][Dd][Ss]) printf 'ends' ;; *) printf 'all' ;; esac
+  case "$v" in [Ee][Vv][Ee][Rr][Yy]) printf 'all' ;; *) printf 'ends' ;; esac
+}
+
+# @pure
+# 역할: 묻기 모드(all · ends)를 설정 파일에 적을 값으로 바꾼다 — all 은 every, 그 밖은 ends
+# 종류: 변환/ask
+# 예: "all" → "every"
+# 예: "ends" → "ends"
+# 예: "" → "ends"
+scv_ask_mode_value() {
+  case "${1:-}" in all) printf 'every' ;; *) printf 'ends' ;; esac
 }
 
 # @pure
@@ -40,6 +53,33 @@ scv_ask_policy() {
 }
 
 # @pure
+# 역할: 일하는 중에 나온 질문 도구 호출을 거절할지 정한다 — 처음과 끝만 묻는 방식에서, 이번 요청이 이미 파일을 바꿨고 아직 거절한 적이 없을 때만 거절
+# 종류: 판정/ask
+# 예: ends 3 0 → "deny"
+# 예: ends 3 1 → "allow"
+# 예: ends 0 0 → "allow"
+# 예: all 3 0 → "allow"
+# 예: ends x 0 → "allow"
+# <all|ends> <이번 요청이 바꾼 파일 수> <이미 거절했나 0|1> → deny | allow. 파일을 바꾸기 전의 질문은 처음의 요구 묻기다. 한 번 거절된 뒤
+# 다시 보낸 질문은 끝 검증이나 되돌릴 수 없는 일로 보고 통과시킨다 — 그 길을 막지 않는다(계획 20261129-wookiya1364-one-shot-loop).
+scv_ask_midwork() {
+  local mode="${1:-all}" n="${2:-0}" denied="${3:-0}"
+  [[ "$mode" == "ends" && "$n" =~ ^[1-9][0-9]*$ && "$denied" != 1 ]] && { printf 'deny'; return 0; }
+  printf 'allow'
+}
+
+# @pure
+# 역할: 일하는 중의 질문을 거절하는 이유 한 줄을 만든다(도구 이름이 비면 빈 값)
+# 종류: 조립/ask
+# 예: "" → ""
+# 예: "AskTool" → "[SCV 묻기] 일하는 중의 질문이다 — 이 프로젝트는 처음(요구)과 끝(검증), 되돌릴 수 없는 일만 묻는다. 이 결정은 추천(가장 작은 변경으로 요청을 채우는 쪽)대로 하고 계속 일한 뒤, 끝 보고의 '제가 대신 정한 것'에 적어라. 끝 검증이거나 되돌릴 수 없는 일(PR · push · 새 판 · 삭제)이면 같은 질문을 AskTool 로 다시 보내라 — 두 번째는 통과한다."
+scv_ask_midwork_reason() {
+  local tool="${1:-}"
+  [[ -n "$tool" ]] || return 0
+  printf '%s' "[SCV 묻기] 일하는 중의 질문이다 — 이 프로젝트는 처음(요구)과 끝(검증), 되돌릴 수 없는 일만 묻는다. 이 결정은 추천(가장 작은 변경으로 요청을 채우는 쪽)대로 하고 계속 일한 뒤, 끝 보고의 '제가 대신 정한 것'에 적어라. 끝 검증이거나 되돌릴 수 없는 일(PR · push · 새 판 · 삭제)이면 같은 질문을 $tool 로 다시 보내라 — 두 번째는 통과한다."
+}
+
+# @pure
 # 역할: 지금 묻기 모드와 명령 인자로 바꿀 모드를 고른다 — 인자가 ends · all 이면 그 값, 비었으면 뒤집기, 그 밖은 빈 값(잘못된 인자)
 # 종류: 판정/ask
 # 예: all "" → "ends"
@@ -47,9 +87,10 @@ scv_ask_policy() {
 # 예: ends all → "all"
 # 예: all ENDS → "ends"
 # 예: all "maybe" → ""
+# 첫 인자는 이미 가른 모드(all · ends)다 — 설정 값이 아니다.
 scv_ask_mode_next() {
-  local cur arg="${2:-}"
-  cur="$(scv_ask_mode "${1:-}")"; arg="${arg//[[:space:]]/}"
+  local cur="${1:-}" arg="${2:-}"
+  [[ "$cur" == "all" ]] || cur="ends"; arg="${arg//[[:space:]]/}"
   case "$arg" in
     "") [[ "$cur" == "ends" ]] && printf 'all' || printf 'ends' ;;
     [Ee][Nn][Dd][Ss]) printf 'ends' ;;

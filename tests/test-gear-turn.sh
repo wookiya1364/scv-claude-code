@@ -7,6 +7,8 @@
 # T6 턴 끝은 막지도 알리지도 않고, 실행기가 저널에 한 줄을 남긴다.
 set -euo pipefail
 unset SCV_STOP_MODE SCV_GEARS_DIR SCV_JOURNAL_DIR SCV_GEAR_STATE_DIR 2>/dev/null || true
+export SCV_ASK_MODE=every   # 0.107.0+ 기본은 처음과 끝만 묻기다 — 이 시험은 결정마다 묻는 방식의 동작을 본다(기본 방식: test-one-shot-loop.sh)
+export SCV_LIGHT_TURN=off    # 0.107.0+ 이 시험의 '보통 턴'은 물음표로 끝나는 글이다 — 가벼운 턴으로 갈리지 않게 끈다(가벼운 턴: test-one-shot-loop.sh T8)
 
 CORE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GUARD="$CORE/template/hooks/guard.sh"; PROMPT_HOOK="$CORE/template/hooks/on-user-prompt.sh"

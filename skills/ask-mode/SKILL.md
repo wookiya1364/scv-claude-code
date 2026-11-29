@@ -19,11 +19,12 @@ inside the block.
 
 Switch when SCV asks the person (0.97.0+). Two modes:
 
-- **all** (default) — decisions are asked where they come up, as before.
-- **ends** — ask only at the start (requirements, the plan outline), at the end (verification shown
-  as video or e2e evidence) and before an act that cannot be undone (deploy, delete, sending
-  something out). Every other decision takes the recommended option and is listed in the end report
-  under the decisions made on the person's behalf. Rule body: `contracts/choices.md`.
+- **ends** (default since 0.107.0) — ask once at the start (requirements, the plan outline) and once at
+  the end (the result to verify, with every act that reaches outside or cannot be undone). Every other
+  decision takes the recommended option and is listed in the end report under the decisions made on
+  the person's behalf. Rule body: `contracts/choices.md`.
+- **all** — decisions are asked where they come up, as before 0.107.0. The settings file holds this
+  mode as `every`; the `all` that earlier versions wrote there as their default reads as `ends`.
 
 `ask-mode` takes one optional argument: `ends` or `all`. With no argument it flips the value in
 the settings file (`all` → `ends`, `ends` → `all`).

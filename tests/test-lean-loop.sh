@@ -106,22 +106,22 @@ if [[ "$got" == "$want" && "$all" == ask ]] && grep -qF '[SCV choices · ends]' 
   ok "T5 개요 · 끝 검증 · 되돌릴 수 없는 일은 묻기, 중간 · 첫 실행 · 보관은 추천대로 · 설정 파일과 환경 변수 모두 안내 줄이 바뀜"
 else bad "T5 판정=[$got] all=[$all] 파일=$(grep -c 'choices · ends' <<<"$Of") 환경=$(grep -c 'choices · ends' <<<"$Oe")"; fi
 
-# ---------- T6 — 기본값(설정 없음 · all · off)은 출력이 같다 ----------
+# ---------- T6 — 기본값(설정 없음 · 예전 기본값 all · off)은 출력이 같다 — 0.107.0+ 기본은 처음과 끝만 묻기 ----------
 P1="$(mkproj t6a)"; P2="$(mkproj t6b '{"SCV_LANG":"korean","SCV_ASK_MODE":"all","SCV_LEAN_LOOP":"off"}')"
 A="$(hook "$P1" | sed "s#$P1#<P>#g")"; B="$(hook "$P2" | sed "s#$P2#<P>#g")"
-if [[ "$A" == "$B" ]] && grep -qF '이 턴의 첫 행동' <<<"$A" && grep -qF '[SCV choices] Ask decisions with PickTool' <<<"$A" \
-   && ! grep -qF '가벼운 루프' <<<"$A"; then ok "T6 설정 없음 = all · off (바이트 같음), 예전 지시 · 선택 줄 그대로"
+if [[ "$A" == "$B" ]] && grep -qF '이 턴의 첫 행동' <<<"$A" && grep -qF '[SCV choices · ends] Ask with PickTool' <<<"$A" \
+   && ! grep -qF '가벼운 루프' <<<"$A"; then ok "T6 설정 없음 = 예전 기본값 all · off (바이트 같음), 예전 지시 그대로 · 선택 줄은 처음과 끝만"
 else bad "T6 같음=$([[ "$A" == "$B" ]] && echo 예 || echo 아니오)"; diff <(printf '%s' "$A") <(printf '%s' "$B") | head -5 >&2; fi
 
 # ---------- T7 — ask-mode 명령: 인자 없으면 뒤집기 · ends/all 지정 · 환경 변수가 이기면 알림 · 잘못된 인자는 쓰지 않음 ----------
 AM="$CORE/scripts/ask-mode.sh"
 P="$(mkproj t7)"
 o1="$(cd "$P" && bash "$AM")"; o2="$(cd "$P" && bash "$AM")"; o3="$(cd "$P" && bash "$AM" ends)"
-o4="$(cd "$P" && SCV_ASK_MODE=all bash "$AM" all)"
+o4="$(cd "$P" && SCV_ASK_MODE=every bash "$AM" all)"
 ( cd "$P" && bash "$AM" maybe >/dev/null 2>&1 ); r5=$?
 v="$(jq -r '.SCV_ASK_MODE' "$P/scv/scv_settings.json")"; lang="$(jq -r '.SCV_LANG' "$P/scv/scv_settings.json")"
-if [[ "$o1" == *"ASK_MODE: all -> ends"* && "$o2" == *"ASK_MODE: ends -> all"* && "$o3" == *"ASK_MODE: all -> ends"* \
-   && "$o4" == *"ENV_VALUE: all"* && "$r5" == 2 && "$v" == all && "$lang" == korean ]]; then
+if [[ "$o1" == *"ASK_MODE: ends -> all"* && "$o2" == *"ASK_MODE: all -> ends"* && "$o3" == *"ASK_MODE: ends -> ends"* \
+   && "$o4" == *"ENV_VALUE: all"* && "$r5" == 2 && "$v" == every && "$lang" == korean ]]; then
   ok "T7 ask-mode 뒤집기 · 지정 · 환경 변수 알림 · 잘못된 인자 거절(exit 2), 다른 설정은 그대로"
 else bad "T7 [$o1] [$o2] [$o3] [$o4] r5=$r5 값=$v 언어=$lang"; fi
 
