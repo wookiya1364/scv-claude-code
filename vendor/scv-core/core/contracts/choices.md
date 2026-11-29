@@ -62,14 +62,35 @@ turns included:
 Information is not a decision. Tables that report — the solution table of the rewrite principle, result
 tables, the help item table — stay as text.
 
-## Ask only at the ends (`SCV_ASK_MODE=ends`, 0.97.0+)
+## Ask only at the ends (the default since 0.107.0; `SCV_ASK_MODE=ends`, 0.97.0+)
 
-Set in the settings file or as an environment variable; the default (`all`) changes nothing. With
-`ends`, a person is asked only at the start (requirements, the plan outline), at the end (verification
-shown as video or e2e evidence), and before an act that cannot be undone (deploy, delete, sending
-something out). Every other decision — mid-work choices, the first-run check, archiving — takes the
-recommended option, goes on, and is listed in the end report under the decisions made on the person's
-behalf. The per-turn line says so in this mode.
+A person does two things in a piece of work: says what is wanted at the start, and checks the result at
+the end. Everything between is the agent's. This is the default — a settings file with no value, or with
+`ends`, or with the `all` that 0.97–0.106 wrote there as their default, asks this way. `SCV_ASK_MODE=every`
+(settings file or environment) asks every decision where it comes up, as before 0.107.0.
+
+| Place | Asked? | How |
+|---|---|---|
+| Start — requirements, the plan outline, an input the work cannot go on without | yes | **one call**, before the first edit, carrying every open question (up to four per call). Ask only what changes the result; what the conversation or the repository answers is not asked |
+| End — the result to verify, and every act that reaches outside or cannot be undone (PR, push, release, deploy, deleting the person's data, sending something out) | yes | **one call**, when the work is ready to be checked. The archive follows the person's "it is right" |
+| Anything else — mid-work choices, the first-run check, each `Question:` block of a protocol that is not one of the two above, the questions a hook suggests (keeping a correction as a check, making a gear) | no | take the recommended option, go on, list it in the end report under the decisions made on the person's behalf |
+
+- **The plan is shown before it is built.** A confirmed requirement is not a confirmed plan. The outline — the goal,
+  what is left out, the steps, how the result will be checked — goes to the person before the plan's first file is
+  written, also when the requirements were confirmed earlier: with the open requirement questions when both are ready,
+  alone otherwise. After that yes the work runs to the end question.
+- **A mid-work question is refused once.** A choice-tool call made after the request has changed a file is
+  refused by the guard with this rule; the same question sent again passes, so the end question and an
+  irreversible act are never blocked (`contracts/guard.md`, Rule Q).
+- **A question from the person gets an answer, not a question.** "What is this value?" · "what are you
+  doing now?" is answered in text and the turn ends — never with the choice tool.
+- **The smallest way is always among the options, and it is the recommendation** unless it fails the
+  request: the way that meets what was asked with the least change. One real session offered three ways to
+  "make these numbers easier to read" and none of them was "divide them on the screen only".
+- **Nothing is added to the request.** Work the person did not ask for — a wider measurement, a neighbouring
+  fix, a refactor — is not done; it is named in the end report as not done, for the person to decide.
+
+The per-turn line says so in this mode.
 
 ## When the host names none
 

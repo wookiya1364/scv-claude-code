@@ -523,6 +523,49 @@ scv_mp_register_problems() {
 }
 
 # @pure
+# 역할: 등록 글의 '요청에 없는 일' 줄에서 보탠 일이 있는지 본다 — 비었거나 없음을 뜻하는 말이면 none, 그 밖은 added
+# 종류: 판정/gate
+# 예: "없음" → "none"
+# 예: "none" → "none"
+# 예: " - " → "none"
+# 예: "" → "none"
+# 예: "전 스테이지 승률을 다시 측정" → "added"
+# 0.107.0+ (계획 20261129-wookiya1364-one-shot-loop): 한 실제 세션에서 다시 쓴 요청에 요청에 없던 1시간짜리 측정이 들어갔고 등록이 그대로 받았다.
+# 하려던 일을 따로 적게 하고, 적힌 것이 있으면 등록을 거절한다 — 하지 말고 끝 보고에 '하지 않은 것'으로 적게.
+scv_mp_not_asked() {
+  local v="${1:-}"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v%.}"
+  case "$v" in ""|"-"|"없음"|"없다"|"none"|"None"|"NONE"|"nothing"|"n/a"|"N/A"|"なし") printf 'none' ;; *) printf 'added' ;; esac
+}
+
+# @pure
+# 역할: 등록 글의 검증 줄에서 예상 시간을 초로 읽는다 — 줄에 적힌 마지막 '수 + 단위'(초 · 분 · 시간 · s · m · h), 없으면 빈 값
+# 종류: 꺼내기/register
+# 예: "같은 판을 전후로 한 번씩 · 30초" → "30"
+# 예: "관련 시험 2분" → "120"
+# 예: "전체 측정 (약 1시간)" → "3600"
+# 예: "unit tests, 90s" → "90"
+# 예: "e2e 10m" → "600"
+# 예: "1분 30초" → "30"
+# 예: "시험을 돌린다" → ""
+# 여러 개가 적혀 있으면 마지막 것을 읽는다 — 가장 싼 확인 하나의 시간을 적는 줄이다. 단위 앞뒤의 공백 하나는 받는다.
+scv_mp_verify_seconds() {
+  local v="${1:-}" n u rest
+  local re='([0-9]+)[[:space:]]?(초|분|시간|seconds|second|secs|sec|minutes|minute|mins|min|hours|hour|hrs|hr|s|m|h)([^[:alnum:]]|$)'
+  rest="$v"; n=""; u=""
+  while [[ "$rest" =~ $re ]]; do
+    n="${BASH_REMATCH[1]}"; u="${BASH_REMATCH[2]}"
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+  done
+  [[ -n "$n" ]] || return 0
+  case "$u" in
+    초|seconds|second|secs|sec|s) printf '%s' "$((10#$n))" ;;
+    분|minutes|minute|mins|min|m) printf '%s' "$((10#$n * 60))" ;;
+    *) printf '%s' "$((10#$n * 3600))" ;;
+  esac
+}
+
+# @pure
 # 역할: 제출 텍스트에서 rewrite 행의 값(다시 쓴 요청)을 꺼낸다
 # 종류: 꺼내기
 # 예: $'a\tmsg\tv\nrewrite\t-\t다시 쓴 글' → "다시 쓴 글"
@@ -1158,7 +1201,7 @@ scv_mp_principle_reason() {
 # @pure
 # 역할: 매 턴 훅이 싣는 "가이드대로 다시 쓰기 · 등록" 지시 블록을 만든다(스위치 off · 토큰 없음이면 빈 값)
 # 종류: 조립
-# 예: on tok1 m-1 x.sh → $'[SCV 프롬프트] help 를 부른 뒤, 이 턴 메시지(짧아도)를 이 모델의 프롬프팅 가이드대로 다시 써 등록한 뒤 일하라 — 등록 전 파일 쓰기는 거절, 등록 · 인용 없는 종료는 차단. 선택 창 답 뒤 첫 편집 전에 다시 등록(범위 그대로면 register --keep).\n  요청에 없는 요구는 보태지 않는다. 빠진 것은 대화 · 저장소에서 채우고 출처를 밝힌다 → bash "x.sh" register --model "m-1" (stdin 두 줄: "scope | - | 이 턴에 바꿀 대상" + "rewrite | - | 다시 쓴 요청"; 파일을 안 바꾸는 턴은 scope 값을 \'변경 없음 — …\' 으로 시작) → 답 맨 위에 \'> **다시 쓴 요청**: …\' 전문 인용, 그 아래 굵은 주제 + 개조식 불릿(contracts/writing.md), 그것으로 일한다.\n'
+# 예: on tok1 m-1 x.sh → $'[SCV 프롬프트] help 를 부른 뒤, 이 턴 메시지(짧아도)를 이 모델의 프롬프팅 가이드대로 다시 써 등록한 뒤 일하라 — 등록 전 파일 쓰기는 거절, 등록 · 인용 없는 종료는 차단. 선택 창 답 뒤 첫 편집 전에 다시 등록(범위 그대로면 register --keep).\n  요청에 없는 요구는 보태지 않는다. 빠진 것은 대화 · 저장소에서 채우고 출처를 밝힌다 → bash "x.sh" register --model "m-1" (stdin 두 줄: "scope | - | 이 턴에 바꿀 대상" + "rewrite | - | 다시 쓴 요청"; 바꾸면 + "not_asked | - | 요청 밖" · "verify | - | 확인 · 시간"; 안 바꾸는 턴은 scope 값을 \'변경 없음 — …\' 으로 시작) → 답 맨 위에 \'> **다시 쓴 요청**: …\' 전문 인용, 그 아래 굵은 주제 + 개조식 불릿(contracts/writing.md), 그것으로 일한다.\n'
 # 예: off tok1 → ""
 # <스위치> <토큰> <모델 id 또는 ""> <스크립트 경로> [<세션 id>] → 매 턴 훅이 싣는 블록(스위치 off · 토큰 없음이면 빈 값).
 # 토큰은 싣지 않는다 — 같은 상태면 출력이 늘 같아야 한다(등록은 표 파일을 스스로 읽는다). 세션 id(v0.65.0+)는 등록 명령에 그대로
@@ -1170,7 +1213,7 @@ scv_mp_turn_block() {
   local ph='{지금 모델 id}' mid   # 기본값을 따로 둔다 — "${x:-{…\}}" 의 \} 를 bash 3.2 는 글자 그대로 남긴다(5 는 지운다)
   mid="${model:-$ph}"; [[ -n "$sess" ]] && s=" --session \"$sess\""
   printf '%s\n' "[SCV 프롬프트] help 를 부른 뒤, 이 턴 메시지(짧아도)를 이 모델의 프롬프팅 가이드대로 다시 써 등록한 뒤 일하라 — 등록 전 파일 쓰기는 거절, 등록 · 인용 없는 종료는 차단. 선택 창 답 뒤 첫 편집 전에 다시 등록(범위 그대로면 register --keep)."
-  printf '%s\n' "  요청에 없는 요구는 보태지 않는다. 빠진 것은 대화 · 저장소에서 채우고 출처를 밝힌다 → bash \"$cmd\" register --model \"$mid\"$s (stdin 두 줄: \"scope | - | 이 턴에 바꿀 대상\" + \"rewrite | - | 다시 쓴 요청\"; 파일을 안 바꾸는 턴은 scope 값을 '변경 없음 — …' 으로 시작) → 답 맨 위에 '$q **다시 쓴 요청**: …' 전문 인용, 그 아래 굵은 주제 + 개조식 불릿(contracts/writing.md), 그것으로 일한다."
+  printf '%s\n' "  요청에 없는 요구는 보태지 않는다. 빠진 것은 대화 · 저장소에서 채우고 출처를 밝힌다 → bash \"$cmd\" register --model \"$mid\"$s (stdin 두 줄: \"scope | - | 이 턴에 바꿀 대상\" + \"rewrite | - | 다시 쓴 요청\"; 바꾸면 + \"not_asked | - | 요청 밖\" · \"verify | - | 확인 · 시간\"; 안 바꾸는 턴은 scope 값을 '변경 없음 — …' 으로 시작) → 답 맨 위에 '$q **다시 쓴 요청**: …' 전문 인용, 그 아래 굵은 주제 + 개조식 불릿(contracts/writing.md), 그것으로 일한다."
   return 0
 }
 

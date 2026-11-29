@@ -250,6 +250,20 @@ if [[ "$_scv_kind" != "auto" ]]; then
     if [[ ! -L "$_scv_gtf" && ! -L "$_scv_tdir" ]] && mkdir -p "$_scv_tdir" 2>/dev/null; then printf '%s\n' "$_scv_gear" > "$_scv_gtf" 2>/dev/null || true; fi
   elif [[ -e "$_scv_gtf" || -L "$_scv_gtf" ]]; then rm -f "$_scv_gtf" 2>/dev/null || true
   fi
+  # 0.107.0+ — 가벼운 턴(계획 20261129-wookiya1364-one-shot-loop): 질문 · 진행 확인으로 보이는 사람 메시지는 도움말 지시 대신 한 줄만 받는다.
+  # 판정은 순수 함수(lib/light-turn.sh). 표시(.light-turn)는 턴 끝 훅이 읽어 등록 · 인용 · 도움말 먼저 알림을 요구하지 않는다.
+  # 기어 턴 · 자동 알림 턴은 가벼운 턴이 아니다. 끄기: 설정이나 환경 변수 SCV_LIGHT_TURN=off — 이 구간을 지운 훅과 출력이 같다.
+  _scv_light=""; _scv_ltf="$_scv_tdir/.light-turn"
+  if [[ -z "$_scv_gear" && "$_scv_kind" != "auto" && -n "$INPUT" && -f "$CORE_HOME/scripts/lib/light-turn.sh" ]] && command -v jq >/dev/null 2>&1 \
+     && [[ "$(printf '%s' "${SCV_LIGHT_TURN:-$(_scv_read SCV_LIGHT_TURN)}" | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" != off ]]; then
+    _scv_light="$( source "$CORE_HOME/scripts/lib/light-turn.sh" 2>/dev/null || exit 0
+      scv_light_turn "$(printf '%s' "$INPUT" | jq -r 'try (if (.prompt | type) == "string" then .prompt else "" end) catch ""' 2>/dev/null | head -c 1024)" 2>/dev/null )"
+    [[ "$_scv_light" == 1 ]] || _scv_light=""
+  fi
+  if [[ -n "$_scv_light" ]]; then
+    if [[ ! -L "$_scv_ltf" && ! -L "$_scv_tdir" ]] && mkdir -p "$_scv_tdir" 2>/dev/null; then : > "$_scv_ltf" 2>/dev/null || true; fi
+  elif [[ -e "$_scv_ltf" || -L "$_scv_ltf" ]]; then rm -f "$_scv_ltf" 2>/dev/null || true
+  fi
 fi
 # ---------- words ------------------------------------------------------------
 # 낱말 사전(계획 20261125-wookiya1364-words): 프로젝트에 사전(scv/words/WORDS.tsv)이 있으면 "이 말과 그 계열의 말 대신 이 말" 안내 묶음을
@@ -273,11 +287,13 @@ if [[ "$_scv_kind" != "auto" && -f "$_scv_tc_sh" ]] && command -v jq >/dev/null 
     # 끝 표시와 바꾼 파일 수를 읽는다. 설정 SCV_CORRECTION_CHECK=off 면 싣지 않는다.
     _scv_cclib="$CORE_HOME/scripts/lib/correction-check.sh"
     if [[ -f "$_scv_cclib" && "$(_scv_read SCV_CORRECTION_CHECK | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" != off ]] \
-       && source "$_scv_cclib" 2>/dev/null && declare -F scv_show_real_is_correction >/dev/null 2>&1; then
+       && source "$_scv_cclib" 2>/dev/null && source "$CORE_HOME/scripts/lib/choices.sh" 2>/dev/null \
+       && declare -F scv_show_real_is_correction >/dev/null 2>&1; then
       _scv_ccs="$_scv_tdir/.turn-plan"; _scv_cce=0; [[ -e "$_scv_ccs/ended" ]] && _scv_cce=1
       _scv_ccn="$(grep -c . "$_scv_ccs/changed" 2>/dev/null || true)"
       _scv_ccl="$(scv_correction_notice "$(scv_show_real_is_correction "$_scv_tcp")" "$_scv_cce" "${_scv_ccn:-0}" \
-        "$(_scv_read SCV_LANG | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" 2>/dev/null || true)"
+        "$(_scv_read SCV_LANG | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" \
+        "$(scv_ask_mode "${SCV_ASK_MODE:-$(_scv_read SCV_ASK_MODE)}")" 2>/dev/null || true)"
       [[ -n "$_scv_ccl" && -z "$_scv_gear" ]] && printf '%s\n' "$_scv_ccl"
     fi
     printf '%s' "$_scv_tcp" | bash "$_scv_tc_sh" start --dir "$_scv_tdir" >/dev/null 2>&1 || true
@@ -301,6 +317,15 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_routing >/dev/n
   # 값 안내는 훅이 미리 읽어 싣는다 — 모델이 값 안내 명령을 따로 부르는 한 번을 아낀다(재 본 값: 호출 4번 중 1번이 이 읽기였다).
   _scv_gask="$(bash "$_scv_core0/scripts/gear.sh" ask "$_scv_gear" 2>/dev/null | sed 1d | head -n 40 || true)"
   ( source "$_scv_core0/scripts/lib/gear.sh" 2>/dev/null && scv_gear_turn_text "$_scv_gear" "$_scv_core0/scripts/gear.sh" "${_scv_cg_tool:-}" "$_scv_gask" "${_scv_cg_un:-}" ) 2>/dev/null || true
+  printf '\n'
+ elif [[ -n "${_scv_light:-}" ]]; then
+  # 가벼운 턴 — 한 줄 안내만. 이번 턴 표는 그대로 쓰고(편집 전 등록 검사가 그 표를 본다) 도움말을 부른 것으로 표시한다.
+  if [[ -f "$_scv_mp_sh" ]]; then
+    bash "$_scv_mp_sh" prompt --session "$_scv_sid0" --transcript "$_scv_tr0" --no-principle >/dev/null 2>&1 || true
+    if [[ -n "$_scv_sid0" ]]; then bash "$_scv_mp_sh" helped --agent "" --session "$_scv_sid0" >/dev/null 2>&1 || true
+    else bash "$_scv_mp_sh" helped --agent "" >/dev/null 2>&1 || true; fi
+  fi
+  ( source "$CORE_HOME/scripts/lib/light-turn.sh" 2>/dev/null && scv_light_turn_line "$(_scv_read SCV_LANG | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" ) 2>/dev/null || true
   printf '\n'
  else   # 보통 턴 — 아래는 0.102.0 그대로(기어 턴 갈래를 이 가지 안에 둬, 가지의 if · elif 모양은 바뀌지 않는다)
   _scv_pre="$(scv_force_switch "$(_scv_read SCV_FORCE_HELP)")"
@@ -351,7 +376,7 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_routing >/dev/n
   if [[ -f "$_scv_core0/scripts/gear.sh" && -n "$INPUT" ]] && command -v jq >/dev/null 2>&1 \
      && [[ "$(_scv_read SCV_GEAR_DETECT | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" != off ]]; then
     printf '%s' "$INPUT" | jq -r 'try (if (.prompt | type) == "string" then .prompt else "" end) catch ""' 2>/dev/null \
-      | bash "$_scv_core0/scripts/gear.sh" detect --kind human 2>/dev/null || true
+      | bash "$_scv_core0/scripts/gear.sh" detect --kind human --ask "${SCV_ASK_MODE:-$(_scv_read SCV_ASK_MODE)}" 2>/dev/null || true
   fi
   [[ -n "${_scv_guide_first//[[:space:]]/}" ]] && printf '%s\n\n' "$_scv_guide_first"
   _scv_emit_delegate

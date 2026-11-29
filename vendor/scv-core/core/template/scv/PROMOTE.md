@@ -70,12 +70,13 @@ Hydrate seeds only the workflow files — there is no scaffolding to fill before
 
 ## 1.6. No change without a plan
 
-**Every change goes through a plan, whatever its size** — a typo fix included.
+**Every change leaves a record: a plan, or — when it is small — one line.**
 
-Until 0.92.x a change of a few lines could skip the plan by declaring itself. That path is closed. The turn-end check already refused a turn that changed files without a plan record, so this document allowed what the check blocked. And a change with no plan leaves nothing behind: no problem statement, no test, no wrap-up report (§5a).
+Until 0.92.x a change of a few lines could skip the plan by declaring itself, with nothing checking the size; that path was closed in 0.93. Since 0.107.0 a small change has a path of its own again, and this time the turn-end check measures it. A change with no record at all still ends no turn.
 
-- **Small change, small plan.** The plan for a one-line fix is short — the problem, one test scenario, and the wrap-up report filled in at the end.
-- **Two exceptions only: a release and a Core sync.** Both follow a fixed procedure instead of a plan, and each leaves a one-line reason: `plan-link.sh exempt --kind release|sync --why "<one line>"`. The turn-end check accepts no other kind.
+- **A small change is one line.** Changing a value, a wording, a line or two: `plan-link.sh exempt --kind small --why "<what was changed>"` — no PLAN, TESTS or WRAPUP file. The line goes into the history of the plan in progress, or into `scv/SMALL_CHANGES.md` (append-only) when there is none. The turn-end check counts what the turn changed: at most 3 files and 40 changed lines (`SCV_SMALL_FILES` · `SCV_SMALL_LINES`). Over that it is not small — the turn is held and a plan is asked for. The existing tests still run; a small change that breaks one is not done.
+- **Anything larger goes through a plan** — the problem, the test scenarios, the wrap-up report filled in at the end.
+- **A release and a Core sync** follow a fixed procedure instead of a plan, and each leaves a one-line reason: `plan-link.sh exempt --kind release|sync --why "<one line>"`. The turn-end check accepts these three kinds and no other.
 - **The old declaration and its line-ceiling setting are gone.** The declaration command only says where to go instead and exits 2; a leftover ceiling value in a settings file is ignored.
 
 Verification is unchanged: PR review, `action:regression` over archived TESTS, and the project's own CI.

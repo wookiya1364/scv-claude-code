@@ -11,6 +11,7 @@
 # Run: bash core/tests/test-gear-detect.sh
 set -uo pipefail
 unset SCV_GEAR_DETECT SCV_GEAR_DETECT_SCORE SCV_GEAR_DETECT_MIN SCV_GEAR_DETECT_LINES SCV_GEARS_DIR SCV_JOURNAL_DIR SCV_GEAR_STATE_DIR 2>/dev/null || true
+export SCV_ASK_MODE=every   # 0.107.0+ 기본은 처음과 끝만 묻기다 — 이 시험은 결정마다 묻는 방식의 동작을 본다(기본 방식: test-one-shot-loop.sh)
 
 CORE="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
 HOOK="$CORE/template/hooks/on-user-prompt.sh"; G="$CORE/scripts/gear.sh"; FIX="$CORE/tests/fixtures/model-prompting"
@@ -64,6 +65,9 @@ if grep -q '^\[SCV 기어 알림\] 비슷한 요청이 전에도 있었다' <<<"
 else bad "T17 $(grep '^\[SCV 기어 알림\]' <<<"$b" | cut -c1-200)"; fi
 
 # ---------- T3 — 겹치는 것이 없는 턴에는 한 글자도 더 실리지 않는다 ----------
+# 훅 출력에는 그 프로젝트가 마지막으로 전체 진단을 실은 시각(시:분)이 들어간다 — 두 프로젝트의 첫 턴 사이에 분이 바뀌면 크기는 같고
+# 글자만 다른 출력이 되어 이 시험이 우연히 실패했다(2026-11-30 맥 러너와 이 컴퓨터에서 한 번씩). 시각을 가리고 견준다.
+same_but_clock() { cmp -s <(sed -E 's/[0-9]{2}:[0-9]{2}/HH:MM/g' "$1") <(sed -E 's/[0-9]{2}:[0-9]{2}/HH:MM/g' "$2"); }
 P="$(mkproj t3)"; Q="$(mkproj t3off "$OFF")"
 addgear "$P" make-list "목록 만들기 정리" "목록을 만든다"; addgear "$P" send-mail "메일 보내기 발송" "메일을 보낸다"
 addgear "$Q" make-list "목록 만들기 정리" "목록을 만든다"; addgear "$Q" send-mail "메일 보내기 발송" "메일을 보낸다"
@@ -71,7 +75,7 @@ for q in "로그인 화면의 색을 바꿔 줘" "결제 한도 검사를 설명
   turn "$P" "$q" >/dev/null; turn "$Q" "$q" >/dev/null
 done
 turn "$P" "데이터베이스 색인을 다시 설계해 보자" > "$WORK/t3.on"; turn "$Q" "데이터베이스 색인을 다시 설계해 보자" > "$WORK/t3.off"
-if cmp -s "$WORK/t3.on" "$WORK/t3.off" && [[ -s "$WORK/t3.on" ]]; then ok "T3 겹치지 않는 턴: 켠 훅과 끈 훅의 출력이 같음"
+if same_but_clock "$WORK/t3.on" "$WORK/t3.off" && [[ -s "$WORK/t3.on" ]]; then ok "T3 겹치지 않는 턴: 켠 훅과 끈 훅의 출력이 같음"
 else bad "T3 출력이 다름 ($(wc -c < "$WORK/t3.on") B · $(wc -c < "$WORK/t3.off") B)"; fi
 
 # ---------- T4 — 기어도 기록도 없는 프로젝트의 첫 턴은 끈 것과 같다 ----------
@@ -79,8 +83,8 @@ P="$(mkproj t4)"; Q="$(mkproj t4off "$OFF")"
 # 첫 턴의 진단에는 프로젝트 경로가 실린다 — 두 프로젝트의 경로만 같은 말로 바꿔 견준다.
 samepath() { sed -E 's#/[^ ()]*/t4(off)?([^A-Za-z0-9]|$)#PROJ\2#g'; }   # 임시 폴더는 실제 경로(/private/…)로도 찍힌다 — 앞부분째 바꾼다
 turn "$P" "데이터베이스 색인을 다시 설계해 보자" | samepath > "$WORK/t4.on"; turn "$Q" "데이터베이스 색인을 다시 설계해 보자" | samepath > "$WORK/t4.off"
-if cmp -s "$WORK/t4.on" "$WORK/t4.off" && [[ "$(log_lines "$Q")" == 0 && "$(log_lines "$P")" == 1 ]]; then ok "T4 첫 턴 출력이 끈 것과 같음 · 끈 프로젝트는 쌓지 않음"
-else bad "T4 같음=$(cmp -s "$WORK/t4.on" "$WORK/t4.off" && echo y || echo n) 켬줄=$(log_lines "$P") 끔줄=$(log_lines "$Q")"; fi
+if same_but_clock "$WORK/t4.on" "$WORK/t4.off" && [[ "$(log_lines "$Q")" == 0 && "$(log_lines "$P")" == 1 ]]; then ok "T4 첫 턴 출력이 끈 것과 같음 · 끈 프로젝트는 쌓지 않음"
+else bad "T4 같음=$(same_but_clock "$WORK/t4.on" "$WORK/t4.off" && echo y || echo n) 켬줄=$(log_lines "$P") 끔줄=$(log_lines "$Q")"; fi
 
 # ---------- T5 — 겹치는 기어가 있으면 그 기어를 알린다(지난 요청보다 먼저) ----------
 # 기어만 맞는 첫 요청: 전과 같은 글(만들기 권유 없음). 같은 요청의 두 번째: 한 줄에 기어 · 반복이 함께(계획 gear-notice-unmask T1 · T2).

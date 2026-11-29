@@ -24,6 +24,7 @@ fail() { echo "  ✖ FAIL: $1"; FAIL=$((FAIL + 1)); }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/scv-eff.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 unset SCV_EFFORT_LOG_KEY SCV_EFFORT_RECOMMEND SCV_CHOICE_TOOL SCV_CHOICE_OFF_WHEN 2>/dev/null || true
+export SCV_ASK_MODE=every   # 0.107.0+ 기본은 처음과 끝만 묻기다 — 이 시험은 결정마다 묻는 방식의 동작을 본다(기본 방식: test-one-shot-loop.sh)
 cp -R "$FIX/guides" "$WORK/guides"
 QA='Start at medium, the default.'
 QB='Start with the xhigh level for coding and agentic use cases.'

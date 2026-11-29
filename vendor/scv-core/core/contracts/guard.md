@@ -275,6 +275,22 @@ but it only leaves a note for the next turn (holding the turn there would show t
 - The rule is checked before the `SCV_HELP_FIRST_ALLOW` list, because wrappers list the summary tool there.
 - Core names no tool and no field. Without `SCV_SUMMARY_ASK`, or with a malformed value, nothing changes.
 
+## Rule Q — a question in the middle of the work is refused once (v0.107.0+)
+
+Under the default ask mode (`contracts/choices.md`, "Ask only at the ends"), a call to the choice tool made
+after this request has already changed a file is a mid-work question. One real session asked 56 times in three days while the rule against it lived in
+text only. The guard refuses that call once, before anything is shown to the person, and says the way on:
+take the recommended option, keep working, list it in the end report. The same question sent again
+passes — the end check and an act that cannot be undone are never blocked.
+
+- What counts as "changed a file": a file this session wrote in this request that the turn-end check
+  counts as work (record folders and host settings paths do not) — `scripts/turn-check.sh ask`.
+- The decision is a pure function (`scv_ask_midwork` in `scripts/lib/choices.sh`): deny only when the
+  mode is `ends`, the count is above zero and nothing was refused yet in this request.
+- No opinion — the call passes — when the host names no choice tool, the mode is `every`, the turn has
+  no state, or anything fails.
+- Off: environment `SCV_GUARD_RULE_Q=off`.
+
 ## Rule W — long work runs in the background, not behind a foreground wait (v0.104.0+)
 
 While the model sits in a long foreground wait, a new message from the person interrupts the work, and a plan

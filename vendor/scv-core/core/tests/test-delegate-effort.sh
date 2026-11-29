@@ -12,6 +12,7 @@
 #
 # Run: bash core/tests/test-delegate-effort.sh
 set -uo pipefail
+export SCV_ASK_MODE=every   # 0.107.0+ 기본은 처음과 끝만 묻기다 — 이 시험은 결정마다 묻는 방식의 동작을 본다(기본 방식: test-one-shot-loop.sh)
 # 0.97.1+ 규칙 글은 맥락마다 한 번(SCV_RULES_ONCE) — 이 시험은 같은 세션에서 훅을 여러 번 부르며 매 턴 글 전체를 견주므로 끈다.
 export SCV_RULES_ONCE=off
 

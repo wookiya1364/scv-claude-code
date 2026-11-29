@@ -107,6 +107,10 @@ _scv_gt=""
 if [[ "$_scv_human" == 1 && -f "$_scv_tdir/.gear-turn" && ! -L "$_scv_tdir/.gear-turn" ]]; then
   _scv_gt="$(head -c 128 "$_scv_tdir/.gear-turn" 2>/dev/null | head -n 1 | LC_ALL=C tr -cd 'a-z0-9-')"
 fi
+# 0.107.0+ — 가벼운 턴(계획 20261129-wookiya1364-one-shot-loop): 매 턴 훅이 질문 · 진행 확인으로 표시한 턴(.light-turn)은 등록과 인용 ·
+# 도움말 먼저 검사를 받지 않는다. 계획 기록 검사 · 끝 보고 · 선택지 · 언어 검사는 그대로 돈다 — 파일을 바꿨으면 그대로 잡힌다.
+_scv_lt=""
+[[ "$_scv_human" == 1 && -f "$_scv_tdir/.light-turn" && ! -L "$_scv_tdir/.light-turn" ]] && _scv_lt=1
 # ---------- turn plan check (0.87.0+) ---------------------------------------
 # 이번 턴에 파일을 바꿨는데 계획 기록(plan-link progress · append · pause · exempt)이 없으면 막는다 — SCV_STOP_MODE 와 따로,
 # SCV_TURN_PLAN_CHECK=on(기본)이면 늘 막는다(사용자 결정 2026-11-09). 2번 막히면 turn-check.sh 가 통과시키고 '기록 없음'을 남긴다.
@@ -246,7 +250,7 @@ if [[ -f "$_scv_sgl" ]] && source "$_scv_sgl" 2>/dev/null; then
 fi
 _scv_r_prompt=""; _scv_r_principle=""; _scv_r_choice=""
 _scv_block_reason=""
-if [[ "$_scv_human" == 1 && -z "$_scv_gt" && -f "$_scv_mp" ]]; then
+if [[ "$_scv_human" == 1 && -z "$_scv_gt$_scv_lt" && -f "$_scv_mp" ]]; then
   _scv_ans="${_scv_last:-}"   # 린트가 꺼져 본문을 안 골랐으면 호스트가 준 답만 본다
   [[ "$_scv_ans" == *[![:space:]]* ]] || _scv_ans="$(printf '%s' "$INPUT" | jq -r 'try (.last_assistant_message // empty)' 2>/dev/null | head -c 65536 || true)"
   # 호스트가 준 답은 마지막 메시지뿐이다 — 도구를 부르기 전 첫 메시지에 인용을 보였을 수 있으니, 원본에서 이번 턴의
@@ -344,7 +348,7 @@ fi
 # 글만 쓴 턴은 앞에서 막을 자리가 없다 — 그 턴만 여기서 한 번 막는다(판정은 model-prompting.sh help-gate 한 곳).
 _scv_r_help=""
 # 다른 세션이 보낸 메시지로 열린 턴(_scv_open)은 사람이 쓴 턴이 아니다 — help 를 요구하지 않는다.
-if [[ "$_scv_human" == 1 && -z "$_scv_gt" && "${_scv_open:-0}" != 1 && -f "$_scv_mp" ]]; then
+if [[ "$_scv_human" == 1 && -z "$_scv_gt$_scv_lt" && "${_scv_open:-0}" != 1 && -f "$_scv_mp" ]]; then
   _scv_d_help="$_scv_active"
   declare -F scv_gates_delivered >/dev/null 2>&1 && _scv_d_help="$(scv_gates_delivered help "$_scv_active" "$_scv_sess" "$_scv_tok" "$_scv_grec")"
   if [[ "$_scv_d_help" != 1 ]]; then
