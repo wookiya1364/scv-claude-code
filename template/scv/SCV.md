@@ -18,10 +18,15 @@ pointer is the provenance. No document below this section may contradict a claus
 no document invents its own precedence: it refers here instead (a supersede declaration under
 order (4) below is a reference, not its own precedence).
 
-1. **Ask, don't guess** — never fill a plan section without an explicit user answer. The
-   questions may come in one batch and the drafted sections may be shown together, but the
-   user confirms them before the next step builds on them.
-   Source: this section since 1.0 (formerly "No speculation" + "One at a time").
+1. **Ask at the start, don't guess** — what only the person can decide (what is wanted, the
+   outline of the plan) is asked before the work builds on it, in one batch, and the person
+   confirms it once. After that the work runs to the end without asking: a decision that comes
+   up on the way takes the recommended option and is listed in the end report, and the person
+   checks the result at the end (`core/contracts/choices.md`, "Ask only at the ends";
+   `SCV_ASK_MODE=every` asks each decision as it comes up). What is not known is never made up —
+   it is found in the conversation or the repository, or it is asked at the start.
+   Source: this section since 1.0 (formerly "No speculation" + "One at a time"); the two ends
+   since 0.107.0.
 2. **The archive is immutable** — never edit the body of any document a person wrote under
    `scv/archive/` (PLAN.md, TESTS.md, ARCHIVED_AT.md and the like); obsoleting a plan touches
    only three frontmatter fields on its PLAN.md. Files a script regenerates from those

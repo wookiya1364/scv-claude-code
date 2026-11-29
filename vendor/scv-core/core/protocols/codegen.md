@@ -35,6 +35,10 @@ This governs everything the user reads.
 
 Turns are recorded per `core/contracts/recording.md`.
 
+## Questions follow the ask mode (0.107.0+)
+
+Unless the project asks every decision (`SCV_ASK_MODE=every`), a `Question:` block of this action that is neither the end check nor an irreversible act is not asked: its recommended option is taken and listed in the end report, and the work goes on to the one end question of `/scv:work` (`core/contracts/choices.md`, "Ask only at the ends"). A stop this action defines for a missing input (TESTS under-specified, three failed attempts on one case) is still a stop: say what is missing in one line.
+
 ## Non-negotiable rules
 
 - **Never modify the body of TESTS.md** during codegen — the test is the spec. If TESTS appear under-specified, stop and ask the user to revise TESTS first; do not infer requirements from PLAN.md alone.

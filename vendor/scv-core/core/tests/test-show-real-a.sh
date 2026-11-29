@@ -11,6 +11,7 @@
 # 픽스처는 중립 도구 이름(PickTool · Writer · Runner …)만 쓴다 — 코어에는 호스트 도구 이름을 적지 않는다.
 # Run: bash core/tests/test-show-real.sh
 set -uo pipefail
+export SCV_ASK_MODE=every   # 0.107.0+ 기본은 처음과 끝만 묻기다 — 이 시험은 결정마다 묻는 방식의 동작을 본다(기본 방식: test-one-shot-loop.sh)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE=""
 for up in "$HERE/.." "$HERE/../.."; do

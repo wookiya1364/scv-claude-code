@@ -9,6 +9,7 @@
 #   turn-check.sh end     --dir <턴 폴더> [--transcript <대화 기록 파일>]   → TURN_PLAN: pass|block|pass-unrecorded|off · TURN_PLAN_REASON: …
 #   turn-check.sh choice  --question <질문> --answer <답>
 #   turn-check.sh step    --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 단계 보고 도구면 표시)
+#   turn-check.sh ask     --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 선택 도구면 — 일하는 중의 질문이면 거절할 이유 한 줄, 아니면 빈 값)
 #   turn-check.sh info                               → TURN_ID: … · TURN_REQ: … (plan-link 이 읽음)
 #   turn-check.sh close   --dir <턴 폴더> --kind startup|resume|clear|compact   (세션 시작 훅: 새로 열기 · 다시 열기면 앞 턴을 끝난 것으로 표시)
 #
@@ -33,12 +34,13 @@ source "$SCRIPT_DIR/lib/plan-link.sh"
 # shellcheck source=lib/settings.sh
 source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
 # 호스트 프로필(래퍼 파일)을 읽되, 환경에 직접 준 값이 있으면 그것을 쓴다(시험 · 다른 호스트).
-_tc_e1="${SCV_STEP_TOOL:-}"; _tc_e2="${SCV_STEP_TOOL_ON_FILE:-}"; _tc_e3="${SCV_STEP_TOOL_ON_MARK:-}"
+_tc_e1="${SCV_STEP_TOOL:-}"; _tc_e2="${SCV_STEP_TOOL_ON_FILE:-}"; _tc_e3="${SCV_STEP_TOOL_ON_MARK:-}"; _tc_e4="${SCV_CHOICE_TOOL:-}"
 # shellcheck source=lib/host-profile.sh
 source "$SCRIPT_DIR/lib/host-profile.sh" 2>/dev/null || true
 [[ -n "$_tc_e1" ]] && SCV_STEP_TOOL="$_tc_e1"
 [[ -n "$_tc_e2" ]] && SCV_STEP_TOOL_ON_FILE="$_tc_e2"
 [[ -n "$_tc_e3" ]] && SCV_STEP_TOOL_ON_MARK="$_tc_e3"
+[[ -n "$_tc_e4" ]] && SCV_CHOICE_TOOL="$_tc_e4"
 
 PROJECT="$(pwd -P)"
 JDIR="${SCV_JOURNAL_DIR:-scv/journal}"
@@ -48,7 +50,7 @@ MAX_FILES="${SCV_TURN_SNAP_MAX:-20000}"
 
 # @effect usage
 # 이유: 사용법을 표준 오류에 쓰고 끝낸다
-usage() { sed -n '5,12p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2; exit 2; }
+usage() { sed -n '5,13p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2; exit 2; }
 
 # @effect setting
 # 이유: 설정 파일에서 값을 읽는다
@@ -310,6 +312,23 @@ add_mine() {
   { [[ -f "$S/mine" ]] && cat "$S/mine"; printf '\036\n%s\n' "$1"; } | LC_ALL=C awk "$_SCV_TC_AWK_NEWMINE" >> "$S/mine" 2>/dev/null || true
 }
 
+# @effect changed_lines
+# 이유: 이번 턴에 바뀐 파일들의 바뀐 줄 수를 git 과 파일에서 읽어 더한다(작은 일의 한도 검사) — 다른 저장소의 파일과 셀 수 없는 것은 0 으로 둔다
+changed_lines() {
+  local f n=0 a d
+  while IFS= read -r f; do
+    [[ -n "$f" && "$f" != *:* ]] || continue
+    if git -C "$PROJECT" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+      while IFS=$'\t' read -r a d _; do
+        [[ "$a" =~ ^[0-9]+$ ]] && n=$((n + a)); [[ "$d" =~ ^[0-9]+$ ]] && n=$((n + d))
+      done < <(git -C "$PROJECT" diff --numstat HEAD -- "$f" 2>/dev/null)
+    elif [[ -f "$PROJECT/$f" && ! -L "$PROJECT/$f" ]]; then
+      a="$(wc -l < "$PROJECT/$f" 2>/dev/null | tr -d ' ')"; [[ "$a" =~ ^[0-9]+$ ]] && n=$((n + a))
+    fi
+  done <<< "${1:-}"
+  printf '%s' "$n"
+}
+
 # @effect state_dir
 # 이유: 턴 폴더 안 상태 폴더 경로를 정하고 만든다 — 링크면 쓰지 않는다
 state_dir() {
@@ -378,7 +397,7 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/ask-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
     [[ -s "$S/id" ]] || printf '%08x' "$$" > "$S/id"
@@ -438,6 +457,25 @@ case "$CMD" in
     state_dir "$DIR" || exit 0
     [[ -f "$S/id" ]] || exit 0
     [[ -n "${SCV_STEP_TOOL:-}" && "$TOOL" == "$SCV_STEP_TOOL" ]] && printf '%s\n' "$TOOL" >> "$S/steps"
+    exit 0
+    ;;
+
+  ask)
+    # 선택 도구 호출 앞에서 가드가 부른다(0.107.0+, 계획 20261129-wookiya1364-one-shot-loop): 처음과 끝만 묻는 방식에서 이번 요청이 이미
+    # 파일을 바꿨으면 일하는 중의 질문이다 — 한 번 거절할 이유를 낸다. 판정은 순수 함수(lib/choices.sh), 여기는 읽기와 표시 하나.
+    # 이번 요청이 바꾼 파일 = 이 세션이 쓴 파일(mine) 가운데 일로 세는 것(기록 폴더 · 호스트 설정 경로는 뺀다).
+    state_dir "$DIR" || exit 0
+    [[ -f "$S/id" ]] || exit 0
+    [[ -n "${SCV_CHOICE_TOOL:-}" && "$TOOL" == "$SCV_CHOICE_TOOL" ]] || exit 0
+    source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null || exit 0
+    AW="$(sed "s#^${PROJECT%/}/##" "$S/mine" 2>/dev/null || true)"
+    AW="$(scv_tc_filter "$AW" "$(cat "$S/host-exempt" 2>/dev/null)")"
+    AN=0; [[ -n "$AW" ]] && AN="$(printf '%s\n' "$AW" | grep -c . || true)"
+    AD=0; [[ -e "$S/ask-denied" ]] && AD=1
+    if [[ "$(scv_ask_midwork "$(scv_ask_mode "$(setting SCV_ASK_MODE "")")" "${AN:-0}" "$AD")" == "deny" ]]; then
+      : > "$S/ask-denied" 2>/dev/null || exit 0
+      scv_ask_midwork_reason "$TOOL"
+    fi
     exit 0
     ;;
 
@@ -536,6 +574,16 @@ case "$CMD" in
     fi
     ORPH="$(orphan_return)"
     V="$(scv_tc_judge "$NCH" "$NRC" "$NST" "$NRQ" "$EX" "$NPL" "$BL" "$NEED" "$NSTEP" "$ORPH")"
+    # 0.107.0+ 작은 일(계획 20261129-wookiya1364-one-shot-loop) — 한 줄 기록으로 끝내는 예외는 크기 한도 안에서만 받는다. 넘으면 막고
+    # 계획을 만들게 한다(2번 막힌 뒤에는 다른 막힘과 같이 '기록 없음'으로 통과). 한도: 설정 SCV_SMALL_FILES(3) · SCV_SMALL_LINES(40).
+    SMALLOVER=""
+    if [[ "$V" == pass && "$EX" == yes ]] && grep -q '예외\*\* — small:' "$S/exempt" 2>/dev/null; then
+      NLN="$(changed_lines "$CHANGED")"; MF="$(setting SCV_SMALL_FILES 3)"; ML="$(setting SCV_SMALL_LINES 40)"
+      if [[ "$(scv_small_fits "$NCH" "$NLN" "$MF" "$ML")" != fits ]]; then
+        SMALLOVER="파일 ${NCH}개 · ${NLN}줄, 한도 파일 ${MF}개 · ${ML}줄"
+        if (( BL >= 2 )); then V="pass-unrecorded"; else V="block small"; fi
+      fi
+    fi
     # 0.103.0+ 기어 턴(계획 gear-direct-light-turn) — 저장해 둔 기어를 돌리라는 턴은 계획 기록 · 단계 보고로 막지 않는다: 기어가 하는 일은
     # 기어 글에 적혀 있고 실행기가 저널에 한 줄을 남긴다. 막을 일이었던 것은 기록 파일에 한 줄로 남기고 통과로 끝낸다.
     # 턴 끝 훅이 이 턴의 기어 이름을 환경 변수(SCV_TC_GEAR_TURN)로 준다.
@@ -582,7 +630,7 @@ case "$CMD" in
         printf '%s' "$((BL + 1))" > "$S/blocks"
         echo "TURN_PLAN: block"
         slug="$(printf '%s\n' "$ACT" | head -n 1)"
-        case "$V" in "block step") slug="$SCV_STEP_TOOL" ;; "block return") slug="$ORPH" ;; esac
+        case "$V" in "block step") slug="$SCV_STEP_TOOL" ;; "block return") slug="$ORPH" ;; "block small") slug="$SMALLOVER" ;; esac
         msg="$(scv_tc_block_msg "${V#block }" "$slug" "$NCH" "$SCRIPT_DIR/plan-link.sh")"
         printf 'TURN_PLAN_REASON: %s\n' "${msg//$'\n'/ / }"
         printf 'TURN_PLAN_FILES: %s\n' "$(printf '%s' "$CHANGED" | head -n 5 | tr '\n' ' ')"

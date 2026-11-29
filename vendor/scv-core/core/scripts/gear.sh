@@ -695,6 +695,8 @@ case "$CMD" in
     # 매 턴 훅이 부른다. 판정은 lib/gear.sh 의 순수 함수가 하고, 여기는 읽기(요청 · 사전 · 기록)와 쓰기(기록 한 줄 · 알린 표시)만 한다.
     # 요청 글은 비밀 가림을 거친 것만 견주고 쌓는다 — 맞춰 보기용 글도 가린 글에서 만든다(원문의 비밀이 조각으로 남지 않게).
     _dk="human"; [[ "${1:-}" == "--kind" ]] && _dk="${2:-human}"
+    # 묻기 방식(설정 값 그대로 받는다) — 처음과 끝만 묻는 방식이면 알림이 묻게 하지 않는다. 판정은 lib/choices.sh.
+    _dask="all"; if [[ "${3:-}" == "--ask" ]] && source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null; then _dask="$(scv_ask_mode "${4:-}")"; fi
     _dreq="$(head -c 8192 2>/dev/null || true)"
     [[ "$(scv_gear_request_keep "$_dreq" "$_dk" "${SCV_GEAR_DETECT_MIN:-18}")" == "1" ]] || exit 0
     [[ -d "$JDIR" ]] || mkdir -p "$JDIR" 2>/dev/null || exit 0
@@ -712,7 +714,7 @@ case "$CMD" in
       _ddl=""; [[ -s "$_ddec" ]] && _ddl="$(tail -n 200 "$_ddec" 2>/dev/null)"
       _dpast="$(scv_gear_match_requests "$_dnorm" "$(tail -n "${SCV_GEAR_DETECT_LINES:-200}" "$_dlog" 2>/dev/null)" "${SCV_GEAR_DETECT_SCORE:-55}" "$_ddl")"
     fi
-    _dout="$(scv_gear_notice_line "$_dgear" "$_dpast" "$SCRIPT_DIR/gear.sh")"
+    _dout="$(scv_gear_notice_line "$_dgear" "$_dpast" "$SCRIPT_DIR/gear.sh" "$_dask")"
     if [[ -n "$_dout" ]]; then
       printf '%s\n' "$_dout"
       if [[ -n "$_dpast" ]]; then printf '%s\n' "$_dnorm" > "$_dlast" 2>/dev/null || true; else rm -f "$_dlast" 2>/dev/null || true; fi

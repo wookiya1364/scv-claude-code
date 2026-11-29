@@ -54,7 +54,8 @@ stop() {  # <저장소> <답> → 종료 훅 stdout
   (cd "$1" && jq -cn --arg p "$tr" --arg a "$2" '{transcript_path:$p,last_assistant_message:$a,stop_hook_active:false,session_id:"s1"}' \
      | CLAUDE_PLUGIN_ROOT="$CORE" SCV_HOST_PROFILE="$WORK/profile.env" GIT_AUTHOR_NAME="Hook User" bash "$STOP" 2>/dev/null)
 }
-TWO="$(printf 'scope | - | src/login.js\nrewrite | - | Fix the login bug until the login test passes\n')"
+# 0.107.0+ 파일을 바꾸는 턴의 등록은 '요청에 없는 일'과 '검증' 두 줄을 함께 싣는다 — 없으면 등록은 되지만 알림 한 줄이 붙는다(test-one-shot-loop.sh T9)
+TWO="$(printf 'scope | - | src/login.js\nrewrite | - | Fix the login bug until the login test passes\nnot_asked | - | none\nverify | - | the login test · 30s\n')"
 
 echo "T1. 등록은 다시 쓴 요청과 범위만으로 통과한다"
 R="$(new_repo t1)"; hook "$R" >/dev/null; tok="$(head -1 "$(tf "$R" .help-turn)" 2>/dev/null)"

@@ -21,10 +21,22 @@ source "$(dirname "${BASH_SOURCE[0]}")/show-real.sh"
 # 예: 1 0 3 korean → ""
 # 예: 1 1 0 korean → ""
 # 예: 0 1 3 korean → ""
-# <정정 0|1> <직전 턴 끝남 0|1> <직전 턴이 바꾼 파일 수> <언어> → 한 줄 | 빈 값.
+# 예: 1 1 3 korean ends → "[SCV 정정] 직전 턴의 일을 고쳐 달라는 말로 보인다 — 고친 뒤, 같은 실수를 다시 막을 검사(시험 · 린트 · 훅)를 묻지 말고 남기고, 끝 보고의 '제가 대신 정한 것'에 적어라."
+# 예: 1 1 3 english ends → "[SCV correction] This reads as a correction of the last turn's work — after fixing it, keep a check (test · lint · hook) that stops the same mistake without asking, and list it in the end report's decisions-I-made."
+# <정정 0|1> <직전 턴 끝남 0|1> <직전 턴이 바꾼 파일 수> <언어> [묻기 모드 all|ends, 없으면 all] → 한 줄 | 빈 값.
+# 처음과 끝만 묻는 방식(ends)에서는 묻게 하지 않는다 — 검사를 남기고 끝 보고에 적게 한다(계획 20261129-wookiya1364-one-shot-loop).
 scv_correction_notice() {
-  local corr="${1:-0}" ended="${2:-0}" n="${3:-0}" lang="${4:-}"
+  local corr="${1:-0}" ended="${2:-0}" n="${3:-0}" lang="${4:-}" mode="${5:-all}"
   [[ "$corr" == 1 && "$ended" == 1 && "$n" =~ ^[1-9][0-9]*$ ]] || return 0
+  # 일하는 중의 질문은 ends 에서만 묻지 않는다(choices.sh 의 scv_ask_policy 와 같은 판정). 그 함수를 $( ) 로 부르면 하위 셸이 떠서
+  # 이 함수가 17배 느려졌다(턴 끝 재는 검사가 잡음) — 글자 비교 한 번으로 둔다.
+  if [[ "$mode" == "ends" ]]; then
+    case "$lang" in
+      korean|ko) printf '%s' "[SCV 정정] 직전 턴의 일을 고쳐 달라는 말로 보인다 — 고친 뒤, 같은 실수를 다시 막을 검사(시험 · 린트 · 훅)를 묻지 말고 남기고, 끝 보고의 '제가 대신 정한 것'에 적어라." ;;
+      *) printf '%s' "[SCV correction] This reads as a correction of the last turn's work — after fixing it, keep a check (test · lint · hook) that stops the same mistake without asking, and list it in the end report's decisions-I-made." ;;
+    esac
+    return 0
+  fi
   case "$lang" in
     korean|ko) printf '%s' "[SCV 정정] 직전 턴의 일을 고쳐 달라는 말로 보인다 — 고친 뒤, 같은 실수를 다시 막을 검사(시험 · 린트 · 훅)로 남길지 선택 창으로 물어라(보기: 검사로 남기기 · 넘어가기). 고르기 전에는 검사 파일을 만들지 않는다." ;;
     *) printf '%s' "[SCV correction] This reads as a correction of the last turn's work — after fixing it, ask with the choice tool whether to keep it as a check (test · lint · hook) that stops the same mistake (options: keep as a check · skip). Create no check file before the answer." ;;

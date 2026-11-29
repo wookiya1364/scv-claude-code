@@ -331,6 +331,18 @@ if [[ "$MODE" == "gate-any" ]]; then
       [[ -n "${_scv_swhy//[[:space:]]/}" ]] && deny "$_scv_swhy"
     fi
   fi
+  # ---------- Rule Q (0.107.0+): a question in the middle of the work is refused once ----------------
+  # In a project that asks only at the start and the end (the default), a call to the choice tool after
+  # this request has already changed files is a mid-work question: one real session asked 56 times in three
+  # days. It is refused once, before anything is shown, with the way on: take the recommendation and list it
+  # in the end report. The same question sent again passes — the end check and an act that cannot be undone
+  # are never blocked. The decision is a pure function (lib/choices.sh); turn-check.sh reads this turn's
+  # state and names the choice tool from the host profile. No choice tool, another ask mode, or any failure
+  # means no opinion: the call passes. Off: environment SCV_GUARD_RULE_Q=off, or SCV_ASK_MODE=every.
+  if [[ -n "$_scv_tool" && "${SCV_GUARD_RULE_Q:-}" != off && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
+    _scv_qwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" ask --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "${_scv_qwhy//[[:space:]]/}" ]] && deny "$_scv_qwhy"
+  fi
   if [[ -n "${SCV_HELP_FIRST_ALLOW:-}" && -n "$_scv_tool" ]] && printf '%s' "$_scv_tool" | grep -qxE -- "${SCV_HELP_FIRST_ALLOW}"; then
     allow
   fi
@@ -510,7 +522,7 @@ while IFS= read -r raw; do
   rel="${abs#$PROJECT_ROOT/}"
   is_exempt "$rel" && continue
   [[ -n "$STORE_DENY_SUFFIX" ]] && deny "$(store_deny_reason)"
-  deny "SCV guard: no SCV action has run in this session, so this edit to ${rel} is not accounted for. Make a plan (the promote action) and run the work action on it, and this write proceeds — a change without a plan is not allowed, whatever its size. Any SCV action clears the block for the session."
+  deny "SCV guard: no SCV action has run in this session, so this edit to ${rel} is not accounted for. Make a plan (the promote action) and run the work action on it, and this write proceeds — every change leaves a record: a plan, or one line when it is small. Any SCV action clears the block for the session."
 done < <(targets)
 
 allow
