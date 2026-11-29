@@ -46,6 +46,8 @@ SCV terms (`promote`, `archive`, `orphan branch`, `epic`). If the settings file
 block the current task.
 <!-- /SCV:GUIDANCE -->
 
+**One round of questions, then no stop (0.107.0+).** With `SCV_ASK_MODE` unset or `ends` (the rule is in `core/contracts/choices.md`, "Ask only at the ends") this action asks at most once, at the start: the open requirement questions and the outline (Steps 3.1 and 4.5) go into **one call**. **The outline is always shown before a file is written**: a yes to the requirements is not a yes to the plan, so when the requirements were confirmed earlier in this conversation the outline still goes to the person — alone, as the one question of this action. Every other `Question:` block here (split, Socratic deepening, architecture diagrams, the e2e spec offer, persisting a language) takes its recommended option and is listed in the end report. After Step 9 the turn does **not** stop with a next command: go straight on to `/scv:work` for the new plan and run it to the one end question. `SCV_ASK_MODE=every` asks each block as written and stops after Step 9 as before.
+
 **Non-negotiable rules:**
 - Never create / move / delete files without the user's explicit per-candidate approval.
 - Raw originals under `scv/raw/` are **never** deleted. The only sanctioned move is Step 8's `readpath.sh consume`, which relocates consumed originals (content unchanged) into `scv/raw/stale/` and records which slugs used them in `scv/readpath.json` (`ref_docs`). Never move or rename raw files by hand.
@@ -1108,7 +1110,7 @@ Summarize:
 - Raw docs still unused (never promoted), if any remain
 - Graph update status
 - Baseline updated? (yes)
-- Next suggested command: `/scv:work <slug>` for the first new plan.
+- Next: in the default ask mode, no suggestion — continue into `/scv:work <slug>` in this turn. With `SCV_ASK_MODE=every`, suggest `/scv:work <slug>` for the first new plan.
 - Reminder: PLAN.md, TESTS.md, and FEATURE_ARCHITECTURE.md (when present) are **starting skeletons** — fill in the `<TODO>` spots and review the diagrams; the deck re-generates from them. Run `/scv:status` any time to see pending changes.
 
 ## Flag semantics

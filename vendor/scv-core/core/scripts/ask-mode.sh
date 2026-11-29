@@ -3,6 +3,7 @@
 #
 #   ask-mode.sh            설정 파일의 값을 뒤집는다(all → ends, ends → all)
 #   ask-mode.sh ends|all   그 값으로 정한다
+# 0.107.0+ 기본은 ends 다. 결정마다 묻기(all)는 설정 파일에 every 로 적힌다 — 예전 기본값 all 은 기본과 같이 읽힌다(lib/choices.sh).
 #
 # 출력: ASK_MODE: <전> -> <후>   (설정 파일 scv/scv_settings.json 의 값)
 #       ENV_VALUE: <값>       환경 변수 SCV_ASK_MODE 가 있으면 — 그 값이 설정 파일보다 우선한다
@@ -22,7 +23,7 @@ if [[ -z "$NEXT" ]]; then
   echo "ask-mode.sh: 인자는 ends 또는 all (없으면 뒤집기) — 받은 값: $ARG" >&2
   exit 2
 fi
-bash "$SCRIPT_DIR/settings-set.sh" "SCV_ASK_MODE=$NEXT" >/dev/null || { echo "ask-mode.sh: 설정 파일에 쓰지 못함" >&2; exit 1; }
+bash "$SCRIPT_DIR/settings-set.sh" "SCV_ASK_MODE=$(scv_ask_mode_value "$NEXT")" >/dev/null || { echo "ask-mode.sh: 설정 파일에 쓰지 못함" >&2; exit 1; }
 printf 'ASK_MODE: %s -> %s\n' "$CUR" "$NEXT"
 if [[ -n "${SCV_ASK_MODE:-}" ]]; then printf 'ENV_VALUE: %s\n' "$(scv_ask_mode "$SCV_ASK_MODE")"; fi
 printf 'EFFECT: next-turn\n'

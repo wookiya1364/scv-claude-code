@@ -381,13 +381,32 @@ scv_tc_step_on() {
 }
 
 # @pure
-# 역할: 계획 없이 해도 되는 정한 예외 종류인지 가린다 — 릴리스 · 동기화만
-# 종류: 판정
+# 역할: 계획 없이 해도 되는 정한 예외 종류인지 가린다 — 릴리스 · 동기화 · 작은 일
+# 종류: 판정/gate
 # 예: "release" → "yes"
 # 예: "sync" → "yes"
+# 예: "small" → "yes"
 # 예: "misc" → "no"
+# small(0.107.0+, 계획 20261129-wookiya1364-one-shot-loop): 계획 파일 없이 한 줄 기록으로 끝내는 작은 일 — 크기 한도는 턴 끝 검사가 본다(scv_small_fits).
 scv_tc_exempt_ok() {
-  case "${1:-}" in release|sync) printf 'yes' ;; *) printf 'no' ;; esac
+  case "${1:-}" in release|sync|small) printf 'yes' ;; *) printf 'no' ;; esac
+}
+
+# @pure
+# 역할: 바뀐 파일 수와 줄 수가 작은 일의 한도 안인지 본다 — 둘 다 한도 안이어야 fits
+# 종류: 판정/gate
+# 예: 3 40 3 40 → "fits"
+# 예: 4 10 3 40 → "too-big"
+# 예: 1 41 3 40 → "too-big"
+# 예: 1 x 3 40 → "too-big"
+# 예: 2 5 "" "" → "fits"
+# <바뀐 파일 수> <바뀐 줄 수> <파일 한도, 없으면 3> <줄 한도, 없으면 40> → fits | too-big. 수가 아닌 값은 넘은 것으로 본다(셀 수 없으면 작다고 하지 않는다).
+scv_small_fits() {
+  local files="${1:-}" lines="${2:-}" mf="${3:-}" ml="${4:-}"
+  [[ "$mf" =~ ^[0-9]+$ ]] || mf=3
+  [[ "$ml" =~ ^[0-9]+$ ]] || ml=40
+  [[ "$files" =~ ^[0-9]+$ && "$lines" =~ ^[0-9]+$ ]] || { printf 'too-big'; return 0; }
+  if (( files <= mf && lines <= ml )); then printf 'fits'; else printf 'too-big'; fi
 }
 
 # @pure
@@ -556,7 +575,8 @@ scv_tc_judge() {
 # 역할: 막을 때 모델에게 줄 말을 만든다 — 무엇이 빠졌는지와 할 일 한 줄(명령 꼴 그대로)
 # 종류: 조립
 # 예: "in-plan" "a" 3 "/p/plan-link.sh" → $'[SCV 계획 기록] 이번 턴에 파일 3개가 바뀌었는데 계획 기록이 없다 — 계획 안 일이면: bash /p/plan-link.sh progress a --step 번호 --state doing --note "한 일" (단계가 끝났을 때만 --state done)\n계획 밖 일이면: bash /p/plan-link.sh append a --after 번호 --step "단계" --why "이유"'
-# 예: "no-plan" "" 1 "/p/plan-link.sh" → $'[SCV 계획 기록] 이번 턴에 파일 1개가 바뀌었는데 진행 중 계획이 없다 — 계획을 만들어라(promote). 릴리스 · 동기화만 예외: bash /p/plan-link.sh exempt --kind release --why "이유"'
+# 예: "no-plan" "" 1 "/p/plan-link.sh" → $'[SCV 계획 기록] 이번 턴에 파일 1개가 바뀌었는데 진행 중 계획이 없다 — 작은 일(파일 몇 개 · 몇십 줄)이면 한 줄 기록: bash /p/plan-link.sh exempt --kind small --why "한 일". 그보다 크면 계획을 만들어라(promote). 릴리스 · 동기화: bash /p/plan-link.sh exempt --kind release --why "이유"'
+# 예: "small" "파일 5개 · 12줄, 한도 파일 3개 · 40줄" 5 "/p/plan-link.sh" → $'[SCV 작은 일] 작은 일로 적었는데 한도를 넘었다(바뀐 것: 파일 5개 · 12줄, 한도 파일 3개 · 40줄) — 작은 일이 아니다. 계획을 만들어라(promote), 진행 중 계획의 일이면: bash /p/plan-link.sh progress 계획이름 --step 번호 --state doing --note "한 일"'
 # 예: "step" "tool_x" 2 "/p/plan-link.sh" → "[SCV 단계 보고] 대시보드가 켜져 있다 — 이번 턴에 한 단계를 tool_x 로 알려라(시작 · 끝 · 막힘)."
 # 예: "return" "b" 2 "/p/plan-link.sh" → "[SCV 되돌아가기] 계획 b 가 끝났는데 그것 때문에 보류한 계획이 아직 보류다 — bash /p/plan-link.sh resume b"
 scv_tc_block_msg() {
@@ -565,7 +585,8 @@ scv_tc_block_msg() {
     in-plan) printf '[SCV 계획 기록] 이번 턴에 파일 %s개가 바뀌었는데 계획 기록이 없다 — 계획 안 일이면: bash %s progress %s --step 번호 --state doing --note "한 일" (단계가 끝났을 때만 --state done)\n계획 밖 일이면: bash %s append %s --after 번호 --step "단계" --why "이유"' "$n" "$pl" "$slug" "$pl" "$slug" ;;
     step) printf '[SCV 단계 보고] 대시보드가 켜져 있다 — 이번 턴에 한 단계를 %s 로 알려라(시작 · 끝 · 막힘).' "$slug" ;;
     return) printf '[SCV 되돌아가기] 계획 %s 가 끝났는데 그것 때문에 보류한 계획이 아직 보류다 — bash %s resume %s' "$slug" "$pl" "$slug" ;;
-    *) printf '[SCV 계획 기록] 이번 턴에 파일 %s개가 바뀌었는데 진행 중 계획이 없다 — 계획을 만들어라(promote). 릴리스 · 동기화만 예외: bash %s exempt --kind release --why "이유"' "$n" "$pl" ;;
+    small) printf '[SCV 작은 일] 작은 일로 적었는데 한도를 넘었다(바뀐 것: %s) — 작은 일이 아니다. 계획을 만들어라(promote), 진행 중 계획의 일이면: bash %s progress 계획이름 --step 번호 --state doing --note "한 일"' "$slug" "$pl" ;;
+    *) printf '[SCV 계획 기록] 이번 턴에 파일 %s개가 바뀌었는데 진행 중 계획이 없다 — 작은 일(파일 몇 개 · 몇십 줄)이면 한 줄 기록: bash %s exempt --kind small --why "한 일". 그보다 크면 계획을 만들어라(promote). 릴리스 · 동기화: bash %s exempt --kind release --why "이유"' "$n" "$pl" "$pl" ;;
   esac
 }
 

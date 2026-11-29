@@ -11,6 +11,7 @@
 #
 # Run: bash core/tests/test-session-resume.sh
 set -uo pipefail
+export SCV_ASK_MODE=every   # 0.107.0+ 기본은 처음과 끝만 묻기다 — 이 시험은 결정마다 묻는 방식의 동작을 본다(기본 방식: test-one-shot-loop.sh)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE=""

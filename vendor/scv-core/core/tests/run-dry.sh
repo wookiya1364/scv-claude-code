@@ -2266,8 +2266,10 @@ echo "=== [11dd] PROMOTE.md — no change without a plan (the fast-path section 
 PROMOTE_DOC="$STANDARD_ROOT/template/scv/PROMOTE.md"
 # why: 계획 없이 가는 빠른 길을 없앴다(계획 20261113-wookiya1364-wrapup-report-plan-required) — 문서가 다시 그 길을 열지 않게 고정
 assert_contains "$PROMOTE_DOC" "## 1.6. No change without a plan"
-# why: 크기와 상관없이 계획을 거친다는 문장이 규칙의 본문이다 — 이 문장이 빠지면 "작은 것은 괜찮다"로 다시 읽힌다
-assert_contains "$PROMOTE_DOC" "Every change goes through a plan, whatever its size"
+# why: 0.107.0+ 모든 변경은 기록을 남긴다 — 계획이거나, 작으면 한 줄. 이 문장이 빠지면 "작은 것은 기록 없이도 괜찮다"로 다시 읽힌다
+assert_contains "$PROMOTE_DOC" "Every change leaves a record: a plan, or — when it is small — one line."
+# why: 작은 일의 한 줄 기록 명령 — 턴 끝 검사가 크기를 세는 종류와 문서의 말이 같아야 한다
+assert_contains "$PROMOTE_DOC" "plan-link.sh exempt --kind small"
 # why: 남은 예외 둘(릴리스 · 동기화)과 그 기록 명령 — 턴 끝 검사가 받는 종류와 문서의 말이 같아야 한다
 assert_contains "$PROMOTE_DOC" "plan-link.sh exempt --kind release|sync"
 grep -qF -- "direct PR without promote" "$PROMOTE_DOC" \

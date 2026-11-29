@@ -26,6 +26,14 @@ Technical identifiers stay as-is in every language: file paths, skill invocation
 If `scv/scv_settings.json` `SCV_LANG` is unset, you may suggest the user run `/scv:help` once to lock the preference (don't block the current task on it — fall back to auto-detect / English for now).
 <!-- /SCV:GUIDANCE -->
 
+**Ask at the ends, run in between (0.107.0+).** In the default ask mode (`SCV_ASK_MODE` unset or `ends`) a person is asked twice in a piece of work — once at the start, once at the end — and every `Question:` block of this protocol follows that, whatever its own wording says (`core/contracts/choices.md`, "Ask only at the ends"):
+
+- **Start** — everything that needs the person's word goes into one call before the first edit: the requirements, the plan outline, an input the work cannot go on without.
+- **In between** — no other `Question:` block is asked (document split, video setup, regression pre-flight, archive, conversation archive, supersede marking, retention). Take its recommended option, go on, and list it in the end report under the decisions made on the person's behalf. A choice-tool call made after this request changed a file is refused once by the guard.
+- **End** — one call when the work is ready to be checked: the result to verify, shown as what was really run, and in the same call every act that reaches outside or cannot be undone (PR, push, release, deleting the person's data). The archive follows the person's "it is right" in that answer — nothing is archived before it.
+
+`SCV_ASK_MODE=every` asks each `Question:` block as written.
+
 **Non-negotiable rules:**
 - Never archive without either (a) tests passing AND user approval in this conversation, or (b) the user's earlier declarative pre-approval (e.g., "auto-archive when tests pass" / "tests 통과하면 알아서 archive 해").
 - When implementing, respect the user's document-split guidance (see Step 3 below).
@@ -230,6 +238,10 @@ Legacy PLANs that have only `## Steps` are still fully valid: treat `## Steps` a
 <!-- SCV:GUIDANCE -->
 Once you hold PLAN.md's **Guardrails / Exit criteria** and TESTS.md's **verification means** (the `## How to run` commands), do not wait for — or ask for — step-by-step procedural instructions: **run to completion**. The Suggested path is a suggestion; Guardrails and Exit criteria are the contract. Work autonomously until the Exit criteria are met and TESTS pass, checking back with the user only at the decision points this protocol defines (its `Question:` blocks — split proposals, archive, PR and the rest) and the one first-run check of `contracts/show-real.md`. When you get stuck, **strengthen the verification means first** — add a failing repro, tighten an assertion, improve observability — instead of asking the user to micro-specify the procedure.
 
+**No stop between the plan and the end question (0.107.0+).** In the default ask mode those decision points are answered by their recommended option (see "Ask at the ends, run in between"). A plan runs from its first step to the end question in one go: the turn does not end to announce a next command, to offer to continue, or to wait at an ordinary obstacle.
+
+**Smallest check first (0.107.0+).** Verify with the cheapest check that can fail — seconds before minutes, minutes before a long run. A check expected to take more than five minutes runs only after a cheaper one has passed, with its expected time said first, and never when the request did not call for it. One real session answered "lower these values by the same ratio" with an hour-long measurement where running one case before and after took seconds.
+
 Relation to Ralph Loop: this paragraph is what owns `/scv:work`'s long-run behavior — no external loop harness is required for a plan to run to completion (an external loop remains an optional accelerant, not a dependency).
 <!-- /SCV:GUIDANCE -->
 
@@ -407,6 +419,11 @@ no trace: from a phone, PLAN.md is the only thing the user can read, and an unre
 makes the plan look stalled with no reason. Decide first, then record with `plan-link.sh`
 (the script edits the files and checks for conflicts; the judgment stays yours):
 
+- **A small change** (0.107.0+ — a value, a wording, a line or two: at most 3 files and 40 changed lines, settings
+  `SCV_SMALL_FILES` · `SCV_SMALL_LINES`) — no new plan and no new step:
+  `bash ${CLAUDE_PLUGIN_ROOT}/scripts/plan-link.sh exempt --kind small --why "<what was changed>"`. One line goes to this
+  plan's `## 변경 이력`, its steps stay as they are. Over the limit the turn-end check refuses the line — then it is
+  one of the two ways below.
 - **Same goal** (the request serves this plan's Goals) — add it to this plan:
   `bash ${CLAUDE_PLUGIN_ROOT}/scripts/plan-link.sh append <slug> --after <N> --step "<step — tail>" --why "<one line>"`.
   Put it after the step it depends on. A finished step (`[x]`) is never rewritten: when its
@@ -569,12 +586,27 @@ Exit 1 names each empty field, short group and reasonless skip — fill them and
 runs the same check and moves nothing while it fails. A plan with no `WRAPUP.md` and no `- Wrap-up:`
 line in its `## Links` was written before the report existed: say so in one line and go on.
 
+**Then the finish gate (0.107.0+) — nothing left over, the dictionary equal to the code.** A plan is not done while it leaves behind code nobody calls, a test of something that no longer exists, or a pure-function dictionary that says something else than the code. During the work:
+
+- **Code this plan made unused is deleted in that step, without asking** — the function, its tests and its dictionary entry together. This covers only what this plan's own changes left without a caller; a file outside the plan's scope is still never deleted or moved without asking (`core/contracts/boundaries.md`), and unused code that was already there is listed, not deleted.
+- **When code changes, its tests change in the same step** — a test that still checks the old behavior is rewritten, a test of removed behavior is removed. The plan's TESTS.md scenarios stay the contract they are.
+- **The dictionary is brought up to date at the end of every step** that added, renamed, removed or re-purposed a function: its entry is written, moved or deleted then, not at the end of the plan.
+
+Check it before asking or archiving:
+
+```bash
+bash ${CLAUDE_PLUGIN_ROOT}/scripts/dead-code.sh check
+```
+
+It lists `DEAD:` (a function this work left without a caller, or added without one), `STALE-TEST:` (a test that names a function this work removed) and `OLD:` (unused before this work — shown, never blocking); exit 1 while a `DEAD:` or `STALE-TEST:` line remains. Delete what it names and run it again. A name it gets wrong — called from outside the repository, or by a name built at run time — goes into `scv/core/dead-code.keep` as `<name><TAB><reason>`, and every kept name is listed in the end report. The archive runs this check and the dictionary check (`pure-catalog.sh check`; a dictionary generated from comments is rebuilt first) and moves nothing while either fails.
+
 Only if tests fully passed in Step 7 (and Step 9a passed or was skipped):
 
 | User posture | Action |
 |---|---|
 | Pre-declared (e.g., "auto-archive when tests pass" / "tests 통과하면 알아서 archive 해", spoken earlier in this conversation) | Auto-invoke: `bash ${CLAUDE_PLUGIN_ROOT}/scripts/work.sh [<SCV_DIR>] <slug> --archive --reason="tests passed"`. Report the ARCHIVED: line. |
-| No pre-declaration | Ask: "All tests passed. Archive `<slug>` now?" with options: **Archive now** / **Keep in promote** / **Let me review first**. Proceed per answer. |
+| Default ask mode (`SCV_ASK_MODE` unset or `ends`), no pre-declaration | Do not ask here. Finish everything up to this point, then ask the one end question ("Ask at the ends, run in between"); archive when its answer says the result is right. |
+| `SCV_ASK_MODE=every`, no pre-declaration | Ask: "All tests passed. Archive `<slug>` now?" with options: **Archive now** / **Keep in promote** / **Let me review first**. Proceed per answer. |
 | User says no (keep in promote) | Update PLAN.md frontmatter `status: done` but leave the folder in `scv/promote/`. Show the filled report now: `wrapup.sh show "<SCV_DIR>/promote/<slug>"`. |
 
 After a successful archive, **show the wrap-up report once**: the archive prints it under

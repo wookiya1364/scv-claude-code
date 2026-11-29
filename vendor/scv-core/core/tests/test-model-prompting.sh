@@ -667,7 +667,8 @@ hook_cl() {  # 0.80.0+ — 이 시험의 사람 턴은 help 를 부른 턴으로
   (cd "$1" && printf '{"prompt":"%s","session_id":"s1"}' "${2:-응}" | CLAUDE_PLUGIN_ROOT="$CORE" SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$CORE/template/hooks/on-user-prompt.sh" 2>/dev/null)
   (cd "$1" && SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$MP" helped --session s1 >/dev/null 2>&1) || true
 }
-SUB_OK="$(printf 'scope | - | src/login.js\nrewrite | - | Fix the login bug until the login test passes\n')"
+# 0.107.0+ 파일을 바꾸는 턴의 등록은 '요청에 없는 일'과 '검증' 두 줄을 함께 싣는다 — 없으면 등록은 되지만 알림 한 줄이 붙는다(test-one-shot-loop.sh T9)
+SUB_OK="$(printf 'scope | - | src/login.js\nrewrite | - | Fix the login bug until the login test passes\nnot_asked | - | none\nverify | - | the login test · 30s\n')"
 # 옛 모양(0.87 까지의 요구 항목 줄이 든 제출) — 0.88.0+ 도 받아 준다(항목 줄은 무시).
 SUB_OLD="$(printf 'goal | msg | fix the login bug\nscope | msg | src/login.js\nfinish | ctx | conversation turn 2: the test passes\nsources | asked | which log file? (recommended: app.log)\nrewrite | - | Fix the login bug until the login test passes\n')"
 # (v0.63.0+) SCV 원칙 — 기대값은 원칙 파일에서 꺼낸다(문구를 검사에 다시 적지 않는다: Top-level rules 4조).

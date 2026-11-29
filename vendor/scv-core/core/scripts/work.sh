@@ -96,13 +96,14 @@ echo "AUTHOR: $AUTHOR"
 # Until 0.92.x a change of a few lines could skip the plan by declaring itself here
 # (PROMOTE.md §1.6). The turn-end check (0.87.0+) already refused a turn that changed
 # files without a plan record, so the document allowed what the check blocked. The
-# path is closed: every change goes through a plan, whatever its size. Only a release
-# and a Core sync stay exempt (plan-link.sh exempt). The flag is kept so an old habit
+# path is closed: every change leaves a record — a plan, or one line when it is small
+# (0.107.0+, plan-link.sh exempt --kind small). A release and a Core sync stay exempt. The flag is kept so an old habit
 # gets told where to go instead of an "unknown flag".
 if [[ "$MODE" == "fast" ]]; then
   cat >&2 <<'REMOVED'
-FAST_REMOVED: the fast-path is gone — a change without a plan is not allowed, whatever its size.
-  Make a plan first (the promote action), then run the work action on it.
+FAST_REMOVED: the fast-path is gone — every change leaves a record.
+  A small change (a value, a line or two): plan-link.sh exempt --kind small --why "<what was changed>".
+  Anything larger: make a plan first (the promote action), then run the work action on it.
   Only a release and a Core sync need no plan: plan-link.sh exempt --kind release|sync --why "<one line>".
 REMOVED
   exit 2
@@ -208,6 +209,36 @@ if [[ "$MODE" == "archive" ]]; then
     echo "$WRAPUP_CHECK" >&2
     echo "ERROR: not archived — fill every field of $TARGET_DIR/WRAPUP.md, then run the archive again" >&2
     exit 1
+  fi
+  # 0.107.0+ 끝내는 문(계획 20261129-wookiya1364-one-shot-loop): 이번 일이 안 쓰게 만든 코드 · 없는 함수를 부르는 시험이 남았거나
+  # 순수 함수 사전이 코드와 다르면 옮기지 않는다. 사전이 주석에서 만들어지는 프로젝트는 검사 앞에서 사전을 다시 만든다(사전이 원본인
+  # 프로젝트는 만들지 않는다 — 원본을 고쳐 쓰지 않는다). 검사 스크립트나 사전이 없으면 그 검사는 건너뛴다.
+  # 끄기: 설정 SCV_FINISH_GATE=off — 0.106 과 같다. 사전 검사만 끄기: SCV_CATALOG_GATE=off (계획 끝 검사와 같은 스위치).
+  declare -F settings_get >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
+  FG_SW=""; declare -F settings_get >/dev/null 2>&1 && FG_SW="$(settings_get SCV_FINISH_GATE 2>/dev/null | tr -d '"[:space:]' | tr '[:upper:]' '[:lower:]' || true)"
+  if [[ "$FG_SW" != off && -f "$SCRIPT_DIR/dead-code.sh" && -f "$SCRIPT_DIR/lib/dead-code.sh" ]] && source "$SCRIPT_DIR/lib/dead-code.sh" 2>/dev/null; then
+    FG_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    FG_DEAD_OUT="$(bash "$SCRIPT_DIR/dead-code.sh" check 2>&1 || true)"
+    FG_DEAD="$(printf '%s\n' "$FG_DEAD_OUT" | grep -c '^DEAD: ' || true)"; FG_STALE="$(printf '%s\n' "$FG_DEAD_OUT" | grep -c '^STALE-TEST: ' || true)"
+    FG_CAT=none; FG_CAT_OUT=""
+    FG_CSW=""; declare -F settings_get >/dev/null 2>&1 && FG_CSW="$(settings_get SCV_CATALOG_GATE 2>/dev/null | tr -d '"[:space:]' | tr '[:upper:]' '[:lower:]' || true)"
+    if [[ "$FG_CSW" != off && -n "$FG_ROOT" && -f "$SCRIPT_DIR/pure-catalog.sh" ]]; then
+      if [[ -f "$FG_ROOT/core/scripts/pure-catalog.sh" && -f "$FG_ROOT/core/contracts/purity.md" ]]; then
+        (cd "$FG_ROOT" && bash core/scripts/pure-catalog.sh build >/dev/null 2>&1) || true
+        if FG_CAT_OUT="$(cd "$FG_ROOT" && bash core/scripts/pure-catalog.sh check 2>&1)"; then FG_CAT=ok; else FG_CAT=fail; fi
+      elif [[ -d "$FG_ROOT/scv/core/catalog/pure" ]]; then
+        [[ -f "$FG_ROOT/scv/core/catalog/pure/SOURCE" ]] || (cd "$FG_ROOT" && bash "$SCRIPT_DIR/pure-catalog.sh" build --project >/dev/null 2>&1) || true
+        if FG_CAT_OUT="$(cd "$FG_ROOT" && bash "$SCRIPT_DIR/pure-catalog.sh" check --project 2>&1)"; then FG_CAT=ok; else FG_CAT=fail; fi
+      fi
+    fi
+    FG_WHY="$(scv_finish_gate "${FG_DEAD:-0}" "${FG_STALE:-0}" "$FG_CAT")"
+    if [[ "$FG_WHY" != pass ]]; then
+      printf '%s\n' "$FG_DEAD_OUT" | grep -E '^(DEAD|STALE-TEST|KEPT): ' >&2 || true
+      [[ "$FG_CAT" == fail ]] && printf '%s\n' "$FG_CAT_OUT" | tail -n 20 >&2
+      echo "ERROR: not archived — $FG_WHY. Delete the code and tests named above (or keep a name with its reason in scv/core/dead-code.keep), bring the dictionary up to date, then run the archive again" >&2
+      exit 1
+    fi
+    printf '%s\n' "$FG_DEAD_OUT" | tail -n 1
   fi
   mkdir -p "$ARCHIVE_DIR"
   mv "$TARGET_DIR" "$DEST"

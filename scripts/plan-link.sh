@@ -16,7 +16,8 @@
 #                                                                  (0.87.0+ 계획 안 일의 진행 한 줄 — 대시보드가 이 줄로 단계를 센다)
 #   append · progress 는 0.87.0+ 부터 적으려는 글이 계획의 Non-Goals 와 겹치면 종료 코드 3 (사용자에게 물은 뒤 --accept-conflict)
 #   겹침 = 그 Non-Goals 항목 낱말의 절반 이상이 적으려는 글에 있음(0.88.2+ — 낱말 하나만 같은 글은 통과)
-#   plan-link.sh exempt --kind release|sync --why "<이유>"         (0.87.0+ 계획 없이 해도 되는 정한 예외)
+#   plan-link.sh exempt --kind release|sync|small --why "<이유>"   (0.87.0+ 계획 없이 해도 되는 정한 예외. small 은 0.107.0+ —
+#                                                                  작은 일의 한 줄 기록, 턴 끝 검사가 크기 한도를 본다)
 #   split · join 은 두 일을 가르고 합친다: 두 일이 같은 파일을 고치지 않을 때만, 하던 계획 A 를 따로 만든 폴더(git worktree)로
 #   보내 이어 가게 하고 새 계획 B 는 원래 폴더에서 한다. 가를 때 A 의 확인 명령(TESTS.md 의 실행 블록 · --verify)을 돌려
 #   결과를 계획 폴더에 적어 두고, 합친 뒤 다시 돌려 "이름: 값" 줄끼리 비교한다. 겹치거나 고칠 파일을 모르면 종료 코드 3
@@ -453,19 +454,28 @@ case "$CMD" in
     done
     [[ -n "$WHY" ]] || usage
     if [[ "$(scv_tc_exempt_ok "$KIND")" != yes ]]; then
-      echo "✖ 예외는 release · sync 만 된다 (받은 값: ${KIND:-빈 값}) — 그 밖의 일은 계획을 만든다" >&2; exit 2
+      echo "✖ 예외는 release · sync · small 만 된다 (받은 값: ${KIND:-빈 값}) — 그 밖의 일은 계획을 만든다" >&2; exit 2
     fi
     ENTRY="$(scv_tc_exempt_entry "$DAY" "$KIND" "$WHY" "$TAG")"
     if [[ -n "$TURN_DIR" && -d "$TURN_DIR/.turn-plan" && ! -L "$TURN_DIR/.turn-plan" ]]; then
       printf '%s\n' "$ENTRY" >> "$TURN_DIR/.turn-plan/exempt"
     fi
+    EXEMPT_PLAN=""
     for FA in "$PROMOTE_DIR"/*/PLAN.md; do
       [[ -f "$FA" ]] || continue
       TA="$(read_plan "$FA"; printf x)"; TA="${TA%x}"
       case "$(scv_plan_fm_get "$TA" status)" in in_progress|testing) ;; *) continue ;; esac
       NA="$(scv_plan_history_add "$TA" "$ENTRY"; printf x)"; NA="${NA%x}"
-      write_plan "$FA" "$TA" "$NA"; break
+      write_plan "$FA" "$TA" "$NA"; EXEMPT_PLAN=1; break
     done
+    # 작은 일(0.107.0+): 진행 중 계획이 없으면 그 한 줄이 남을 곳이 없다 — 작은 일 기록(scv/SMALL_CHANGES.md, 덧붙이기만)에 남긴다.
+    if [[ "$KIND" == small && -z "$EXEMPT_PLAN" ]]; then
+      SMALL_LOG="$(dirname "$PROMOTE_DIR")/SMALL_CHANGES.md"
+      if [[ ! -L "$SMALL_LOG" ]]; then
+        [[ -f "$SMALL_LOG" ]] || printf '%s\n\n' "# 작은 일 기록 — 계획 파일 없이 한 줄로 끝낸 변경 (덧붙이기만 한다)" > "$SMALL_LOG"
+        printf -- '- %s\n' "${ENTRY//$'\n'/ · }" >> "$SMALL_LOG"
+      fi
+    fi
     leave_receipt exempt
     echo "EXEMPT: $KIND — $WHY"
     ;;

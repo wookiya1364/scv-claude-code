@@ -323,6 +323,10 @@ _effort_block() {  # <모델 id(정규화)> <대화 기록 경로>
       fi ;;
     ask)
       ch="$(_harm_channel)"; [[ "$ch" == "none" ]] && return 0
+      # 처음과 끝만 묻는 방식에서는 effort 를 묻게 하지 않는다 — 일하는 중의 질문이 된다(계획 20261129-wookiya1364-one-shot-loop).
+      if declare -F scv_ask_mode >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null; then
+        [[ "$(scv_ask_mode "$(_setting SCV_ASK_MODE)")" == "ends" ]] && return 0
+      fi
       scv_mp_effort_block ask "$id" "$now" "$row" "$ch"; printf '\n'
       # 실은 것만 적는다(몇 번째인지) — '물었다'는 턴 끝 · 선택 창 답에서 실제로 물은 것을 본 뒤에 적는다(_effort_settle).
       _put "$EFFORT_ASKED_FILE" "$(scv_mp_effort_state_next "$all" "$keyline" shown)"
@@ -608,6 +612,22 @@ case "$cmd" in
       echo "FORMAT: scope | - | <what this turn changes; start with '변경 없음 — …' when no file changes>, then rewrite | - | <rewritten request>"
       exit 0
     fi
+    # 0.107.0+ (계획 20261129-wookiya1364-one-shot-loop) — 파일을 바꾸는 턴의 두 줄: 요청에 없지만 하려던 일 · 가장 싼 확인과 예상 시간.
+    # 적혀 있으면 판정한다: 보탠 일이 있으면 등록하지 않고, 검증 줄에 시간이 없으면 다시 적게 한다. 없어도 등록은 되고 한 줄로 알린다
+    # (가벼운 루프의 훅 등록과 예전 두 줄 제출이 그대로 되게). 5분(SCV_VERIFY_QUICK_SECONDS)을 넘는 검증은 등록 뒤 한 줄로 알린다.
+    _na="$(scv_mp_register_value "$_sub" not_asked)"; _vf="$(scv_mp_register_value "$_sub" verify)"; _vs=""
+    if [[ -n "$_na" && "$(scv_mp_not_asked "$_na")" == "added" ]]; then
+      echo "REGISTER: refused — not_asked names work the request did not ask for: $(printf '%s' "$_na" | head -c 200)"
+      echo "  Do not do it. Register again with 'not_asked | - | 없음', and name it in the end report as not done — the person decides."
+      exit 0
+    fi
+    if [[ -n "$_vf" ]]; then
+      _vs="$(scv_mp_verify_seconds "$_vf")"
+      if [[ -z "$_vs" ]]; then
+        echo "REGISTER: incomplete — verify needs the expected time of the cheapest check (e.g. 'verify | - | 관련 시험 한 번 · 30초')"
+        exit 0
+      fi
+    fi
     _tok="$(_first_line "$TOKEN_FILE")"
     _red="$_sub"; [[ -f "$SCRIPT_DIR/journal-append.sh" ]] && _red="$(printf '%s' "$_sub" | bash "$SCRIPT_DIR/journal-append.sh" --redact-only 2>/dev/null || printf '%s' "$_sub")"
     # v0.65.0+ — 첫 줄 셋째 칸은 등록마다 새로 생기는 차례 — 선택 창 답이 이 등록 뒤에 왔는지 가른다.
@@ -617,6 +637,13 @@ case "$cmd" in
     if [[ "$(_first_line "$REG_FILE")" != "$_first" ]]; then echo "REGISTER: failed — could not save the registration ($REG_FILE); tell the user"; exit 0; fi
     echo "REGISTERED: turn ${_tok:-?} · model $ID"
     _rewrite_out "$_red"
+    _vq="${SCV_VERIFY_QUICK_SECONDS:-300}"; [[ "$_vq" =~ ^[0-9]+$ ]] || _vq=300
+    if [[ -n "$_vs" ]] && (( _vs > _vq )); then
+      echo "LONG_VERIFY: the check you named takes about ${_vs}s (over ${_vq}s) — run a cheaper check that can fail first (one case before and after, one test); run the long one only after that passes, say its expected time before it starts, and not at all if the request did not call for it."
+    fi
+    if [[ -z "$(scv_mp_scope_forbid "$(scv_mp_register_value "$_sub" scope)" 2>/dev/null)" && ( -z "$_na" || -z "$_vf" ) ]]; then
+      echo "NOTE: a turn that changes files also registers 'not_asked | - | <work you were about to add that the request did not ask for, or 없음>' and 'verify | - | <the cheapest check · its expected time>' — add them next time."
+    fi
     ;;
   kind)
     # v0.63.0+ — 스위치와 무관하게 판별만 한다. 입력은 표준 입력의 프롬프트(64KB 까지).
