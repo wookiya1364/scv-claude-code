@@ -3,7 +3,8 @@
 # 다른 목표면 기존 계획 A 를 보류로 바꾸고 새 계획 B 에 "끝나면 A 로 돌아감"을 적는다.
 # B 가 끝나면 A 를 다시 진행 중으로 돌린다. 판단(같은 목표인가)은 모델이, 기록과 대조는 이 스크립트가 한다.
 #
-#   plan-link.sh append <A> --after <N> --step "<단계 글>" --why "<이유>"
+#   plan-link.sh append <A> --after <N> --step "<단계 글>" --why "<이유>" [--finished-ok]
+#     마지막 단계가 끝난 계획에는 붙이지 않는다(0.108.0+) — 새 계획 · 작은 길 · --redo. 사용자가 붙이라고 하면 --finished-ok
 #   plan-link.sh append <A> --redo <N> --why "<이유>"
 #   plan-link.sh check-before <A> <B>
 #   plan-link.sh pause <A> --by <B> --resume-at <N> --why "<이유>" [--accept-conflict]
@@ -62,7 +63,7 @@ utf8_locale
 # @effect usage
 # 이유: 사용법을 표준 오류에 쓰고 끝낸다
 usage() {
-  sed -n '6,13p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  sed -n '6,15p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
   exit 2
 }
 
@@ -160,7 +161,7 @@ turn_info
 
 case "$CMD" in
   append)
-    A="$1"; shift; AFTER=""; STEP=""; REDO=""; WHY=""; ACCEPT=0
+    A="$1"; shift; AFTER=""; STEP=""; REDO=""; WHY=""; ACCEPT=0; FINOK=0
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --after) AFTER="${2:-}"; shift 2 ;;
@@ -168,6 +169,7 @@ case "$CMD" in
         --redo) REDO="${2:-}"; shift 2 ;;
         --why) WHY="${2:-}"; shift 2 ;;
         --accept-conflict) ACCEPT=1; shift ;;
+        --finished-ok) FINOK=1; shift ;;
         *) usage ;;
       esac
     done
@@ -175,6 +177,13 @@ case "$CMD" in
     [[ -z "$TAG" ]] || WHY="$WHY"$'\n'"$TAG"
     FA="$(find_plan "$A")" || exit 1
     TA="$(read_plan "$FA"; printf x)"; TA="${TA%x}"
+    if [[ -z "$REDO" && "$FINOK" -eq 0 ]]; then
+      GATE="$(scv_plan_append_gate "$TA")"
+      if [[ "$GATE" != pass ]]; then
+        echo "STOPPED: $A — $GATE. 새 일이면 새 계획(/scv:promote), 값 하나 · 한두 줄이면 작은 길(plan-link.sh exempt --kind small), 이 계획의 결과를 고치는 일이면 append --redo <단계>, 사용자가 그래도 이 계획에 붙이라고 하면 --finished-ok 로 다시" >&2
+        exit 3
+      fi
+    fi
     if [[ -n "$STEP" ]]; then
       OUT="$(scv_tc_nongoal_hits "$TA" "${STEP%% — *}")"
       if [[ -n "$OUT" && "$ACCEPT" -eq 0 ]]; then
