@@ -979,3 +979,119 @@ scv_gear_request_line() {
     printf "%s", s }')"
   printf '%s\t%s\t%s' "$day" "$norm" "$show"
 }
+
+# @pure
+# 역할: 기어 확인 물음의 답을 할 일로 바꾼다 — '실행'이면 확인으로 적기(confirm), 거절하는 답이면 그 실행을 끝내기(end), 그 밖의 글(되물음 등)이면 그대로 둠(keep)
+# 종류: 판정/gear
+# 예: "실행" → "confirm"
+# 예: "실행 (Recommended)" → "confirm"
+# 예: "실행하지 않음" → "end"
+# 예: "실행하지 않음 (추천)" → "end"
+# 예: "취소" → "end"
+# 예: "Do not run" → "end"
+# 예: "Cancel" → "end"
+# 예: "이게 뭐 하는 단계야?" → "keep"
+# 예: "" → "keep"
+scv_gear_answer_effect() {
+  local a="${1:-}"
+  if [[ "$(scv_gear_confirm_ok "$a")" == yes ]]; then printf 'confirm'; return 0; fi
+  a="${a#"${a%%[![:space:]]*}"}"; a="${a%"${a##*[![:space:]]}"}"
+  [[ "$a" != *" ("*")" ]] || a="${a% (*}"
+  case "$a" in
+    "실행하지 않음"|"취소"|"Do not run"|"Cancel"|"実行しない"|"キャンセル") printf 'end' ;;
+    *) printf 'keep' ;;
+  esac
+}
+
+# @pure
+# 역할: 한 실행의 값을 탭으로 나눈 한 줄로 만든다 — 표 · 기어 · 종류(confirm · handoff, 멈추지 않았으면 run) · 멈춘 단계 · 지금 단계 · 단계 수 · 멈춘 때(초). 빈 값은 - 로 적고, 표나 기어 이름이 없으면 빈 값
+# 종류: 조립/gear
+# 예: "ab12cd34" "deploy" "confirm" "2" "2" "3" "1700000000" → $'ab12cd34\tdeploy\tconfirm\t2\t2\t3\t1700000000'
+# 예: "ab12cd34" "deploy" "" "" "1" "3" "" → $'ab12cd34\tdeploy\trun\t-\t1\t3\t-'
+# 예: "ab12cd34" "deploy" "confirm" "x" "2" "3" "soon" → $'ab12cd34\tdeploy\tconfirm\t-\t2\t3\t-'
+# 예: "" "deploy" "confirm" "2" "2" "3" "1" → ""
+# 예: "ab12cd34" "" "confirm" "2" "2" "3" "1" → ""
+scv_gear_run_row() {
+  local tok="${1:-}" name="${2:-}" kind="${3:-}" wait="${4:-}" at="${5:-}" n="${6:-}" since="${7:-}"
+  [[ -n "$tok" && -n "$name" ]] || return 0
+  case "$kind" in confirm|handoff) ;; *) kind="run" ;; esac
+  [[ "$wait" =~ ^[0-9]{1,4}$ ]] || wait="-"
+  [[ "$at" =~ ^[0-9]{1,4}$ ]] || at="-"
+  [[ "$n" =~ ^[0-9]{1,4}$ ]] || n="-"
+  [[ "$since" =~ ^[0-9]{1,12}$ ]] || since="-"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$tok" "$name" "$kind" "$wait" "$at" "$n" "$since"
+}
+
+# @pure
+# 역할: 멈춘 실행이 한도를 넘겨 오래됐는지 가린다 — 지금과 멈춘 때(초)의 차이가 한도(초) 이상이면 yes. 멈춘 때나 지금을 모르면 no
+# 종류: 판정/gear
+# 예: "1000" "87400" "86400" → "yes"
+# 예: "1000" "87399" "86400" → "no"
+# 예: "-" "87400" "86400" → "no"
+# 예: "" "87400" "86400" → "no"
+# 예: "1000" "" "86400" → "no"
+scv_gear_run_stale() {
+  local since="${1:-}" now="${2:-}" limit="${3:-}"
+  [[ "$since" =~ ^[0-9]{1,12}$ && "$now" =~ ^[0-9]{1,12}$ && "$limit" =~ ^[0-9]{1,12}$ ]] || { printf 'no'; return 0; }
+  if (( now - since >= limit )); then printf 'yes'; else printf 'no'; fi
+}
+
+# @pure
+# 역할: 같은 기어를 새로 돌릴 때 버릴 옛 멈춤의 표를 고른다 — 실행 줄들에서 기어 이름이 같고 멈춰 있는(confirm · handoff) 것만, 줄마다 표 하나
+# 종류: 꺼내기/gear
+# 예: $'aa\tdeploy\tconfirm\t2\t2\t3\t1\nbb\tother\tconfirm\t1\t1\t2\t1\ncc\tdeploy\trun\t-\t1\t3\t-' "deploy" → "aa"
+# 예: $'aa\tdeploy\tconfirm\t2\t2\t3\t1\ndd\tdeploy\thandoff\t1\t1\t3\t1' "deploy" → $'aa\ndd'
+# 예: $'aa\tdeploy\tconfirm\t2\t2\t3\t1' "other" → ""
+# 예: "" "deploy" → ""
+scv_gear_runs_superseded() {
+  local rows="${1:-}" name="${2:-}"
+  [[ -n "$rows" && -n "$name" ]] || return 0
+  printf '%s\n' "$rows" | LC_ALL=C awk -F'\t' -v n="$name" '$2 == n && ($3 == "confirm" || $3 == "handoff") { print $1 }'
+}
+
+# @pure
+# 역할: 한 기어를 흐름에 쓰는 다른 기어의 이름을 찾는다 — "기어<TAB>flow 값" 줄들에서 흐름의 단계 이름이 그 기어와 같은 것(자기 자신은 뺀다), 줄마다 이름 하나
+# 종류: 꺼내기/gear
+# 예: $'a\tx | b | y\nb\tx | @\nc\tb' "b" → $'a\nc'
+# 예: $'a\tx | y\nb\tx' "b" → ""
+# 예: $'a\tab | b2' "b" → ""
+# 예: "" "b" → ""
+scv_gear_users() {
+  local lines="${1:-}" name="${2:-}" line g out="" tok
+  [[ -n "$lines" && -n "$name" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" == *$'\t'* ]] || continue
+    g="${line%%$'\t'*}"
+    [[ "$g" != "$name" ]] || continue
+    while IFS= read -r tok; do
+      if [[ "$tok" == "$name" ]]; then out+="${out:+$'\n'}$g"; break; fi
+    done <<< "$(scv_gear_flow_parse "${line#*$'\t'}")"
+  done <<< "$lines"
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 기어를 지워도 되는지 정한다 — 이름이 쓸 수 있는 모양이고, 사전의 종류가 gear 이고, 그 기어를 쓰는 기어가 없고, 살아 있는 실행이 없으면 pass. 아니면 거절 까닭 한 줄
+# 종류: 판정/gear
+# 예: "deploy" "gear" "" "" → "pass"
+# 예: "deploy" "tooth" "" "" → "지울 수 없음 — deploy 는 톱니입니다(기어만 지웁니다)"
+# 예: "deploy" "" "" "" → "지울 수 없음 — 사전에 없는 기어: deploy"
+# 예: "deploy" "gear" $'all\nnightly' "" → "지울 수 없음 — all · nightly 의 흐름이 이 기어를 씁니다"
+# 예: "deploy" "gear" "" "ab12cd34" → "지울 수 없음 — 돌고 있거나 멈춰 있는 실행이 있습니다(ab12cd34)"
+# 예: "../x" "gear" "" "" → "지울 수 없음 — 쓸 수 없는 이름"
+scv_gear_remove_gate() {
+  local name="${1:-}" kind="${2:-}" users="${3:-}" live="${4:-}"
+  if [[ "$(scv_gear_name_ok "$name")" != yes ]]; then printf '지울 수 없음 — 쓸 수 없는 이름'; return 0; fi
+  case "$kind" in
+    gear) ;;
+    tooth) printf '지울 수 없음 — %s 는 톱니입니다(기어만 지웁니다)' "$name"; return 0 ;;
+    *) printf '지울 수 없음 — 사전에 없는 기어: %s' "$name"; return 0 ;;
+  esac
+  if [[ -n "$users" ]]; then
+    printf '지울 수 없음 — %s 의 흐름이 이 기어를 씁니다' "$(printf '%s' "$users" | LC_ALL=C awk 'NF { printf "%s%s", (n++ ? " · " : ""), $0 }')"; return 0
+  fi
+  if [[ -n "$live" ]]; then
+    printf '지울 수 없음 — 돌고 있거나 멈춰 있는 실행이 있습니다(%s)' "$(printf '%s' "$live" | LC_ALL=C awk 'NF { printf "%s%s", (n++ ? " · " : ""), $0 }')"; return 0
+  fi
+  printf 'pass'
+}
