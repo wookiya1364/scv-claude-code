@@ -78,9 +78,11 @@ m1=no; [[ -e sent.marker ]] && m1=yes
 bash "$G" confirm --question "이 단계를 실행할까요? $tag" --answer "실행하지 않음" >/dev/null 2>&1
 bash "$G" resume "$tok" >/dev/null 2>&1 </dev/null; rcB=$?
 m2=no; [[ -e sent.marker ]] && m2=yes
-bash "$G" confirm --question "이 단계를 실행할까요? $tag" --answer "실행" >/dev/null 2>&1
-out4="$(bash "$G" resume "$tok" 2>/dev/null </dev/null)"; rcC=$?
-if [[ $rc == 11 && -n "$tok" && "$tag" == "[기어 확인 $tok:2]" && $rcA == 11 && $m1 == no && $rcB == 11 && $m2 == no && $rcC == 0 && "$out4" == HELLO && -e sent.marker ]]; then ok "T4 밖으로 톱니: 확인 전 멈춤(11) · 거절 답으로는 안 돎 · 실행 답 뒤에만 돎"
+# 거절은 그 실행의 끝이다(계획 20261130-wookiya1364-gear-pane-flow-delete-fold) — 다시 돌린 실행에 '실행'이라고 답해야 돈다
+out="$(printf 'hello\n' | bash "$G" run g-out 2>/dev/null)"; tok2="$(token_of "$out")"; tag2="$(tag_of "$out")"
+bash "$G" confirm --question "이 단계를 실행할까요? $tag2" --answer "실행" >/dev/null 2>&1
+out4="$(bash "$G" resume "$tok2" 2>/dev/null </dev/null)"; rcC=$?
+if [[ $rc == 11 && -n "$tok" && "$tag" == "[기어 확인 $tok:2]" && $rcA == 11 && $m1 == no && $rcB == 2 && $m2 == no && $rcC == 0 && "$out4" == HELLO && -e sent.marker ]]; then ok "T4 밖으로 톱니: 확인 전 멈춤(11) · 거절 답은 그 실행을 끝냄(이어가기 2 · 안 돎) · 실행 답 뒤에만 돎"
 else bad "T4 rc=$rc rcA=$rcA m1=$m1 rcB=$rcB m2=$m2 rcC=$rcC out4=$out4"; fi
 
 # T5 — 검사가 표시 없는 위험 명령을 잡고, 잡힌 톱니는 예시로도 돌리지 않는다(밖으로 표시가 있으면 지목하지 않는다)
@@ -237,15 +239,19 @@ cp "$WORK/teeth.bak" scv/gears/teeth/TEETH.md
 # T20 — 실행처럼 보이는 거절 답은 확인이 아니고, 나중의 거절은 앞의 확인을 거두고, 지난 단계의 물음으로 다음 단계가 열리지 않는다
 rm -f sent.marker
 t20=""
-for a in "실행 하지 마세요" "실행 안 함" "Run later" "실행하지 않음"; do
+# 실행도 거절도 아닌 답은 기다림을 그대로 둔다(11). 거절 답("실행하지 않음")은 그 실행을 끝낸다(이어가기 2) — 어느 쪽이든 톱니는 돌지 않는다
+for a in "실행 하지 마세요" "실행 안 함" "Run later"; do
   out="$(printf 'hello\n' | bash "$G" run g-out 2>/dev/null)"; tok="$(token_of "$out")"; tag="$(tag_of "$out")"
   bash "$G" confirm --question "보낼까요? $tag" --answer "$a" >/dev/null 2>&1
   bash "$G" resume "$tok" >/dev/null 2>&1 </dev/null; [[ $? == 11 && ! -e sent.marker ]] || t20="$t20 [$a]"
 done
 out="$(printf 'hello\n' | bash "$G" run g-out 2>/dev/null)"; tok="$(token_of "$out")"; tag="$(tag_of "$out")"
+bash "$G" confirm --question "보낼까요? $tag" --answer "실행하지 않음" >/dev/null 2>&1
+bash "$G" resume "$tok" >/dev/null 2>&1 </dev/null; [[ $? == 2 && ! -e sent.marker ]] || t20="$t20 [실행하지 않음]"
+out="$(printf 'hello\n' | bash "$G" run g-out 2>/dev/null)"; tok="$(token_of "$out")"; tag="$(tag_of "$out")"
 bash "$G" confirm --question "보낼까요? $tag" --answer "실행" >/dev/null 2>&1
 bash "$G" confirm --question "보낼까요? $tag" --answer "실행하지 않음" >/dev/null 2>&1
-bash "$G" resume "$tok" >/dev/null 2>&1 </dev/null; [[ $? == 11 && ! -e sent.marker ]] || t20="$t20 [거절이 확인을 못 거둠]"
+bash "$G" resume "$tok" >/dev/null 2>&1 </dev/null; [[ $? == 2 && ! -e sent.marker ]] || t20="$t20 [거절이 확인을 못 거둠]"
 tooth send2 outward text text ': > sent2.marker; cat'
 bash "$G" new g-two --kind gear --flow "send | send2" --does "밖으로 두 번" >/dev/null
 out="$(printf 'hello\n' | bash "$G" run g-two 2>/dev/null)"; tok="$(token_of "$out")"; tag1="$(tag_of "$out")"

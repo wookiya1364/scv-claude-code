@@ -127,9 +127,15 @@ in the gear's file, the value given to `run`. A name no tooth of the flow declar
   out, put the tag at the end of the question exactly as printed, and offer exactly two options, `실행` and
   `실행하지 않음` (`Run` and `Do not run` are read the same way). Only after the user picks `실행` does `resume <token>` run that tooth — the answer is recorded by the
   hook for that one step, and a `resume` without it stops at 11 again. Any other answer, a free-text one included, is
-  not a confirmation, and a later refusal withdraws an earlier `실행`. On `실행하지 않음`, stop and say the step did not run. On a host with
+  not a confirmation, and a later refusal withdraws an earlier `실행`. On `실행하지 않음`, stop and say the step did not run — that answer ends the run: its state is removed, and a later `resume` of that token is refused. A run nobody answers is removed after 24 hours, and running the same gear again drops its older stop. On a host with
   no choice tool the confirmation cannot be recorded: tell the user the step needs them to run it themselves.
 - **Exit 1** — a check failed before any step ran, or a tooth failed: relay the `GEAR_ERROR` lines.
+
+**Stopped runs, and removing a gear.** `gear.sh runs` lists the runs that are stopped or still running, one line each
+(token · gear · kind · the step it stopped at · the step it is at · the number of steps · when it stopped);
+`gear.sh drop <token>` drops a stopped one — its step does not run. `gear.sh remove <name>` deletes that one gear and
+rebuilds the index; the teeth stay. It is refused (exit 1, with the reason) while another gear's flow uses the gear or
+a run of it is alive. Remove a gear only when the user asks for that gear to be deleted.
 
 ## Step 3 — Make a gear
 
