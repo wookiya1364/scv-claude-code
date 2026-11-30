@@ -60,8 +60,8 @@ _lc="$(printf '%s\n' "$O1" | grep -n '^\[SCV choices\]' | head -1 | cut -d: -f1)
 [[ -n "$_lc" && -n "$_ls" && "$_ls" == "$((_lc + 1))" ]] && ok "고르게 할 때 줄 바로 뒤에 실린다" || fail "T1 자리: choices=$_lc show-real=$_ls"
 _bc="$(printf '%s' "$B1" | wc -c | tr -d ' ')"
 # 상한 640 → 760B: 검토 시점 문구(계획 20261009-wookiya1364-show-real-at-checkpoint)를 더해 선택 창 블록이 742B — 매 턴 전체 상한
-# (12,000B, test-help-budget)은 그대로 지킨다.
-(( _bc <= 760 )) && ok "안내 ${_bc}B ≤ 760B (매 턴 스택 상한 — test-help-budget T12 와 함께)" || fail "T1 크기 ${_bc}B"
+# (이어지는 턴 4,000B — test-help-rewrite-only 의 "매 턴 글 크기")은 그대로 지킨다.
+(( _bc <= 760 )) && ok "안내 ${_bc}B ≤ 760B (매 턴 글 상한 — test-help-rewrite-only 와 함께)" || fail "T1 크기 ${_bc}B"
 # 검토 시점 문구 — 사용자가 정한 검토 시점은 앞당기지 않고, 그때 요약 대신 실제 실행 결과를 보이며 묻는다(묻는 통로에만).
 grep -qF '검토 시점을 정해 두었으면' <<<"$B1" && grep -qF '앞당기지 말고' <<<"$B1" && grep -qF '요약 대신 실제로 돌린 결과' <<<"$B1" \
   && ok "검토 시점 문구가 실린다(앞당기지 않음 · 요약 대신 실제 실행 결과)" || fail "T1 검토 시점 문구: [$B1]"

@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
-# Self-onboarding output for the SCV plugin.
-# Prints: overview, skill list, current project diagnosis, next action.
+# help.sh — the help action's script. Two forms:
+#
+#   help.sh                                         a short overview (what SCV is, the actions, where to
+#                                                   go) + this project's diagnosis + the next step
+#   help.sh --with-context [--model <id>] [--effort <v>]
+#                                                   a request came with the call: print only the GUIDE
+#                                                   lines of that model's prompting guide, nothing else
+#
+# The per-turn hook runs the first form and keeps the diagnosis part (lib/force-help.sh
+# scv_force_trim_diagnosis). Until 0.109.0 the second form printed a conversation header
+# (ARG_CONTEXT · ARG_CONVERSATION · UNFINISHED_CONVERSATIONS · LEGACY_CONVERSATIONS · PROTOCOL) and, for a
+# search, an archive index: help chose a conversation mode from them. Help now only rewrites the
+# request for the answering model (protocols/help.md), so that header is gone. A free-form argument
+# (the old direct form) is never read — it only means "a request came with the call".
+# The helper is strictly read-only on the project.
 set -uo pipefail
 
 VERBOSE=0
 HAS_CONTEXT=0
-# v0.48.0+: --with-context prints only the parse header (ARG_CONTEXT · ARG_CONVERSATION ·
-# UNFINISHED_CONVERSATIONS · LEGACY_CONVERSATIONS) and exits — the per-turn hook already
-# carries the diagnosis, so printing it again here doubled every turn. --archive-index adds
-# the ARCHIVE_INDEX block for the archive-search branch only. The no-flag (diagnosis) form and
-# the legacy positional-argument form keep their full output byte for byte.
-HEADER_ONLY=0
-WANT_INDEX=0
-# v0.9.0+: collect non-flag args as the "conversation argument" (free-form text
-# the user typed after /scv:help). If empty, /scv:help runs in diagnosis mode.
-# If non-empty, /scv:help enters conversation mode (the help protocol handles).
-CONV_ARG=""
-# v0.59.0+: --model <id> (또는 --model=<id>) — 답하는 모델이 자기 모델 id 를 넘긴다. 헤더 끝에
-# GUIDE 줄들(이 모델의 프롬프팅 가이드 원문을 읽어야 하나)이 붙는다. 없으면 출력은 이전과 바이트 단위로 같다.
+# v0.59.0+: --model <id> (또는 --model=<id>) — 답하는 모델이 자기 모델 id 를 넘긴다. GUIDE 줄들(이 모델의 프롬프팅 가이드
+# 원문을 읽어야 하나)이 나온다.
 # 0.89.0+: --effort <값> (또는 --effort=<값>) — 답하는 모델이 자기 세션의 effort 를 알면 함께 넘긴다(권장 effort 요청의
-# 지금 값 — 호스트가 값을 주면 그것이 먼저다). 없으면 출력은 이전과 바이트 단위로 같다.
+# 지금 값 — 호스트가 값을 주면 그것이 먼저다).
 MODEL_ID=""; HAS_MODEL=0; _want_model=0; EFFORT_VAL=""; _want_effort=0
 for a in "$@"; do
   if [[ $_want_model -eq 1 ]]; then MODEL_ID="$a"; HAS_MODEL=1; _want_model=0; continue; fi
@@ -32,9 +34,8 @@ for a in "$@"; do
   esac
   case "$a" in
     --verbose|-v) VERBOSE=1 ;;
-    --with-context) HAS_CONTEXT=1; HEADER_ONLY=1 ;;
-    --archive-index) HAS_CONTEXT=1; HEADER_ONLY=1; WANT_INDEX=1 ;;
-    *) HAS_CONTEXT=1; WANT_INDEX=1; CONV_ARG="${CONV_ARG:+$CONV_ARG }$a" ;;
+    --with-context|--archive-index) HAS_CONTEXT=1 ;;   # --archive-index: the old search form — same as --with-context now
+    *) HAS_CONTEXT=1 ;;                                # a free-form argument: not read, not echoed
   esac
 done
 
@@ -52,179 +53,37 @@ source "$SCRIPT_DIR/lib/scvroot.sh"
 source "$SCRIPT_DIR/lib/settings.sh"
 # 설정 표를 이 셸에 한 번 펼쳐 둔다(lib/settings.sh settings_preload) — $(settings_get …) 하위 셸이 물려받는다.
 declare -F settings_preload >/dev/null 2>&1 && { settings_preload 2>/dev/null || true; }
-# Help is usually the first action a session runs, so it is the first honest
-# chance to close a template-version gap (see scv_autosync's header). It does
-# not use scv_init_paths, hence the explicit call.
+# The per-turn hook runs this script on every turn, so it is the first honest chance to close a
+# template-version gap (see scv_autosync's header). It does not use scv_init_paths, hence the
+# explicit call.
 scv_autosync "$(scv_root_dir)"
 # shellcheck source=lib/host-profile.sh
 source "$SCRIPT_DIR/lib/host-profile.sh"
+# shellcheck source=lib/help.sh
+source "$SCRIPT_DIR/lib/help.sh"
+# shellcheck source=lib/install.sh
+source "$SCRIPT_DIR/lib/install.sh"
 
-# Emit only control-plane context for normal host use. Direct argv callers keep
-# the legacy echo for compatibility, but template-string adapters pass the
-# fixed --with-context flag and retain raw text solely in prompt data.
+# A request came with the call: the only thing the rewrite needs from here is which prompting guide
+# to read. v0.59.0+ — GUIDE: load|loaded|none (+ GUIDE_FILE / GUIDE_STALE / GUIDE_MISSING); the
+# decision lives in lib/model-prompting.sh. Without a model id there is no guide to pick.
 if [[ $HAS_CONTEXT -eq 1 ]]; then
-  echo "ARG_CONTEXT: provided"
-else
-  echo "ARG_CONTEXT: none"
-fi
-if [[ -n "$CONV_ARG" ]]; then
-  echo "ARG_CONVERSATION: ${CONV_ARG}"
-elif [[ $HAS_CONTEXT -eq 1 ]]; then
-  echo "ARG_CONVERSATION: (provided by host prompt)"
-else
-  echo "ARG_CONVERSATION:"
-fi
-
-# Unfinished conversations = active files in scv/conversations/ (NOT under archive/).
-# v0.9.0+: persisted by /scv:help conversation mode.
-# v0.22.0+: the directory is COMMITTED (redaction-filtered) — the pre-0.22.0
-# gitignored scv/.conversations/ is detected below for migration.
-CONV_DIR="scv/conversations"
-
-# The helper is strictly read-only, including argument-bearing diagnosis. The
-# host protocol creates a conversation file only after the user explicitly
-# chooses to start or resume one.
-if [[ -d "$CONV_DIR" ]]; then
-  # Top-level *.md only, excluding the safety README that v0.9.2+ auto-creates.
-  UNFINISHED=$(find "$CONV_DIR" -maxdepth 1 -type f -name '*.md' \
-                 ! -name 'README.md' 2>/dev/null | sort)
-else
-  UNFINISHED=""
-fi
-if [[ -n "$UNFINISHED" ]]; then
-  echo "UNFINISHED_CONVERSATIONS:"
-  printf '  %s\n' $UNFINISHED
-else
-  echo "UNFINISHED_CONVERSATIONS: (none)"
-fi
-
-# v0.22.0+ — legacy gitignored conversation dir detection (read-only). The
-# help protocol proposes migrating these files (through the redaction filter)
-# into the committed scv/conversations/.
-LEGACY_CONV_DIR="scv/.conversations"
-if [[ -d "$LEGACY_CONV_DIR" ]]; then
-  LEGACY_CONV_N=$(find "$LEGACY_CONV_DIR" -type f -name '*.md' \
-                    ! -name 'README.md' 2>/dev/null | wc -l | tr -d ' ')
-  echo "LEGACY_CONVERSATIONS: $LEGACY_CONV_DIR (${LEGACY_CONV_N:-0} file(s)) — migration to scv/conversations/ recommended"
-else
-  echo "LEGACY_CONVERSATIONS: (none)"
-fi
-echo ""
-
-# v0.10.0+: archive index for retrospective queries.
-# Emitted only when the host reports conversation context. The help protocol
-# classifies the prompt argument as "future-leaning" (build
-# something new — Mode B) vs "retrospective" (find / show past work — Mode B').
-# For retrospective intent it uses this index + targeted grep on PLAN.md to
-# answer; future-leaning ignores the index entirely.
-ARCHIVE_DIR="scv/archive"
-if [[ $WANT_INDEX -eq 1 ]]; then
-  if [[ -d "$ARCHIVE_DIR" ]]; then
-    # Newest archives first, capped at 30 entries to keep prompt size bounded.
-    echo "ARCHIVE_INDEX:"
-    found_any=0
-    # v0.11.0+ — INDEX.yaml fast path (frontmatter-only, no PLAN.md body reads).
-    # Falls back to per-folder PLAN.md scan when INDEX is absent.
-    index_file="$ARCHIVE_DIR/INDEX.yaml"
-    if [[ -f "$index_file" ]]; then
-      # Parse INDEX entries; derive created date from slug's YYYYMMDD prefix.
-      INDEX_OUT=$(awk '
-        function print_entry() {
-          created = substr(slug, 1, 4) "-" substr(slug, 5, 2) "-" substr(slug, 7, 2)
-          printf "  %s | %s | %s\n", slug, (title == "" ? "<no title>" : title), created
-        }
-        /^  - slug:/ {
-          if (slug != "") print_entry()
-          slug = $3; title = ""
-          next
-        }
-        /^    title:/ {
-          line = $0
-          sub(/^[[:space:]]*title:[[:space:]]*"?/, "", line)
-          sub(/"$/, "", line)
-          title = line
-        }
-        END { if (slug != "") print_entry() }
-      ' "$index_file" | sort -r | head -30)
-      if [[ -n "$INDEX_OUT" ]]; then
-        printf '%s\n' "$INDEX_OUT"
-        found_any=1
-      fi
-    else
-      while IFS= read -r dir; do
-        [[ -z "$dir" ]] && continue
-        folder=$(basename "$dir")
-        plan="$dir/PLAN.md"
-        if [[ -f "$plan" ]]; then
-          title=$(grep -m1 '^title:' "$plan" 2>/dev/null \
-            | sed 's/^title:[[:space:]]*//; s/^["'"'"']//; s/["'"'"']$//')
-          created=$(grep -m1 '^created_at:' "$plan" 2>/dev/null \
-            | sed 's/^created_at:[[:space:]]*//')
-          printf '  %s | %s | %s\n' "$folder" "${title:-<no title>}" "${created:-<no date>}"
-        else
-          printf '  %s | <no PLAN.md>\n' "$folder"
-        fi
-        found_any=1
-      done < <(find "$ARCHIVE_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null \
-                | sort -r | head -30)
-    fi
-    if [[ "$found_any" -eq 0 ]]; then
-      echo "  (empty)"
-    fi
+  if [[ $HAS_MODEL -eq 1 && -n "$EFFORT_VAL" ]]; then
+    bash "$SCRIPT_DIR/model-prompting.sh" guide --model "$MODEL_ID" --effort "$EFFORT_VAL" 2>/dev/null || echo "GUIDE: none"
+  elif [[ $HAS_MODEL -eq 1 ]]; then
+    bash "$SCRIPT_DIR/model-prompting.sh" guide --model "$MODEL_ID" 2>/dev/null || echo "GUIDE: none"
   else
-    echo "ARCHIVE_INDEX: (no archive yet)"
-  fi
-  echo ""
-fi
-
-# Header-only forms stop here: the conversation protocol needs nothing below, and the
-# per-turn hook already injected the diagnosis for this turn.
-if [[ $HEADER_ONLY -eq 1 ]]; then
-  # v0.49.0+ — PROTOCOL: load|loaded. "load" = read the full protocol file now (new session,
-  # after compact/clear/resume, every N turns, or the switch is off); "loaded" = it is already
-  # in this session's context. Read-only here: the per-turn hook and help-state.sh own the file.
-  _hs_lib="$SCRIPT_DIR/lib/help-state.sh"
-  if [[ -f "$_hs_lib" ]] && source "$_hs_lib" 2>/dev/null; then
-    _hs_sw="$(scv_hstate_switch "$(settings_get SCV_HELP_LOAD_ONCE 2>/dev/null || true)")"
-    _hs_file="${SCV_JOURNAL_DIR:-scv/journal}/.help-state"
-    _hs_raw=""; [[ -f "$_hs_file" && ! -L "$_hs_file" ]] && _hs_raw="$(head -c 4096 "$_hs_file" 2>/dev/null | head -1)"
-    scv_hstate_protocol_line "$(scv_hstate_parse "$_hs_raw")" "$_hs_sw"; echo
-  else
-    echo "PROTOCOL: load"
-  fi
-  # v0.59.0+ — GUIDE: load|loaded|none (+ GUIDE_FILE / GUIDE_STALE / GUIDE_MISSING). 판단은 lib/model-prompting.sh.
-  if [[ $HAS_MODEL -eq 1 ]]; then
-    if [[ -n "$EFFORT_VAL" ]]; then
-      bash "$SCRIPT_DIR/model-prompting.sh" guide --model "$MODEL_ID" --effort "$EFFORT_VAL" 2>/dev/null || echo "GUIDE: none"
-    else
-      bash "$SCRIPT_DIR/model-prompting.sh" guide --model "$MODEL_ID" 2>/dev/null || echo "GUIDE: none"
-    fi
+    echo "GUIDE: none"
   fi
   exit 0
 fi
 
-# --- Fixed overview (always shown) -------------------------------------------
-cat <<'EOF'
-╔══════════════════════════════════════════════════════════════════════╗
-║  SCV — Standard · Cowork · Verify                                     ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Core idea (S·C·V)
-  S  Standard — one shared plan grammar: PLAN + TESTS per promote folder
-  C  Cowork   — drop into scv/raw, promote to scv/promote/ for team handoff
-  V  Verify   — implement → E2E → Slack/Discord report each Phase
-
-Workflow
-  ① hydrate         → copy the empty template into the project
-  ② settings setup  → scv/scv_settings.json + .secret.json (provider, tokens)
-  ③ scv/raw/        → drop existing material (notes, sketches, PDFs) — optional
-  ④ /scv:promote    → raw → scv/promote/<YYYYMMDD>-<author>-<slug>/ (PLAN + TESTS)
-  ⑤ /scv:work       → implement · test · move to archive on pass
-  (opt) loop harness → external template (copy loop-runner.md → <host-config>/loop-template.md)
-  (opt) /scv:regression → periodic / pre-release accumulated regression. Optional pre-flight before ⑤'s archive too.
-
-Skills
-  /scv:help       This screen (current state + next step)
+# --- Short overview (no request) ----------------------------------------------
+# What SCV is in two lines, the actions, and where to go. The frame is a pure function
+# (lib/help.sh scv_help_overview); the action list below is its data.
+SCV_HELP_ACTIONS="$(cat <<'EOF'
+  /scv:help       Rewrite a request for the answering model (with a request) · this overview (without)
+  /scv:install    First-time setup in one run — workflow files, settings, language, tool check
   /scv:status     scv/raw/ change detection + active promote plans + graph status
   /scv:promote    scv/raw/ → scv/promote/<YYYYMMDD>-<author>-<slug>/ + graph refresh
   /scv:work       Implement promote plan → test → optionally archive
@@ -243,8 +102,10 @@ Skills
   action:gear       Run, list, check or make gears — the project's own reusable work units in scv/gears/ (small scripts + one judgment step)
   action:words      Show or change the project's word dictionary — say B instead of A, its inflections included (scv/words/)
   /scv:set-models Explain Claude Code session-level model selection compatibility
-
 EOF
+)"
+scv_help_overview "$(settings_get SCV_LANG 2>/dev/null | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]' || true)" "$SCV_HELP_ACTIONS"
+printf '\n\n'
 
 # --- Raw change banner (quick read of scv/readpath.json) ---------------------
 # Only show when there are changes and readpath.sh is present.
@@ -325,9 +186,9 @@ fi
 # 설정 확인. 값은 settings_get 으로만 읽는다 — 직접 파일을 뒤지지 않는다.
 SETTINGS_FILE="${SCV_SETTINGS_FILE:-scv/scv_settings.json}"
 SECRET_FILE="${SCV_SETTINGS_SECRET_FILE:-scv/scv_settings.secret.json}"
-# Free-form messages reach help through the per-turn hook unless SCV_ALWAYS_ON=off
-# (same reading as the hook: absent or anything but off = on). Decides whether the
-# next-action text says "just say it" or names the help command.
+# Free-form messages are prepared by the per-turn hook (rewrite + registration) unless
+# SCV_ALWAYS_ON=off (same reading as the hook: absent or anything but off = on). Decides whether
+# the next-action text says "just say it" or names the help command.
 ALWAYS_ON="$(settings_get SCV_ALWAYS_ON 2>/dev/null | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]' || true)"
 [[ "$ALWAYS_ON" == "off" ]] || ALWAYS_ON="on"
 
@@ -487,17 +348,9 @@ elif [[ $STATE_CONFLICT -eq 1 ]]; then
   Reconcile the listed files explicitly before any mutating action.
 EOF
 elif [[ $HYDRATED -eq 0 ]]; then
-  cat <<EOF
-  This directory is not hydrated yet.
-
-  Hydrate seeds only the SCV workflow files (scv/SCV.md, scv/PROMOTE.md,
-  scv/REPORTING.md, scv/raw/, promote/, archive/) — /scv:promote and
-  /scv:work are usable right away on new and existing projects alike.
-
-    bash "$PLUGIN_ROOT/scripts/hydrate.sh" init .
-
-  Run /scv:help again afterwards to see the next step.
-EOF
+  # One line that points at the first-time setup action (lib/install.sh) — a project that is not
+  # hydrated on purpose must not get a longer diagnosis every turn.
+  scv_first_run_line 0; printf '\n'
 elif [[ "$RAW_CHANGES_TOTAL" -gt 0 ]]; then
   cat <<EOF
   Detected changes in scv/raw/ ($RAW_CHANGES_TOTAL item(s) total).
@@ -540,8 +393,8 @@ else
 EOF
   if [[ "$ALWAYS_ON" == "off" ]]; then
     cat <<'EOF'
-  - Talk through an idea     : /scv:help "<what you want to build>"
-  - Drop new material        : add files to scv/raw/, then /scv:help
+  - Ask for something        : /scv:help "<what you want>" — rewritten for this model, then answered
+  - Drop new material        : add files to scv/raw/, then /scv:status
 EOF
   else
     cat <<'EOF'

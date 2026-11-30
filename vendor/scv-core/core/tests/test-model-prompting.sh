@@ -24,7 +24,6 @@ HSTATE="$CORE/scripts/help-state.sh"
 STOP="$CORE/template/hooks/on-stop.sh"
 FIX="$CORE/tests/fixtures/model-prompting"
 REFINE="$CORE/protocols/help/prompt-refine.md"
-FULL="$CORE/protocols/help/full.md"
 BODY="$CORE/protocols/help.md"
 
 PASS=0; FAIL=0
@@ -42,7 +41,7 @@ cp -R "$FIX/guides" "$WORK/guides"
 cp "$FIX/profile.env" "$WORK/profile-nokey.env"
 new_repo() {  # <이름> → 빈 scv 저장소 경로 (세션 s1 의 help 표식 포함)
   local d="$WORK/$1"; mkdir -p "$d/scv/journal"
-  printf '{"session":"s1","protocol":1,"turn":3,"diag":"","diag_at":"","nonce":"abcd1234"}\n' > "$d/scv/journal/.help-state"
+  printf '{"session":"s1","turn":3,"diag":"","diag_at":"","nonce":"abcd1234"}\n' > "$d/scv/journal/.help-state"
   printf '%s' "$d"
 }
 # (v0.65.0+) 이번 턴 상태는 세션마다 따로 있다 — 매 턴 훅을 세션 s1 로 부른 검사는 그 자리에서 읽는다(계획 rewrite-stays-current 목표 5).
@@ -76,11 +75,6 @@ T1OUT="$(bash -c '
   e dec5 "$(scv_mp_decision 1 "n0${us}vendor-model-a" n1 vendor-model-a)"
   e dec6 "$(scv_mp_decision 1 "garbage" n1 vendor-model-a)"
   e dec7 "$(scv_mp_decision 1 "${us}vendor-model-a" "" vendor-model-a)"
-  e rs1 "$(scv_mp_restamp "${us}vendor-model-a" "" n2 | tr "\037" "~")"
-  e rs2 "$(scv_mp_restamp "n1${us}vendor-model-a" n1 n2 | tr "\037" "~")"
-  e rs3 "$(scv_mp_restamp "n0${us}vendor-model-a" n1 n2 | tr "\037" "~")"
-  e rs4 "$(scv_mp_restamp "n1${us}vendor-model-a" n1 "" | tr "\037" "~")"
-  e rs5 "$(scv_mp_restamp "garbage" "" n2 | tr "\037" "~")"
   e sn1 "$(scv_mp_safe_name model-a.md)"
   e sn2 "$(scv_mp_safe_name ../secret.md)"
   e sn3 "$(scv_mp_safe_name sub/x.md)"
@@ -125,11 +119,6 @@ eqc "decision other model → load" "load" "$(g dec4)"
 eqc "decision other session → load" "load" "$(g dec5)"
 eqc "decision broken record → load" "load" "$(g dec6)"
 eqc "decision empty nonce is never loaded" "load" "$(g dec7)"
-eqc "restamp same-turn record (empty old)" "n2~vendor-model-a" "$(g rs1)"
-eqc "restamp same-context record" "n2~vendor-model-a" "$(g rs2)"
-eqc "restamp stale record untouched" "" "$(g rs3)"
-eqc "restamp needs a new nonce" "" "$(g rs4)"
-eqc "restamp broken record untouched" "" "$(g rs5)"
 eqc "safe name plain" "model-a.md" "$(g sn1)"
 eqc "safe name no parent" "" "$(g sn2)"
 eqc "safe name no subdir" "" "$(g sn3)"
@@ -167,8 +156,8 @@ grep -qx 'GUIDE: load model-a' <<<"$o1" && grep -qx "GUIDE_FILE: $WORK/guides/mo
 grep -qx 'GUIDE_MARK: model-a' <<<"$o_mark" && c=$((c + 1))
 grep -qx 'GUIDE: loaded model-a' <<<"$o2" && ! grep -q 'GUIDE_FILE' <<<"$o2" && c=$((c + 1))
 grep -qx 'GUIDE: load model-b' <<<"$o3" && grep -qx "GUIDE_FILE: $WORK/guides/model-b.md" <<<"$o3" && grep -q '^GUIDE_STALE: 149 days old' <<<"$o3" && c=$((c + 1))
-# 기존 헤더 줄은 그대로 앞에 있다
-head -1 <<<"$o1" | grep -qx 'ARG_CONTEXT: provided' && grep -q '^PROTOCOL: ' <<<"$o1" && c=$((c + 1))
+# 요청이 실린 호출은 가이드 줄만 낸다 — 옛 대화 머리(ARG_CONTEXT · PROTOCOL …)는 없다
+head -1 <<<"$o1" | grep -qx 'GUIDE: load model-a' && ! grep -qE '^(ARG_CONTEXT|ARG_CONVERSATION|UNFINISHED_CONVERSATIONS|LEGACY_CONVERSATIONS|PROTOCOL): ' <<<"$o1" && c=$((c + 1))
 if [[ $c -eq 5 ]]; then ok "OK [T2] load→loaded→load"; else fail "[T2] $c/5"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3" | sed 's/^/      /'; fi
 
 echo
@@ -189,7 +178,7 @@ oc2="$(cd "$R" && SCV_HOST_PROFILE="$WORK/profile-nocommon.env" bash "$HELP" --w
 grep -qx 'GUIDE: load common' <<<"$oc" && grep -qx "GUIDE_FILE: $WORK/guides/common.md" <<<"$oc" && [[ "$(grep -c '^GUIDE_FILE: ' <<<"$oc")" == 1 ]] \
   && grep -qx 'GUIDE: none' <<<"$oc2" && c=$((c + 1)) || echo "      (c) $oc / $oc2"
 od="$(help_wc "$R")"; od2="$(help_wc "$R" --model '')"
-{ ! grep -q '^GUIDE' <<<"$od"; } && grep -qx 'GUIDE: none' <<<"$od2" && c=$((c + 1)) || echo "      (d) [$od] [$od2]"
+[[ "$od" == "GUIDE: none" ]] && grep -qx 'GUIDE: none' <<<"$od2" && c=$((c + 1)) || echo "      (d) [$od] [$od2]"   # 모델 id 없이 부르면 고를 가이드가 없다
 oe="$(help_wc "$R" --model vendor-model-gone)"
 grep -qx 'GUIDE: none' <<<"$oe" && grep -qx 'GUIDE_MISSING: model-gone.md' <<<"$oe" && c=$((c + 1)) || echo "      (e) $oe"
 printf '{\n  "SCV_MODEL_PROMPTING": "off"\n}\n' > "$R/scv/scv_settings.json"
@@ -220,15 +209,14 @@ help_wc "$R" --model vendor-model-a >/dev/null; mp "$R" mark --model vendor-mode
 g1="$(help_wc "$R" --model vendor-model-a | grep '^GUIDE:')"
 R2="$(new_repo t4c)"
 help_wc "$R2" --model vendor-model-a >/dev/null; mp "$R2" mark --model vendor-model-a >/dev/null
-printf '{"session":"s1","protocol":0,"turn":3,"diag":"","diag_at":"","nonce":""}\n' > "$R2/scv/journal/.help-state"   # 종료 훅의 reset 과 같은 표식
+printf '{"session":"s1","turn":3,"diag":"","diag_at":"","nonce":""}\n' > "$R2/scv/journal/.help-state"   # 종료 훅의 reset 과 같은 표식
 g2="$(help_wc "$R2" --model vendor-model-a | grep '^GUIDE:')"
-# 같은 턴에 원문 표시를 규약 표시보다 먼저 해도, 다음 턴은 loaded (재표시가 기록을 새 지문으로 옮긴다)
-R3="$(new_repo t4d)"; printf '{"session":"s1","protocol":0,"turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R3/scv/journal/.help-state"
+# 맥락 지문이 아직 없는 표식(새 맥락)에서 원문을 읽고 표시하면, 읽음 표시가 지문을 만들어 다음 턴은 loaded
+R3="$(new_repo t4d)"; printf '{"session":"s1","turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R3/scv/journal/.help-state"
 help_wc "$R3" --model vendor-model-a >/dev/null; mp "$R3" mark --model vendor-model-a >/dev/null
-(cd "$R3" && bash "$HSTATE" mark >/dev/null 2>&1)
 g3="$(help_wc "$R3" --model vendor-model-a | grep '^GUIDE:')"
 if [[ "$g1" == "GUIDE: load model-a" && "$g2" == "GUIDE: load model-a" && "$g3" == "GUIDE: loaded model-a" ]]; then
-  ok "OK [T4] session switch→load · drift reset→load · guide-then-protocol mark→loaded"
+  ok "OK [T4] session switch→load · context reset→load · read mark creates the context fingerprint→loaded"
 else
   fail "[T4b] session=[$g1] drift=[$g2] order=[$g3]"
 fi
@@ -244,9 +232,9 @@ grep -qi 'single most consequential gap' "$REFINE" && grep -qi 'recommended answ
 grep -qi 'never ask how to implement' "$REFINE" && c=$((c + 1)) || echo "      (6) no implementation questions"
 grep -qF '**Rewritten request**:' "$REFINE" && grep -qF '**다시 쓴 요청**:' "$REFINE" && c=$((c + 1)) || echo "      (7) record paragraph"
 w=0
-grep -q 'protocols/help/prompt-refine.md' "$FULL" && w=$((w + 1))
+grep -q 'protocols/help/prompt-refine.md' "$BODY" && w=$((w + 1))
 grep -q -- '--with-context --model' "$BODY" && w=$((w + 1))
-grep -q 'GUIDE:' "$FULL" && w=$((w + 1))
+grep -q 'GUIDE:' "$BODY" && w=$((w + 1))
 leak=0
 # 금지 낱말을 이 파일에 그대로 쓰면 호스트 중립 검사가 이 파일을 잡는다 — 조각으로 조립한다.
 # 원본 저장소에서만 본다: 래퍼가 벤더링한 사본은 규약에 호스트 이름을 채워 넣는 것이 정상이다
@@ -254,7 +242,7 @@ leak=0
 _repo="$(cd "$CORE/.." && pwd)"
 if [[ -f "$_repo/VERSION" && -f "$_repo/core/TEMPLATE_DIGEST" && -d "$_repo/scv/archive" ]]; then
   _h1="Cla""ude"; _h2="Cod""ex"; _mn="(op""us|son""net|hai""ku|gp""t-[0-9])"
-  for f in "$REFINE" "$FULL" "$BODY" "$LIB" "$MP"; do
+  for f in "$REFINE" "$BODY" "$LIB" "$MP"; do
     grep -qF -e "$_h1" -e "$_h2" "$f" && leak=1
     grep -qE "\\b$_mn" "$f" && leak=1
   done
@@ -351,11 +339,6 @@ T10OUT="$(bash -c '
   e wl1 "$(scv_mp_warn_lines "unread" "model-a")"
   e wl2 "$(scv_mp_warn_lines "$(printf "unread\nunshown\n")" "model-a")"
   e wl3 "$(scv_mp_warn_lines "" "model-a")"
-  e ts1 "$(scv_mp_turn_restamp "${us}vendor-model-a${us}load${us}model-a" "" "n2")"
-  e ts2 "$(scv_mp_turn_restamp "n1${us}vendor-model-a${us}load${us}model-a" "n1" "n2")"
-  e ts3 "$(scv_mp_turn_restamp "n0${us}vendor-model-a${us}load${us}model-a" "n1" "n2")"
-  e ts4 "$(scv_mp_turn_restamp "n1${us}vendor-model-a${us}load${us}model-a" "n1" "")"
-  e ts5 "$(scv_mp_turn_restamp "garbage" "" "n2")"
 ')"
 g() { printf '%s\n' "$T10OUT" | grep -m1 "^$1=" | sed "s/^$1=//"; }
 eqc "turn parse load" "n1~vendor-model-a~load~model-a" "$(g tp1)"
@@ -392,11 +375,6 @@ wl1="$(g wl1)"; wl2="$(g wl2)"
 N=$((N + 1)); [[ "$wl1" == *"model-a"* && "$wl1" != *"|"?* ]] || { BAD=$((BAD + 1)); echo "      ✖ warn unread: [$wl1]"; }
 N=$((N + 1)); [[ "$(printf '%s' "$wl2" | tr '|' '\n' | grep -c .)" == 2 ]] || { BAD=$((BAD + 1)); echo "      ✖ warn two lines: [$wl2]"; }
 eqc "warn none" "" "$(g wl3)"
-eqc "turn restamp empty old" "n2~vendor-model-a~load~model-a" "$(g ts1)"
-eqc "turn restamp same old" "n2~vendor-model-a~load~model-a" "$(g ts2)"
-eqc "turn restamp stale untouched" "" "$(g ts3)"
-eqc "turn restamp needs new" "" "$(g ts4)"
-eqc "turn restamp garbage" "" "$(g ts5)"
 if [[ $BAD -eq 0 ]]; then ok "OK [T10] $N/$N"; else fail "[T10] $((N - BAD))/$N"; fi
 
 # 멈춤 훅 한 번: <저장소> <답 본문> — 원본 JSONL 에 사람 프롬프트와 답을 두고, 호스트가 준 답으로도 넘긴다.
@@ -430,7 +408,7 @@ else
 fi
 
 echo
-echo "T12. 읽고 표시함 → 경고 없음 (그대로 · 같은 턴 규약 재표시 + 드리프트 재설정 · 드리프트 재설정)"
+echo "T12. 읽고 표시함 → 경고 없음 (그대로 · 새 맥락에서 읽음 표시가 지문을 만든 턴 · 지문이 비워진 뒤)"
 if command -v jq >/dev/null 2>&1; then
   c=0
   # (a) help load → 준 명령 그대로 실행 → 멈춤 훅
@@ -439,20 +417,20 @@ if command -v jq >/dev/null 2>&1; then
   (cd "$R" && SCV_HOST_PROFILE="$WORK/profile.env" eval "$cmd" >/dev/null 2>&1)
   stop_hook "$R" "$QANS"
   [[ ! -f "$R/scv/journal/.help-warn" || -z "$(grep 'SCV 가이드' "$R/scv/journal/.help-warn")" ]] && [[ ! -f "$R/scv/journal/.help-guide-turn" ]] && c=$((c + 1)) || echo "      (a) $(cat "$R/scv/journal/.help-warn" 2>/dev/null)"
-  # (b) 규약을 새로 읽는 턴: 지문 없음 → help load → 원문 표시 → 규약 표시(새 지문) → 멈춤 훅
+  # (b) 새 맥락의 턴: 지문 없음 → help load(이번 턴 기록의 지문은 빈 값) → 원문 표시(읽음 표시가 지문을 만든다) → 멈춤 훅.
+  #     턴 기록의 지문은 비었지만 읽음 기록의 지문이 지금 지문과 같다 — 읽은 것으로 본다.
   R="$(new_repo t12b)"; (cd "$R" && git init -q . 2>/dev/null)
-  printf '{"session":"s1","protocol":0,"turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
+  printf '{"session":"s1","turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
   o="$(help_wc "$R" --model vendor-model-a)"; cmd="$(mark_cmd "$o")"
-  (cd "$R" && export SCV_HOST_PROFILE="$WORK/profile.env" && eval "$cmd" >/dev/null 2>&1 && bash "$HSTATE" mark >/dev/null 2>&1)
-  # 같은 멈춤에서 드리프트 재설정이 지금 지문을 비운다 — 그러면 턴 기록을 새 지문으로 옮겨 둔 것만이 근거다.
-  printf '{"session":"s1","protocol":0,"turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
+  (cd "$R" && export SCV_HOST_PROFILE="$WORK/profile.env" && eval "$cmd" >/dev/null 2>&1)
+  grep -q '"nonce":"[0-9a-f]\{8\}"' "$R/scv/journal/.help-state" || echo "      (b) read mark did not create the context fingerprint"
   stop_hook "$R" "$QANS"
   { [[ ! -f "$R/scv/journal/.help-warn" ]] || ! grep -q 'SCV 가이드' "$R/scv/journal/.help-warn"; } && c=$((c + 1)) || echo "      (b) $(cat "$R/scv/journal/.help-warn")"
-  # (c) 드리프트 재설정이 먼저 지금 지문을 비운 경우 — 판정만 직접 부른다
+  # (c) 맥락 초기화가 먼저 지금 지문을 비운 경우 — 판정만 직접 부른다(턴 기록과 읽음 기록의 지문이 같으면 읽은 것이다)
   R="$(new_repo t12c)"
   o="$(help_wc "$R" --model vendor-model-a)"; cmd="$(mark_cmd "$o")"
   (cd "$R" && SCV_HOST_PROFILE="$WORK/profile.env" eval "$cmd" >/dev/null 2>&1)
-  printf '{"session":"s1","protocol":0,"turn":3,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
+  printf '{"session":"s1","turn":3,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
   v="$(cd "$R" && printf '%s' "$QANS" | SCV_HOST_PROFILE="$WORK/profile.env" bash "$MP" stop 2>/dev/null)"
   [[ "$v" == "GUIDE_VERDICT: ok" ]] && c=$((c + 1)) || echo "      (c) $v"
   if [[ $c -eq 3 ]]; then ok "OK [T12] 3/3 no false warning"; else fail "[T12] $c/3"; fi
@@ -540,7 +518,7 @@ T15OUT="$(bash -c '
   e wk5 "$(scv_mp_warn_keep "$(printf "  떠도는 들여쓰기\n[SCV 가이드] 안 보임\n")")"
 ')"
 g() { printf '%s\n' "$T15OUT" | grep -m1 "^$1=" | sed "s/^$1=//"; }
-W="[SCV 가이드] 직전 턴에 help 가 이 모델의 프롬프팅 가이드 원문(k)을 읽으라고 했지만 읽음 표시가 없다 — 이번 턴에 아래 원문을 끝까지 읽고 아래 명령을 실행한 뒤, 그 가이드로 요청을 다시 써라."
+W="[SCV 가이드] 직전 턴에 이 모델의 프롬프팅 가이드 원문(k)을 읽으라고 했지만 읽음 표시가 없다 — 이번 턴에 아래 원문을 끝까지 읽고 아래 명령을 실행한 뒤, 그 가이드로 요청을 다시 써라."
 D='  GUIDE_FILE: /g/a.md|  GUIDE_FILE: /g/c.md|  GUIDE_MARK_CMD: bash "/s/model-prompting.sh" mark --model "m"'
 eqc "warn unread carries detail" "$W|$D" "$(g wd1)"
 # (v0.65.0+) 경고 문구도 보이는 곳 두 군데(맨 위 한 줄 + 결론 뒤 전문)를 말한다(계획 rewrite-stays-current 목표 1).
@@ -570,7 +548,7 @@ if command -v jq >/dev/null 2>&1; then
   [[ ! -f "$R/scv/journal/.help-warn" ]] && c=$((c + 1)) || echo "      (5) warn file not consumed"
   # 경고에 실린 명령을 그대로 실행하면 다음 help 는 loaded
   cmd="$(grep -m1 '^  GUIDE_MARK_CMD: ' <<<"$hook_out" | sed 's/^  GUIDE_MARK_CMD: //')"
-  printf '{"session":"s2","protocol":1,"turn":1,"diag":"","diag_at":"","nonce":"ffff0000"}\n' > "$R/scv/journal/.help-state"
+  printf '{"session":"s2","turn":1,"diag":"","diag_at":"","nonce":"ffff0000"}\n' > "$R/scv/journal/.help-state"
   (cd "$R" && SCV_HOST_PROFILE="$WORK/profile.env" eval "$cmd" >/dev/null 2>&1)
   grep -qx 'GUIDE: loaded model-a' <<<"$(help_wc "$R" --model vendor-model-a)" && c=$((c + 1)) || echo "      (6) command from the warning did not mark"
   if [[ $c -eq 6 ]]; then ok "OK [T16] warning survives resume with files and command"; else fail "[T16] $c/6"; printf '%s\n' "$hook_out" | grep -n 'SCV\|GUIDE' | sed 's/^/      /'; fi
@@ -579,12 +557,11 @@ else
 fi
 
 echo
-echo "T17. 같은 턴 규약 재표시(지문 옮기기)가 경고의 원문 경로 · 명령을 지우지 않는다 (0.60.1 실측 재현)"
+echo "T17. 원문을 건너뛴 턴의 경고가 원문 경로 · 명령을 싣고, 맥락 초기화 뒤에도 남는다 (0.60.1 실측 재현)"
 if command -v jq >/dev/null 2>&1; then
   R="$(new_repo t17)"; (cd "$R" && git init -q . 2>/dev/null)
-  printf '{"session":"s1","protocol":0,"turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
-  o1="$(help_wc "$R" --model vendor-model-a)"
-  (cd "$R" && bash "$HSTATE" mark >/dev/null 2>&1)          # PROTOCOL: load 인 턴 — 규약을 읽고 표시, 원문은 건너뜀
+  printf '{"session":"s1","turn":1,"diag":"","diag_at":"","nonce":""}\n' > "$R/scv/journal/.help-state"
+  o1="$(help_wc "$R" --model vendor-model-a)"                # GUIDE: load 인 턴 — 원문은 건너뜀(읽음 표시 없음)
   stop_hook "$R" "$QANS"
   (cd "$R" && printf '{"source":"resume","session_id":"s2"}' | CLAUDE_PLUGIN_ROOT="$CORE" bash "$CORE/template/hooks/on-session-start.sh" >/dev/null 2>&1)
   hook_out="$(cd "$R" && printf '{"prompt":"next","session_id":"s2"}' | CLAUDE_PLUGIN_ROOT="$CORE" SCV_HOST_PROFILE="$WORK/profile.env" bash "$CORE/template/hooks/on-user-prompt.sh" 2>/dev/null)"
@@ -611,9 +588,16 @@ T18OUT="$(bash -c '
   e f5 "$(scv_mp_first_turn_lines on 0 0 "")"
   e f6 "$(scv_mp_first_turn_lines on 0 0 "none")"
   e f7 "$(scv_mp_first_turn_lines on 0 0 "vendor-model-a")"
+  e f8 "$(scv_mp_first_turn_lines on 0 0 "" "/s/model-prompting.sh" 1)"
+  e f9 "$(scv_mp_first_turn_lines on 0 0 "" "/s/model-prompting.sh" 0)"
+  e f10 "$(scv_mp_first_turn_lines on 1 0 "" "/s/model-prompting.sh" 1)"
+  e f11 "$(scv_mp_first_turn_lines on 0 1 "none" "/s/model-prompting.sh" 1)"
+  e f12 "$(scv_mp_first_turn_lines on 0 0 "$REC" "/s/model-prompting.sh" 1)"
+  e f13 "$(scv_mp_first_turn_lines on 0 0 "none" "/s/model-prompting.sh" 1)"
+  e f14 "$(scv_mp_first_turn_lines on 0 0 "vendor-model-a" "/s/model-prompting.sh" 1)"
 ')"
 g() { printf '%s\n' "$T18OUT" | grep -m1 "^$1=" | sed "s/^$1=//"; }
-H="[SCV 가이드] 이 컨텍스트에서 아직 이 모델의 프롬프팅 가이드 원문을 읽지 않았다 — 답하기 전에 아래 원문을 끝까지 읽고 아래 명령을 실행하라(지난 모델 vendor-model-a 기준 — 지금 모델이 다르면 help 의 GUIDE 줄을 따르라)."
+H="[SCV 가이드] 이 컨텍스트에서 아직 이 모델의 프롬프팅 가이드 원문을 읽지 않았다 — 요청을 다시 써 등록하기 전에 아래 원문을 끝까지 읽고 아래 명령을 실행하라(지난 모델 vendor-model-a 기준 — 지금 모델이 다르면 등록 출력의 GUIDE 줄을 따르라)."
 eqc "block when unread" "$H|  GUIDE_FILE: /g/a.md|  GUIDE_FILE: /g/c.md|  GUIDE_MARK_CMD: bash \"/s/model-prompting.sh\" mark --model \"vendor-model-a\"" "$(g f1)"
 eqc "switch off" "" "$(g f2)"
 eqc "already read" "" "$(g f3)"
@@ -621,6 +605,14 @@ eqc "guide warning already scheduled" "" "$(g f4)"
 eqc "no record" "" "$(g f5)"
 eqc "record none" "" "$(g f6)"
 eqc "record without lines" "" "$(g f7)"
+H2="[SCV 가이드] 이 컨텍스트에서 아직 이 모델의 프롬프팅 가이드 원문을 읽지 않았다 — 요청을 다시 써 등록하기 전에 아래 명령으로 원문 경로를 받아 그 원문을 끝까지 읽고, 그 출력의 GUIDE_MARK_CMD 를 실행하라."
+eqc "no record on a host with guides: the command that gives the paths (plan help-rewrite-only step 11)" "$H2|  GUIDE_CMD: bash \"/s/model-prompting.sh\" guide --model \"{지금 모델 id}\"" "$(g f8)"
+eqc "no record, no guide index: nothing" "" "$(g f9)"
+eqc "no record but already read: nothing" "" "$(g f10)"
+eqc "no record, guide warning already scheduled: nothing" "" "$(g f11)"
+eqc "a record wins over the command" "$H|  GUIDE_FILE: /g/a.md|  GUIDE_FILE: /g/c.md|  GUIDE_MARK_CMD: bash \"/s/model-prompting.sh\" mark --model \"vendor-model-a\"" "$(g f12)"
+eqc "record none (a model without a guide was seen): nothing" "" "$(g f13)"
+eqc "record without lines: nothing" "" "$(g f14)"
 if [[ $BAD -eq 0 ]]; then ok "OK [T18] $N/$N"; else fail "[T18] $((N - BAD))/$N"; fi
 
 echo
@@ -635,9 +627,9 @@ R="$(new_repo t19a)"; o1="$(help_wc "$R" --model vendor-model-a)"; new_session "
 h="$(hook_first "$R" s2)"
 grep -q '^\[SCV 가이드\] 이 컨텍스트에서 아직' <<<"$h" && grep -qx "  GUIDE_FILE: $WORK/guides/model-a.md" <<<"$h" \
   && grep -qF "  $(grep -m1 '^GUIDE_MARK_CMD: ' <<<"$o1")" <<<"$h" && c=$((c + 1)) || echo "      (a) no block on the first turn of a new session"
-# (b) 그 턴에 규약 표시 + 블록의 명령 실행 → 같은 세션 다음 턴에는 블록 없음
+# (b) 그 턴에 블록의 명령 실행(읽음 표시가 새 맥락의 지문을 만든다) → 같은 세션 다음 턴에는 블록 없음
 cmd="$(grep -m1 '^  GUIDE_MARK_CMD: ' <<<"$h" | sed 's/^  GUIDE_MARK_CMD: //')"
-(cd "$R" && bash "$HSTATE" mark >/dev/null 2>&1 && SCV_HOST_PROFILE="$WORK/profile.env" eval "$cmd" >/dev/null 2>&1)
+(cd "$R" && SCV_HOST_PROFILE="$WORK/profile.env" eval "$cmd" >/dev/null 2>&1)
 h2="$(hook_first "$R" s2)"; ! grep -q 'SCV 가이드' <<<"$h2" && c=$((c + 1)) || echo "      (b) block repeated after read"
 # (c) 가이드가 없는 모델을 본 뒤: 공통 행도 없으면 none → 새 세션에도 블록 없음. 공통 행이 있으면(0.88.0+) 공통 원문만 싣는다.
 R="$(new_repo t19c)"; (cd "$R" && SCV_HOST_PROFILE="$WORK/profile-nocommon.env" bash "$HELP" --with-context --model other-model >/dev/null 2>&1); new_session "$R" s2
@@ -663,9 +655,8 @@ if [[ $c -eq 6 ]]; then ok "OK [T19] 6/6 first-turn block"; else fail "[T19] $c/
 cp -R "$FIX/guides" "$WORK/guides-cl"
 { cat "$FIX/profile.env"; printf 'SCV_PROMPTING_GUIDES=%s\n' "$WORK/guides-cl"; } > "$WORK/profile-cl.env"
 mpc() { (cd "$1" && shift && SCV_HOST_PROFILE="$WORK/profile-cl.env" SCV_TODAY=2026-09-27 bash "$MP" "$@" 2>/dev/null); }
-hook_cl() {  # 0.80.0+ — 이 시험의 사람 턴은 help 를 부른 턴으로 둔다(help 먼저 판정은 test-help-first.sh)
+hook_cl() {  # 사람 턴 하나를 연다(매 턴 훅)
   (cd "$1" && printf '{"prompt":"%s","session_id":"s1"}' "${2:-응}" | CLAUDE_PLUGIN_ROOT="$CORE" SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$CORE/template/hooks/on-user-prompt.sh" 2>/dev/null)
-  (cd "$1" && SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$MP" helped --session s1 >/dev/null 2>&1) || true
 }
 # 0.107.0+ 파일을 바꾸는 턴의 등록은 '요청에 없는 일'과 '검증' 두 줄을 함께 싣는다 — 없으면 등록은 되지만 알림 한 줄이 붙는다(test-one-shot-loop.sh T9)
 SUB_OK="$(printf 'scope | - | src/login.js\nrewrite | - | Fix the login bug until the login test passes\nnot_asked | - | none\nverify | - | the login test · 30s\n')"
@@ -748,7 +739,7 @@ c=0
 R="$(new_repo t21)"
 h1="$(hook_cl "$R" "응")"; tok1="$(head -1 "$(tf "$R" .help-turn)" 2>/dev/null)"
 # (1) 0.88.0+ — 블록에 요구 항목 문구가 없다(등록 명령과 인용 안내는 남는다)
-[[ -n "$tok1" ]] && grep -q "^\[SCV 프롬프트\] help 를 부른 뒤, 이 턴 메시지(짧아도)" <<<"$h1" && grep -q 'register --model' <<<"$h1" \
+[[ -n "$tok1" ]] && grep -q "^\[SCV 프롬프트\] 이 턴 메시지(짧아도)" <<<"$h1" && ! grep -q 'help 를 부른 뒤' <<<"$h1" && grep -q 'register --model' <<<"$h1" \
   && ! grep -q -E 'checklist|msg · ctx|1:1|항목 \[' <<<"$h1" && ! grep -qF "$tok1" <<<"$h1" && c=$((c + 1)) || echo "      (1) short message still gets the block (token written, not printed, no item wording)"
 # (2) 옛 안내문을 받은 세션이 checklist 를 불러도 깨지지 않는다 — 항목은 없고 등록 모양을 알린다
 cl="$(mpc "$R" checklist --model vendor-model-a)"
@@ -760,8 +751,12 @@ grep -q '^REGISTER: incomplete' <<<"$ri" && grep -q 'missing scope' <<<"$ri" && 
   && grep -q 'missing rewrite' <<<"$ri2" && ! grep -q 'missing scope' <<<"$ri2" && [[ ! -f "$(tf "$R" .help-rewrite)" ]] && c=$((c + 1)) || echo "      (3) incomplete: $ri / $ri2"
 rc="$(cd "$R" && printf '%s\n' "$SUB_OK" | SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$MP" register --model vendor-model-a 2>/dev/null)"
 # (4) 0.88.0+ — 두 줄로 등록된다. REWRITE 줄은 넣은 글 그대로(원칙 표식 없음), 등록 출력에 원칙 전문도 없다.
-grep -qx "REGISTERED: turn $tok1 · model vendor-model-a" <<<"$rc" && grep -qxF "REWRITE: Fix the login bug until the login test passes" <<<"$rc" \
-  && [[ "$(grep -c . <<<"$rc")" == 2 ]] && c=$((c + 1)) || echo "      (4) complete: $rc"
+#     이 맥락에서 가이드 원문을 아직 읽지 않았으면 그 뒤에 GUIDE 줄(읽을 원문 · 읽음 표시 명령)만 더 온다 — 도움말을 부르지 않는
+#     턴에서 원문 경로를 받는 길이다. 읽음 표시 뒤의 등록은 정확히 두 줄이다.
+rc_read="$(cd "$R" && SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$MP" mark --model vendor-model-a >/dev/null 2>&1; printf '%s\n' "$SUB_OK" | SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$MP" register --model vendor-model-a 2>/dev/null)"
+[[ "$(sed -n 1p <<<"$rc")" == "REGISTERED: turn $tok1 · model vendor-model-a" && "$(sed -n 2p <<<"$rc")" == "REWRITE: Fix the login bug until the login test passes" ]] \
+  && [[ "$(grep -vc '^GUIDE' <<<"$rc")" == 2 ]] && grep -q '^GUIDE: load' <<<"$rc" && grep -q '^GUIDE_MARK_CMD: ' <<<"$rc" \
+  && [[ "$(grep -c . <<<"$rc_read")" == 2 ]] && c=$((c + 1)) || echo "      (4) complete: $rc / after read: $rc_read"
 [[ -z "$(mpc "$R" gate)" ]] && c=$((c + 1)) || echo "      (5) gate after register"
 # (5b) 옛 모양(요구 항목 줄이 든 제출)도 등록된다
 ro="$(cd "$R" && printf '%s\n' "$SUB_OLD" | SCV_HOST_PROFILE="$WORK/profile-cl.env" bash "$MP" register --model vendor-model-a 2>/dev/null)"
@@ -889,7 +884,8 @@ R="$(new_repo t26)"; printf '{\n  "SCV_REWRITE_PRINCIPLE": "off",\n  "SCV_LANG":
 h="$(hook_cl "$R" "로그인 고쳐")"; tok="$(head -1 "$(tf "$R" .help-turn)" 2>/dev/null)"
 out="$(reg_cl "$R")"
 want="$(printf 'REGISTERED: turn %s · model vendor-model-a\nREWRITE: Fix the login bug until the login test passes' "$tok")"
-if [[ -n "$tok" && "$out" == "$want" ]] && ! grep -q '^PRINCIPLE' <<<"$h"; then ok "OK [T26] off → no principle in the hook, the two-line register output"; else fail "[T26] $out"; fi
+# (가이드 원문을 아직 읽지 않은 맥락이라 등록 줄 뒤에 GUIDE 줄이 온다 — 등록 줄 둘은 그대로다.)
+if [[ -n "$tok" && "$(grep -v '^GUIDE' <<<"$out")" == "$want" ]] && ! grep -q '^PRINCIPLE' <<<"$h"; then ok "OK [T26] off → no principle in the hook, the two-line register output"; else fail "[T26] $out"; fi
 
 echo
 echo "T27. SCV 원칙 — 다시 쓴 요청에 표식이 없다: 넣은 글 그대로 인용하면 종료 훅을 지나고, 인용이 없으면 지금처럼 막힌다"
@@ -1063,7 +1059,7 @@ if command -v jq >/dev/null 2>&1; then
   stop_p "$R" "$WORK/profile-auto.env" "$QUOTED_ANS" false >/dev/null   # 사람 턴이 끝난다(막지 않음 → 끝난 턴 표)
   o="$(hook_p "$R" "$WORK/profile-auto.env" "$AUTO_IN")"
   [[ -n "$tok1" && "$(tok_of "$R")" == "$tok1" ]] && c=$((c + 1)) || echo "      (1) turn token changed on an automatic turn"
-  ! grep -qF '[SCV 프롬프트]' <<<"$o" && ! grep -qF 'SCV: 이 턴의 첫 행동' <<<"$o" && ! grep -qF '[SCV preflight]' <<<"$o" && c=$((c + 1)) \
+  ! grep -qF '[SCV 프롬프트]' <<<"$o" && ! grep -qF '[SCV preflight]' <<<"$o" && c=$((c + 1)) \
     || echo "      (2) blocks on an automatic turn: $(grep -E '^\[SCV|═' <<<"$o" | head -3)"
   [[ "$(head -1 "$(tf "$R" .help-turn-auto)" 2>/dev/null)" == "$tok1" ]] && c=$((c + 1)) || echo "      (3) auto marker must equal the turn token"
   ! grep -q '"permissionDecision":"deny"' <<<"$(gw_p)" && c=$((c + 1)) || echo "      (4) write denied on an automatic turn after a registered turn"
@@ -1114,15 +1110,15 @@ if command -v jq >/dev/null 2>&1; then
   if [[ $c -eq 2 ]]; then ok "OK [T36] 2/2 warning waits for the person turn"; else fail "[T36] $c/2"; fi
 
   echo
-  echo "T37. 도움말 다시 읽기 횟수 — 자동 턴은 세지 않는다(간격 2)"
+  echo "T37. 턴 수 — 자동 턴은 세지 않는다(옛 다시 읽기 주기 설정은 읽지 않는다)"
   c=0
-  R="$(new_repo t37)"   # 표식: 세션 s1 · protocol 1 · turn 3
+  R="$(new_repo t37)"   # 표식: 세션 s1 · turn 3
   printf '{"SCV_HELP_RELOAD_EVERY": "2"}\n' > "$R/scv/scv_settings.json"
-  hs() { jq -r '"\(.turn) \(.protocol)"' "$R/scv/journal/.help-state" 2>/dev/null; }
+  hs() { jq -r '"\(.turn) \(.nonce)"' "$R/scv/journal/.help-state" 2>/dev/null; }
   for _i in 1 2 3; do hook_p "$R" "$WORK/profile-auto.env" "$AUTO_IN" >/dev/null; done
-  [[ "$(hs)" == "3 1" ]] && c=$((c + 1)) || echo "      (1) automatic turns were counted: $(hs)"
+  [[ "$(hs)" == "3 abcd1234" ]] && c=$((c + 1)) || echo "      (1) automatic turns were counted: $(hs)"
   hook_p "$R" "$WORK/profile-auto.env" "다음 일" >/dev/null
-  [[ "$(hs)" == "4 0" ]] && c=$((c + 1)) || echo "      (2) the person turn must count (and reach the interval): $(hs)"
+  [[ "$(hs)" == "4 abcd1234" ]] && ! grep -q '"protocol"' "$R/scv/journal/.help-state" && c=$((c + 1)) || echo "      (2) the person turn must count, keep the fingerprint and drop the old protocol field: $(hs)"
   if [[ $c -eq 2 ]]; then ok "OK [T37] 2/2 only person turns count"; else fail "[T37] $c/2"; fi
 
   echo
@@ -1132,7 +1128,7 @@ if command -v jq >/dev/null 2>&1; then
   rm -rf "$WORK/t38"; R="$(new_repo t38)"; o1="$(hook_p "$R" "$WORK/profile-cl.env" "$AUTO_IN" | _norm)"
   rm -rf "$WORK/t38"; R="$(new_repo t38)"; o2="$(hook_p "$R" "$WORK/profile-empty.env" "$AUTO_IN" | _norm)"
   [[ -n "$o1" && "$o1" == "$o2" ]] && c=$((c + 1)) || { echo "      (1) no key vs empty value differ:"; diff <(printf '%s\n' "$o1") <(printf '%s\n' "$o2") | head -5 | sed 's/^/        /'; }
-  [[ -n "$(tok_of "$R")" && ! -f "$(tf "$R" .help-turn-auto)" ]] && grep -qF '[SCV 프롬프트]' <<<"$o2" && grep -qF 'SCV: 이 턴의 첫 행동' <<<"$o2" && c=$((c + 1)) \
+  [[ -n "$(tok_of "$R")" && ! -f "$(tf "$R" .help-turn-auto)" ]] && grep -qF '[SCV 프롬프트]' <<<"$o2" && grep -qF '[SCV preflight]' <<<"$o2" && c=$((c + 1)) \
     || echo "      (2) the tagged input must open a turn as before"
   o="$(stop_p "$R" "$WORK/profile-empty.env" "answer" false)"
   [[ "$(jq -r .decision <<<"$o" 2>/dev/null)" == block ]] && c=$((c + 1)) || echo "      (3) stop must judge it as before: $o"

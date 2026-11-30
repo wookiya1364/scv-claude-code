@@ -101,13 +101,11 @@ per-turn hook adds no line and the stop hook does not block.
 
 ## What this rule replaces
 
-The help answer shape states this rule in its Decisions slot (`protocols/help.md`, "Answer shape",
-slot 6 — the section's lock was renewed with that wording on 2026-10-01). Where the host names a choice
-tool, this rule also replaces the numbered Decisions table echoed in `protocols/help/full.md`, the one
-decisions table of regression triage (`protocols/regression.md`, Step 2), the question form of the offer
-in the plain-language section's example, the follow-up offer that ends an archive search
-(`protocols/help/archive-search.md`, step 6), the one dependent question of the help turn shape and
-its inline [1]/[2] asks (`protocols/help.md`, `help/full.md`), the gap question of
+The answer shape states this rule in its Decisions slot (`contracts/writing.md` 11, slot 6 — the
+section's lock was renewed with that wording on 2026-10-01, when it still lived in the help protocol). Where the host names a choice
+tool, this rule also replaces the numbered Decisions table and the one dependent question of that
+part, the one
+decisions table of regression triage (`protocols/regression.md`, Step 2), the gap question of
 `help/prompt-refine.md` step 3, the push ask of `protocols/handoff.md`, and the text rendering of every `Question: … options:` block in
 the protocols. It is the narrower rule — it applies only when the host has the tool, and only to
 decisions — and it declares here that it supersedes those texts (Top-level rules, resolution order 2

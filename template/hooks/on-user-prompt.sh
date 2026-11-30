@@ -48,7 +48,7 @@ _scv_read() {  # <KEY> — 라이브러리가 없으면 기본값으로 간다.
 # 표준입력은 여기서 한 번만 읽는다(0.96.0+ 맨 앞으로 옮김 — 아래 규칙 글 판단이 세션 id 를 쓴다). 저널 기록은 이 값을 그대로 쓴다.
 INPUT="$(cat 2>/dev/null || true)"
 # 0.103.0+ — 기어 턴(계획 gear-direct-light-turn): 요청이 저장해 둔 기어를 돌리라는 것이면(기어 액션 꼴 · 창이 붙인 "[SCV 기어]" 줄) 이 턴은
-# 가벼운 길로 간다 — 규칙 글 · 도움말 지시 · 진단 대신 세 줄 안내만 싣고, 턴 끝 검사는 인용 · 끝 보고를 요구하지 않는다. 판정은 순수 함수
+# 가벼운 길로 간다 — 규칙 글 · 다시 쓰기 지시 · 진단 대신 세 줄 안내만 싣고, 턴 끝 검사는 인용 · 끝 보고를 요구하지 않는다. 판정은 순수 함수
 # (lib/gear.sh scv_gear_turn), 기어 이름은 이 프로젝트의 기어 사전에 있어야 한다. 기어 사전이 없거나 글에 gear 가 없으면 아무것도 읽지 않는다.
 # 자동 알림 턴 · 항상-켬을 끈 프로젝트(SCV_ALWAYS_ON=off)는 기어 턴이 아니다. 끄기: 설정 SCV_GEAR_TURN=off — 이 구간을 지운 훅과 출력이 같다.
 _scv_gear=""
@@ -67,7 +67,7 @@ fi
 # 0.96.0+ — 매 턴 규칙 글(언어 · 확인 범위 · 답 모양 · 선택 · 실물 보여 주기)은 규약 지문마다 한 번만 전문으로 싣고, 그 밖의 턴은
 # 한 줄로 줄인다(계획 rules-once-no-caps). 같은 글이 매 턴 쌓이면 조심 규칙이 불어난다(Fable 5.2 가이드). 지문은 첫 턴 · 대화 요약
 # 뒤 · 비움 · 재개 때 다시 전문이다(0.97.1+ 맥락 표시 — 지문 아님), 직전 답에 규칙 어김 경고가 남은 턴도 전문이다. 판단은 model-prompting.sh rules
-# (원칙 글의 한 번만 싣기와 같은 지문). 판단할 수 없으면 full — 이 기능 전과 같다. 끄기: SCV_RULES_ONCE=off.
+# (원칙 글의 한 번만 싣기와 같은 길). 판단할 수 없으면 full — 이 기능 전과 같다. 끄기: SCV_RULES_ONCE=off.
 _scv_rules="full"
 _scv_mp0="${SCV_CORE_ROOT:-$( cd "$( dirname "${BASH_SOURCE[0]}" )/../.." 2>/dev/null && pwd )}/scripts/model-prompting.sh"
 if [[ -z "$_scv_gear" && -f "$_scv_mp0" && -n "$INPUT" ]] && command -v jq >/dev/null 2>&1; then   # 기어 턴은 규칙 글을 싣지 않으니 '실었다'고 적지도 않는다
@@ -128,6 +128,21 @@ fi
 # 서로를 약화시키므로, 같은 요구는 한 곳에서만 한다.
 _scv_always="$(_scv_read SCV_ALWAYS_ON | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]' || true)"
 
+# 계획 안내 세 줄(계획 20261130-wookiya1364-help-rewrite-only 4단계): 고치기 전에 계획 쓰기로 넘기기 · 진행 중인 계획 밖의 요청을 계획에
+# 남기기 · 지난 작업을 보관된 계획과 진행 중인 계획에서 찾기. 옛 도움말 본문과 그 갈래 글에 있던 안내를 규칙 전문과 같은 길에 싣는다 —
+# 세션의 첫 턴과 요약 · 비움 · 재개 뒤에 한 번(위 _scv_rules 판단), 그 밖의 턴에는 싣지 않는다. 글은 순수 함수(lib/rules-plan.sh),
+# 계획 쓰기 액션의 이름은 호스트 프로필이 준다. 기어 턴 · 항상-켬을 끈 프로젝트(SCV_ALWAYS_ON=off)에는 싣지 않는다.
+_scv_rplib="${SCV_CORE_ROOT:-$( cd "$( dirname "${BASH_SOURCE[0]}" )/../.." 2>/dev/null && pwd )}/scripts/lib/rules-plan.sh"
+if [[ -z "$_scv_gear" && "$_scv_rules" == "full" && "${_scv_always:-on}" != "off" && -f "$_scv_rplib" ]]; then
+  ( source "$_scv_rplib" 2>/dev/null || exit 0
+    source "$(dirname "$_scv_rplib")/choices.sh" 2>/dev/null || true
+    source "$(dirname "$_scv_rplib")/host-profile.sh" 2>/dev/null || true
+    _scv_ra="ends"; declare -F scv_ask_mode >/dev/null 2>&1 && _scv_ra="$(scv_ask_mode "${SCV_ASK_MODE:-$(_scv_read SCV_ASK_MODE)}")"
+    _scv_rp=""; declare -F scv_action_ref >/dev/null 2>&1 && _scv_rp="$(scv_action_ref promote 2>/dev/null)"
+    scv_rules_plan_lines "$(_scv_read SCV_LANG | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" "$_scv_ra" "$_scv_rp"
+    printf '\n' ) 2>/dev/null || true
+fi
+
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 CORE_HOME="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}"
 JOURNAL_APPEND="$CORE_HOME/scripts/journal-append.sh"
@@ -186,12 +201,10 @@ fi
 # 이 훅이 하는 일은 강제가 아니라 **준비**다. 이번 턴의 프로젝트 상태를 미리 실어
 # 보내면, 그것을 확인하려고 액션을 한 번 더 부를 이유가 사라진다.
 #
-# 0.39.0 은 같은 목적을 응답 종료 시점의 되돌림으로 달성하려 했고, 그것이 비쌌다 —
-# 되돌림은 모델이 답을 다 쓴 뒤에 걸리므로 되돌릴 때마다 답이 통째로 다시
-# 생성됐다. 지점을 턴의 시작으로 옮기면 반복할 일 자체가 없다.
-#
-# 실려 나가는 것은 셋이다: 진단(점검 출력에서 개요·명령 목록을 뺀 뒷부분), 분류
-# 지침(앞/뒤/둘 다 아님), 표시줄 한 줄. 스위치가 꺼졌거나 문자열부를 못 찾으면
+# 실려 나가는 것은 셋이다: 다시 쓰기 · 등록 지시(model-prompting.sh prompt), 표시줄 한 줄, 진단(점검 출력에서
+# 개요·명령 목록을 뺀 뒷부분 — 직전 턴과 같으면 한 줄). 0.109.0 까지는 맨 앞에 "이 턴의 첫 행동 — help 액션을 지금
+# 호출하라" 블록이 있었다: 모델이 도움말을 건너뛰면 대화 기록이 끊겼기 때문이다. 기록을 턴 끝 훅이 쓰게 되어 그 블록과
+# 스위치(SCV_FORCE_HELP)를 뺐다(계획 20261130-wookiya1364-help-rewrite-only). 문자열부를 못 찾으면
 # 아무 것도 하지 않는다 — 기존 NON-BLOCKING 보장이 여기서도 상한이다.
 _scv_force_lib="$CORE_HOME/scripts/lib/force-help.sh"
 if [[ -f "$_scv_force_lib" ]]; then
@@ -229,7 +242,7 @@ _scv_tdir="${SCV_JOURNAL_DIR:-scv/journal}"
 # ---------- auto turns (v0.63.0+) --------------------------------------------
 # 호스트가 스스로 보낸 입력(배경 작업 완료 알림 등 — 래퍼 호스트 프로필 SCV_AUTO_PROMPT_TAGS)은 사람 턴이 아니다.
 # 새 턴 표를 쓰지 않고(직전 사람 턴의 등록이 그대로 유효) "이번 턴은 자동" 표시만 남긴 뒤, 지시 · 진단 · 가이드
-# 안내 · 위임 블록 · help 다시 읽기 횟수 · 예약 경고 소비를 모두 건너뛴다(경고는 다음 사람 턴에 실린다).
+# 안내 · 위임 블록 · 턴 수 세기 · 예약 경고 소비를 모두 건너뛴다(경고는 다음 사람 턴에 실린다).
 # 판별은 모델별 프롬프팅 명령이 한다 — 호스트 프로필을 읽는 곳. 태그가 없으면(기본) 늘 사람 턴이라 이전과 같다.
 # 전체 스위치가 꺼져 있으면 사람 턴도 표를 새로 쓰지 않으므로, 자동 표시도 남기지 않는다(표시가 옛 표에 눌어붙지 않게).
 # 판별 값(_scv_kind)은 위에서 이 턴에 한 번 구했다.
@@ -250,8 +263,16 @@ if [[ "$_scv_kind" != "auto" ]]; then
     if [[ ! -L "$_scv_gtf" && ! -L "$_scv_tdir" ]] && mkdir -p "$_scv_tdir" 2>/dev/null; then printf '%s\n' "$_scv_gear" > "$_scv_gtf" 2>/dev/null || true; fi
   elif [[ -e "$_scv_gtf" || -L "$_scv_gtf" ]]; then rm -f "$_scv_gtf" 2>/dev/null || true
   fi
-  # 0.107.0+ — 가벼운 턴(계획 20261129-wookiya1364-one-shot-loop): 질문 · 진행 확인으로 보이는 사람 메시지는 도움말 지시 대신 한 줄만 받는다.
-  # 판정은 순수 함수(lib/light-turn.sh). 표시(.light-turn)는 턴 끝 훅이 읽어 등록 · 인용 · 도움말 먼저 알림을 요구하지 않는다.
+  # 지난 턴의 대화 기록을 쓰지 못했으면(턴 끝 훅이 남긴 알림 .help-rec-miss) 한 줄로 한 번 알리고 지운다 — 세션 자리와 공용 자리 둘 다 본다
+  # (계획 20261130-wookiya1364-help-rewrite-only). 알림이 없으면 아무것도 싣지 않는다 — 이 구간을 지운 훅과 출력이 같다.
+  for _scv_mf in "$_scv_tdir/.help-rec-miss" "${SCV_JOURNAL_DIR:-scv/journal}/.help-rec-miss"; do
+    if [[ -f "$_scv_mf" && ! -L "$_scv_mf" ]]; then
+      head -c 512 "$_scv_mf" 2>/dev/null | head -n 1
+      rm -f "$_scv_mf" 2>/dev/null || true
+    fi
+  done
+  # 0.107.0+ — 가벼운 턴(계획 20261129-wookiya1364-one-shot-loop): 질문 · 진행 확인으로 보이는 사람 메시지는 다시 쓰기 지시 대신 한 줄만 받는다.
+  # 판정은 순수 함수(lib/light-turn.sh). 표시(.light-turn)는 턴 끝 훅이 읽어 등록 · 인용을 요구하지 않는다.
   # 기어 턴 · 자동 알림 턴은 가벼운 턴이 아니다. 끄기: 설정이나 환경 변수 SCV_LIGHT_TURN=off — 이 구간을 지운 훅과 출력이 같다.
   _scv_light=""; _scv_ltf="$_scv_tdir/.light-turn"
   if [[ -z "$_scv_gear" && "$_scv_kind" != "auto" && -n "$INPUT" && -f "$CORE_HOME/scripts/lib/light-turn.sh" ]] && command -v jq >/dev/null 2>&1 \
@@ -305,44 +326,30 @@ if [[ "$_scv_kind" == "auto" ]]; then
 # ---------- /auto turns ------------------------------------------------------
 # 전체 스위치가 꺼져 있으면 여기서 끝난다 — 지시도 진단도 없다. 대체된 계획의
 # 검사에 있던 성질이고, 새 검사가 이어받는다. (위임 블록만은 자기 스위치로 따로 실린다.)
-elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_routing >/dev/null 2>&1; then
+elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_trim_diagnosis >/dev/null 2>&1; then
  if [[ -n "$_scv_gear" ]]; then
   # 기어 턴 — 세 줄 안내만. 이번 턴 표는 그대로 쓴다(쓰기 전 등록 검사가 그 표를 본다 — 가벼운 길이 쓰기 검사를 풀지 않는다).
-  # 도움말을 부른 것으로 표시해, 첫 도구가 무엇이든 도움말 먼저 규칙에 걸리지 않게 한다.
   if [[ -f "$_scv_mp_sh" ]]; then
     bash "$_scv_mp_sh" prompt --session "$_scv_sid0" --transcript "$_scv_tr0" --no-principle >/dev/null 2>&1 || true
-    if [[ -n "$_scv_sid0" ]]; then bash "$_scv_mp_sh" helped --agent "" --session "$_scv_sid0" >/dev/null 2>&1 || true
-    else bash "$_scv_mp_sh" helped --agent "" >/dev/null 2>&1 || true; fi
   fi
   # 값 안내는 훅이 미리 읽어 싣는다 — 모델이 값 안내 명령을 따로 부르는 한 번을 아낀다(재 본 값: 호출 4번 중 1번이 이 읽기였다).
   _scv_gask="$(bash "$_scv_core0/scripts/gear.sh" ask "$_scv_gear" 2>/dev/null | sed 1d | head -n 40 || true)"
   ( source "$_scv_core0/scripts/lib/gear.sh" 2>/dev/null && scv_gear_turn_text "$_scv_gear" "$_scv_core0/scripts/gear.sh" "${_scv_cg_tool:-}" "$_scv_gask" "${_scv_cg_un:-}" ) 2>/dev/null || true
   printf '\n'
  elif [[ -n "${_scv_light:-}" ]]; then
-  # 가벼운 턴 — 한 줄 안내만. 이번 턴 표는 그대로 쓰고(편집 전 등록 검사가 그 표를 본다) 도움말을 부른 것으로 표시한다.
+  # 가벼운 턴 — 한 줄 안내만. 이번 턴 표는 그대로 쓴다(편집 전 등록 검사가 그 표를 본다).
   if [[ -f "$_scv_mp_sh" ]]; then
     bash "$_scv_mp_sh" prompt --session "$_scv_sid0" --transcript "$_scv_tr0" --no-principle >/dev/null 2>&1 || true
-    if [[ -n "$_scv_sid0" ]]; then bash "$_scv_mp_sh" helped --agent "" --session "$_scv_sid0" >/dev/null 2>&1 || true
-    else bash "$_scv_mp_sh" helped --agent "" >/dev/null 2>&1 || true; fi
   fi
   ( source "$CORE_HOME/scripts/lib/light-turn.sh" 2>/dev/null && scv_light_turn_line "$(_scv_read SCV_LANG | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" ) 2>/dev/null || true
   printf '\n'
- else   # 보통 턴 — 아래는 0.102.0 그대로(기어 턴 갈래를 이 가지 안에 둬, 가지의 if · elif 모양은 바뀌지 않는다)
-  _scv_pre="$(scv_force_switch "$(_scv_read SCV_FORCE_HELP)")"
-  # 지시가 먼저, 진단이 나중이다. 0.40.0 은 반대였고 명령이 40줄 뒤에 묻혀
-  # 무시됐다. 읽는 쪽에서 명령은 맨 앞에 와야 한다.
-  # 0.97.0+ 가벼운 루프(SCV_LEAN_LOOP=on, 계획 lean-loop) — help 를 부르라는 지시 대신 훅이 help 몫을 한다:
-  # 규약 전문은 읽을 차례에만 아래에서 싣고 읽음 표시도 훅이 쓴다. 꺼져 있으면 지금과 같다.
+ else   # 보통 턴(기어 턴 갈래를 이 가지 안에 둬, 가지의 if · elif 모양은 바뀌지 않는다)
+  # 0.97.0+ 가벼운 루프(SCV_LEAN_LOOP=on, 계획 lean-loop) — 모델이 등록 명령을 부르지 않는다: 종료 훅이 답 맨 위 인용으로 등록한다.
   _scv_lean="$(_scv_read SCV_LEAN_LOOP | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')"
   [[ "$_scv_lean" == "on" ]] || _scv_lean="off"
-  if [[ "$_scv_lean" != "on" ]]; then
-    scv_force_routing
-    printf '\n'
-  fi
-  # v0.50.0+ — 종료 훅이 예약한 경고(규약 지문 없음 · 답 모양 위반)를 지시 바로 뒤에 한 번 싣고 지운다.
-  # 표식은 이미 protocol=0 이라 이번 help 호출이 규약 전체를 다시 읽는다 — 이 줄은 그 이유를 말할 뿐이다.
+  # v0.50.0+ — 종료 훅이 예약한 경고(답 모양 위반 등)를 한 번 싣고 지운다. 경고가 남은 턴에는 위의 규칙 글이 전문으로 실렸다.
   _scv_warn="$_scv_tdir/.help-warn"   # v0.65.0+ — 이 세션의 경고(다른 세션의 경고를 싣지 않는다)
-  # v0.61.0+ — 이 컨텍스트에서 아직 가이드 원문을 안 읽었으면, help 가 마지막으로 본 모델의 원문 경로 · 표시 명령을 싣는다.
+  # v0.61.0+ — 이 컨텍스트에서 아직 가이드 원문을 안 읽었으면, 마지막으로 본 모델의 원문 경로 · 표시 명령을 싣는다.
   # 경고 파일을 지우기 전에 판단한다(가이드 경고가 이미 있으면 같은 내용이라 싣지 않는다). 어떤 실패도 아무것도 안 싣는다.
   _scv_guide_first=""
   # v0.62.0+: 이번 턴 표를 쓰므로 사람이 쓴 프롬프트가 있는 입력에서만 부른다 — 깨진 입력은 아무것도 쓰지 않는다.
@@ -351,7 +358,7 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_routing >/dev/n
     _scv_psid="$(printf '%s' "$INPUT" | jq -r 'try (.session_id // empty)' 2>/dev/null || true)"
     # 상한 8KB(0.85.2+, 이전 4KB · 2KB): 등록 블록(약 1.6KB) · 첫 턴 가이드 안내 뒤에 낱말 목록 전문(약 2.7KB, 지문마다 한 번)이 잘리지 않게.
     _scv_guide_first="$(bash "$CORE_HOME/scripts/model-prompting.sh" prompt --session "$_scv_psid" --transcript "$_scv_tr0" 2>/dev/null | head -c 8192 || true)"
-    # 가벼운 루프: help 를 부르지 않으니 쓰기 전 안전장치의 '이 세션에서 SCV 액션이 돌았다' 표시도 훅이 남긴다 — help 를 부른 것과 같은 표시.
+    # 가벼운 루프: 등록 명령을 부르지 않으니 쓰기 전 안전장치의 '이 세션에서 SCV 액션이 돌았다' 표시도 훅이 남긴다 — 액션을 부른 것과 같은 표시.
     # 없으면 계획 없는 첫 쓰기가 막힌다(헤드리스 비교 2026-11-20 에서 잡힘).
     if [[ "${_scv_lean:-off}" == "on" && -n "$_scv_psid" && -f "$SCRIPT_DIR/guard.sh" ]]; then
       jq -cn --arg s "$_scv_psid" --arg c "$PWD" '{session_id:$s,cwd:$c,tool_input:{skill:"scv:help"}}' 2>/dev/null \
@@ -380,8 +387,21 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_routing >/dev/n
   fi
   [[ -n "${_scv_guide_first//[[:space:]]/}" ]] && printf '%s\n\n' "$_scv_guide_first"
   _scv_emit_delegate
-  if [[ "$_scv_pre" == "on" ]]; then
-    printf '%s\n' "$(scv_force_banner "$_scv_pre")"
+  # 쓰이지 않는 설정 알림(계획 20261130-wookiya1364-help-rewrite-only 7단계): 설정 파일에 없어진 설정 이름이 남아 있으면 한 줄로 한 번
+  # 알린다 — 값은 오류 없이 무시되고 설정 파일은 바꾸지 않는다. 알린 이름들은 저널 폴더의 표시(.settings-retired)에 적어, 같은 이름으로는
+  # 다시 알리지 않는다(표시를 못 남기면 알리지도 않는다 — 매 턴 되풀이하지 않게). 남은 이름이 없으면 한 글자도 싣지 않는다.
+  if declare -F scv_settings_retired >/dev/null 2>&1; then
+    _scv_rsf="${SCV_SETTINGS_FILE:-scv/scv_settings.json}"; _scv_rmk="${SCV_JOURNAL_DIR:-scv/journal}/.settings-retired"
+    if [[ -f "$_scv_rsf" ]]; then
+      _scv_rks="$(scv_settings_retired "$(head -c 65536 "$_scv_rsf" 2>/dev/null)" 2>/dev/null || true)"
+      if [[ -n "$_scv_rks" && ! -L "$_scv_rmk" && "$(head -c 1024 "$_scv_rmk" 2>/dev/null | head -n 1)" != "$_scv_rks" ]] \
+         && mkdir -p "${_scv_rmk%/*}" 2>/dev/null && printf '%s\n' "$_scv_rks" > "$_scv_rmk" 2>/dev/null; then
+        scv_settings_retired_line "$_scv_rks"; printf '\n'
+      fi
+    fi
+  fi
+  if declare -F scv_force_banner >/dev/null 2>&1; then
+    printf '%s\n' "$(scv_force_banner on)"
     # 점검이 실패하거나 없으면 진단 없이 지시만 간다. 막지 않는다.
     #
     # stderr 를 버리지 않는 것이 0.42.0 의 변경이다. 점검은 시작 줄에서 자동 갱신을
@@ -404,12 +424,11 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_routing >/dev/n
         _scv_diag="$(bash "$_scv_probe" 2>/dev/null | scv_force_trim_diagnosis || true)"
       fi
       [[ -n "${_scv_note//[[:space:]]/}" ]] && printf '%s\n' "$_scv_note"
-      # v0.49.0+ — 규약은 세션당 한 번, 진단은 변동 시에만 전체. 표식은 scv/journal/.help-state.
-      # 어떤 실패도 이전 동작(전체 진단)으로 떨어진다. 스위치 SCV_HELP_LOAD_ONCE=off 면 손대지 않는다.
+      # v0.49.0+ — 진단은 변동 시에만 전체, 아니면 한 줄. 표식은 scv/journal/.help-state(턴 수 · 진단 해시 · 맥락 지문).
+      # 어떤 실패도 이전 동작(전체 진단)으로 떨어진다.
       _scv_hs_sh="$CORE_HOME/scripts/help-state.sh"; _scv_hs_lib="$CORE_HOME/scripts/lib/help-state.sh"
       _scv_diag_mode="full"
-      if [[ -f "$_scv_hs_sh" && -f "$_scv_hs_lib" ]] && source "$_scv_hs_lib" 2>/dev/null \
-         && [[ "$(scv_hstate_switch "$(_scv_read SCV_HELP_LOAD_ONCE)")" == "on" ]]; then
+      if [[ -f "$_scv_hs_sh" && -f "$_scv_hs_lib" ]] && source "$_scv_hs_lib" 2>/dev/null; then
         _scv_sid=""
         if command -v jq >/dev/null 2>&1; then
           _scv_sid="$(printf '%s' "$INPUT" | jq -r 'try (.session_id // empty)' 2>/dev/null || true)"
@@ -421,17 +440,9 @@ except Exception:
     pass' 2>/dev/null || true)"
         fi
         # 세션 번호가 없으면(호스트가 안 줌 · 입력이 JSON 이 아님) 표식을 건드리지 않는다 —
-        # 아무 것도 쓰지 않고 이전 동작(전체 진단, 다음 help 는 load)으로 간다.
+        # 아무 것도 쓰지 않고 이전 동작(전체 진단)으로 간다.
         if [[ -n "$_scv_sid" ]]; then
-          _scv_every="$(_scv_read SCV_HELP_RELOAD_EVERY | tr -d '"[:space:]' | tr -d "'" || true)"
-          [[ "$_scv_every" =~ ^[0-9]+$ ]] || _scv_every=10
-          _scv_hs_json="$(bash "$_scv_hs_sh" prompt "$_scv_sid" "$_scv_every" 2>/dev/null || true)"
-          # 가벼운 루프: 규약을 읽을 차례(새 세션 · 요약 뒤 · N 턴마다)면 전문을 여기서 싣고 읽음 표시를 쓴다.
-          if [[ "${_scv_lean:-off}" == "on" && -f "$CORE_HOME/protocols/help/full.md" ]] \
-             && [[ "$(scv_hstate_protocol_line "$(scv_hstate_parse "$(head -c 4096 "${SCV_JOURNAL_DIR:-scv/journal}/.help-state" 2>/dev/null | head -1)")" on)" == "PROTOCOL: load" ]]; then
-            printf '[SCV 규약 — 이 세션에 한 번 싣는다]\n'; head -c 16384 "$CORE_HOME/protocols/help/full.md" 2>/dev/null; printf '\n'
-            bash "$_scv_hs_sh" mark >/dev/null 2>&1 || true
-          fi
+          bash "$_scv_hs_sh" prompt "$_scv_sid" >/dev/null 2>&1 || true
           _scv_dm="$(printf '%s' "$_scv_diag" | bash "$_scv_hs_sh" diag "$(date +%H:%M 2>/dev/null || printf '?')" 2>/dev/null || printf 'full')"
           [[ "$_scv_dm" == brief* ]] && _scv_diag_mode="brief" && _scv_diag_at="${_scv_dm#brief }"
         fi

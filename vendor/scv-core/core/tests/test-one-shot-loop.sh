@@ -75,8 +75,7 @@ need contracts/guard.md 'Rule Q — a question in the middle of the work is refu
 miss=""
 need protocols/work.md 'No stop between the plan and the end question'
 need protocols/promote.md 'go straight on to `/scv:work`'
-need protocols/help/promote-handoff.md 'do not ask this'
-need protocols/help/promote-handoff.md 'it shows the plan outline for one yes before it writes a file'
+need scripts/lib/rules-plan.sh '에 넘긴다(되묻지 않는다)'
 need protocols/promote.md 'The outline is always shown before a file is written'
 need contracts/choices.md 'The plan is shown before it is built.'
 need protocols/work.md 'Smallest check first'
@@ -84,7 +83,7 @@ need protocols/work.md 'Smallest check first'
 miss=""
 need protocols/work.md 'Code this plan made unused is deleted in that step, without asking'
 need protocols/work.md 'plan-link.sh exempt --kind small --why "<what was changed>"`. One line goes to this'
-need protocols/help/full.md 'a small change (a value, a line or two) → `plan-link.sh exempt --kind small'
+need scripts/lib/rules-plan.sh '작은 변경은 한 줄'
 need protocols/work.md 'When code changes, its tests change in the same step'
 need protocols/work.md 'The dictionary is brought up to date at the end of every step'
 need contracts/boundaries.md '묻지 않고 그 단계에서 지운다'
@@ -117,7 +116,7 @@ b1="$(tc "$P2" ask --session s1 --tool PickTool)"                      # 결정�
 P3="$(mkproj t5c '{"SCV_LANG":"korean","SCV_MODEL_PROMPTING":"off"}')"
 printf '값 바꿔 줘' | tc "$P3" start --session s1; tc "$P3" touch --session s1 --kind write src/a.txt; printf 'b\n' >> "$P3/src/a.txt"
 gq() { (cd "$P3" && jq -cn --arg c "$P3" '{session_id:"s1",cwd:$c,tool_name:"PickTool",tool_input:{questions:[{question:"어느 쪽?"}]}}' \
-        | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_HOST_PROFILE="$PROF" SCV_HELP_FIRST_ALLOW="PickTool" bash "$GUARD" 2>/dev/null); }
+        | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_HOST_PROFILE="$PROF" bash "$GUARD" 2>/dev/null); }
 g1="$(gq)"; g2="$(gq)"
 if [[ "$got" == "deny,allow,allow,allow," && -z "$a0" && "$a1" == "[SCV 묻기] 일하는 중의 질문이다"*"다시 보내라"* && -z "$a2" && -z "$a3" && -z "$b1" \
       && "$g1" == *'"permissionDecision":"deny"'*"SCV 묻기"* && "$g2" != *"SCV 묻기"* ]]; then
@@ -150,15 +149,14 @@ else bad "T7 판정=[$got] 작음=[$s1] 기록=[${log1:0:60}] 파일5=[${s2:0:12
 got="$(for m in "지금 뭐 하고 있어" "이 값이 몇이야?" "어디까지 됐어" "what are you doing" "이 값을 반으로 고쳐 줘" "로그인 버튼 추가해 줘" "이거 왜 안 돼?" "확인해봐" "테스트 돌려줄래?" ""; do printf '%s' "$(src light-turn.sh scv_light_turn "$m")"; done)"
 P="$(mkproj t8)"
 O="$(hook "$P" "지금 뭐 하고 있어")"; mk=0; [[ -f "$P/scv/journal/.help-turns/s1/.light-turn" || -f "$P/scv/journal/.light-turn" ]] && mk=1
-hg="$(mp "$P" help-gate --session s1)"
 gw="$(mp "$P" gate --session s1)"                                         # 편집은 여전히 등록 없이는 거절
 O2="$(hook "$P" "로그인 버튼 추가해 줘")"; mk2=0; [[ -f "$P/scv/journal/.help-turns/s1/.light-turn" || -f "$P/scv/journal/.light-turn" ]] && mk2=1
 printf '{"SCV_LANG":"korean","SCV_LIGHT_TURN":"off"}\n' > "$P/scv/scv_settings.json"; O3="$(hook "$P" "지금 뭐 하고 있어")"
 if [[ "$got" == "1111000000" ]] && grep -qF '[SCV 가벼운 턴]' <<<"$O" && ! grep -qF '이 턴의 첫 행동' <<<"$O" && ! grep -qF '[SCV 프롬프트]' <<<"$O" \
-      && [[ "$mk" == 1 && -z "$hg" && -n "$gw" && "$mk2" == 0 ]] && ! grep -qF '[SCV 가벼운 턴]' <<<"$O2" && grep -qF '이 턴의 첫 행동' <<<"$O2" \
+      && [[ "$mk" == 1 && -n "$gw" && "$mk2" == 0 ]] && ! grep -qF '[SCV 가벼운 턴]' <<<"$O2" && grep -qF '[SCV 프롬프트] 이 턴 메시지' <<<"$O2" \
       && ! grep -qF '[SCV 가벼운 턴]' <<<"$O3" && grep -qF '_scv_gt$_scv_lt' "$CORE/template/hooks/on-stop.sh"; then
-  ok "T8 진행 확인에는 한 줄 안내만 · 도움말 먼저 검사 통과 · 편집은 등록 없이는 거절 · 일을 시키는 글은 전과 같음 · 설정으로 끌 수 있음"
-else bad "T8 판정=[$got] 가벼운줄=$(grep -c '가벼운 턴' <<<"$O") 첫행동=$(grep -c '이 턴의 첫 행동' <<<"$O") 표시=$mk help-gate=[$hg] 편집=[${gw:0:40}] 일=[$(grep -c '가벼운 턴' <<<"$O2")/$mk2] 끔=$(grep -c '가벼운 턴' <<<"$O3")"; fi
+  ok "T8 진행 확인에는 한 줄 안내만 · 편집은 등록 없이는 거절 · 일을 시키는 글은 전과 같음 · 설정으로 끌 수 있음"
+else bad "T8 판정=[$got] 가벼운줄=$(grep -c '가벼운 턴' <<<"$O") 첫행동=$(grep -c '이 턴의 첫 행동' <<<"$O") 표시=$mk 편집=[${gw:0:40}] 일=[$(grep -c '가벼운 턴' <<<"$O2")/$mk2] 끔=$(grep -c '가벼운 턴' <<<"$O3")"; fi
 
 # ---------- T9 — 등록 글의 두 줄 ----------
 got="$(for v in "같은 판을 전후로 한 번씩 · 30초" "관련 시험 2분" "전체 측정 (약 1시간)" "unit tests, 90s" "e2e 10m" "시험을 돌린다"; do printf '%s,' "$(src model-prompting.sh scv_mp_verify_seconds "$v")"; done)"

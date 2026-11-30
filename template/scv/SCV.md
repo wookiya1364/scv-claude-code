@@ -41,7 +41,7 @@ order (4) below is a reference, not its own precedence).
    is unverified, and what you decided for the user, and never mix them. A turn that used
    tools ends its final report with those lines, checked against the evidence list the stop
    hook builds from this turn's tool calls. Source: `core/contracts/finish-report.md` (0.82.0+),
-   with the help protocol's "Facts and estimates never mix".
+   with the writing contract's "Facts and estimates never mix" (`core/contracts/writing.md` 11).
 6. **Pure functions in a pipeline** — every plan is designed and implemented as pure steps
    composed left to right, with side effects only at the ends. Source: the promote
    protocol's `## 순수함수 · 파이프라인` requirement, the work protocol's implementation
@@ -65,12 +65,12 @@ other document refers to "Top-level rules" instead of restating it.
 ## How SCV talks to you
 
 - **You don't have to type commands.** With `scv/scv_settings.json`
-  `SCV_ALWAYS_ON` absent or `on` (default), a per-turn hook routes free
-  conversation through the help action — a plain message gets the same Mode
-  decision (diagnosis / conversation / archive search) as an explicit command.
+  `SCV_ALWAYS_ON` absent or `on` (default), a per-turn hook prepares free
+  conversation — it asks for the request to be rewritten for the answering
+  model and registered, and carries the project diagnosis; the turn-end hook
+  records the turn. The help action is not called every turn.
   `off` limits SCV to explicit commands. A turn already running an SCV action
-  is never hijacked. Two more switches on the same hook: `SCV_FORCE_HELP`
-  (default `on`, carries the project diagnosis each turn) and
+  is never hijacked. One more switch on the same hook:
   `SCV_DELEGATE_EFFORT` (default `off`; `on` sends deep questions to a
   background investigator when the host ships one — the session's effort is
   never changed).

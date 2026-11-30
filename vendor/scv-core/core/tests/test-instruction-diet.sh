@@ -46,12 +46,14 @@ fi
 [[ "$(scv_mp_principle_show "" abc)" == full && "$(scv_mp_principle_show abc abc)" == short && "$(scv_mp_principle_show abc "")" == full ]] \
   && ok "T1b pure decision" || bad "T1b pure decision"
 
-# T1 — 매 턴 글 9,000바이트 이하 · 도움말 합계 33,022 미만
+# T1 — 매 턴 글 11,000바이트 이하 · 도움말 합계 4,600 미만
+# 0.109.0 까지는 도움말 본문도 매 턴 읽혀 합에 넣었다(hook + help + register). 도움말은 이제 매 턴 불리지 않는다 — 매 턴 글은 훅의 글과
+# 등록 출력이다. 상한은 그대로 둔다(늘리지 않는다). 도움말 합계의 상한은 33,022 → 4,600(본문 2,000 + 재작성 규칙 글).
 hook >/dev/null; h="$(hook | wc -c | tr -d ' ')"; r="$(reg | wc -c | tr -d ' ')"; b="$(wc -c < "$CORE/protocols/help.md" | tr -d ' ')"
-tot=$(( h + b + r ))
-(( tot <= 11000 )) && ok "T1 per-turn text ${tot}B ≤ 11000B (hook $h + help $b + register $r)" || bad "T1 per-turn text ${tot}B > 11000B (hook $h + help $b + register $r)"
+tot=$(( h + r ))
+(( tot <= 11000 )) && ok "T1 per-turn text ${tot}B ≤ 11000B (hook $h + register $r; the help body, ${b}B, is not read every turn)" || bad "T1 per-turn text ${tot}B > 11000B (hook $h + register $r)"
 sum=0; for f in "$CORE/protocols/help.md" "$CORE"/protocols/help/*.md; do sum=$(( sum + $(wc -c < "$f") )); done
-(( sum < 33022 )) && ok "T1 help total ${sum}B < 33022B" || bad "T1 help total ${sum}B"
+(( sum < 4600 )) && ok "T1 help total ${sum}B < 4600B" || bad "T1 help total ${sum}B"
 
 # T3 · T4 — 번호 vs 불릿, 항목 표 vs 해결책 표
 W="$CORE/contracts/writing.md"
@@ -71,12 +73,6 @@ v="$(scv_answer_lint $'**Status**\n- The core release passed and both wrappers a
 [[ "$v" != *lang-mismatch* ]] && ok "T7 English answer under english passes" || bad "T7 english got [$v]"
 [[ "$(scv_lint_hangul_ratio "로그인 버그를 고침")" == 100 && "$(scv_lint_hangul_ratio "fixed it")" == 0 ]] && ok "T7 ratio" || bad "T7 ratio"
 
-# T8 — 크기 여유 검사: 코어 저장소에서 합계가 상한-100 을 넘으면 실패
-o="$(SCV_HELP_TOTAL_MAX=$(( sum + 50 )) bash "$CORE/tests/test-help-budget.sh" 2>&1 || true)"
-if [[ -f "$CORE/../VERSION" && -d "$CORE/../scv/archive" ]]; then
-  grep -q '코어 여유 부족' <<<"$o" && ok "T8 margin check fails at limit-100" || bad "T8 margin check did not fire"
-else
-  echo "  – T8 SKIP (코어 저장소 밖)"
-fi
+# (T8 — 도움말 합계의 여유 검사 — 는 그 합계를 재던 시험과 함께 없어졌다: 도움말 본문은 2,000바이트 한도 하나로 본다, test-help-rewrite-only.sh T16.)
 
 exit "$fail"

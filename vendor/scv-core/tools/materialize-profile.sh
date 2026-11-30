@@ -94,7 +94,7 @@ fi
 
 actions=(
   help status promote work codegen deck update regression report sync
-  install-deps workspace handoff set-models
+  install-deps workspace handoff set-models install
 )
 for action in "${actions[@]}"; do
   rendered="${ACTION_TEMPLATE//\{action\}/$action}"
