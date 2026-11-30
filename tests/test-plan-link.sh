@@ -253,6 +253,28 @@ if [[ $rc == 0 && "$(printf '%s\n' "$out" | grep -cx '달라진 결과 1개: 확
   ok "T25b a check that passed at the split and fails after the join is one changed result"
 else bad "T25b rc=$rc out=$out"; fi
 
+# T26 — 마지막 단계가 끝난 계획에는 붙이지 않는다(계획 20261130-wookiya1364-pane-shows-real-work · T16)
+# (가) 모두 끝난 계획: 거절 · 파일 그대로 · 거절 글에 새 계획과 작은 길 (나) 마지막 단계가 열린 계획: 붙음
+# (다) 가운데가 막힘이어도 마지막 단계가 끝났으면 거절 · 그래도 붙이라는 옵션이면 붙음 · 다시 하기는 막지 않음
+reset
+mk a in_progress "결제 화면" "" "" "[x] 준비 — 폴더" "[x] 화면 만들기 — x" "[x] 끝 확인 — 시험"
+mk b in_progress "환불 화면" "" "" "[x] 준비 — 폴더" "화면 만들기 — x"
+mk c in_progress "영수증" "" "" "[x] 준비 — 폴더" "[!] 금액 — x" "끝 확인 — 시험"
+printf '\n## 변경 이력\n\n- **2026-11-09 진행** — 3단계 끝: 시험 통과\n' >> "$PROMOTE_DIR/c/PLAN.md"
+sum_a="$(cksum < "$PROMOTE_DIR/a/PLAN.md")"
+rc_a=0; out_a="$(bash "$PL" append a --after 3 --step "배포 도구 — y" --why "새 요청" 2>&1)" || rc_a=$?
+rc_b=0; bash "$PL" append b --after 2 --step "버튼 색 — y" --why "같은 목표" >/dev/null 2>&1 || rc_b=$?
+rc_c=0; bash "$PL" append c --after 3 --step "배포 도구 — y" --why "새 요청" >/dev/null 2>&1 || rc_c=$?
+if [[ $rc_a == 3 && "$(cksum < "$PROMOTE_DIR/a/PLAN.md")" == "$sum_a" && "$out_a" == *"마지막 단계(3단계)가 끝난 계획"* \
+      && "$out_a" == *"새 계획"* && "$out_a" == *"작은 길"* && $rc_b == 0 && "$(grep -cE '^[0-9]+\. ' "$PROMOTE_DIR/b/PLAN.md")" == 3 && $rc_c == 3 ]]; then
+  ok "T26 finished plan takes no new step (all done · last step done with an open one before it), an open plan does"
+else bad "T26 rc_a=$rc_a rc_b=$rc_b rc_c=$rc_c out=$out_a"; fi
+rc=0; bash "$PL" append a --after 3 --step "배포 도구 — y" --why "사용자가 이 계획에 붙이라고 함" --finished-ok >/dev/null 2>&1 || rc=$?
+rc2=0; bash "$PL" append c --redo 2 --why "금액 요건 바뀜" >/dev/null 2>&1 || rc2=$?
+if [[ $rc == 0 && "$(grep -cE '^[0-9]+\. ' "$PROMOTE_DIR/a/PLAN.md")" == 4 && $rc2 == 0 && "$(grep -cE '^[0-9]+\. ' "$PROMOTE_DIR/c/PLAN.md")" == 4 ]]; then
+  ok "T26b --finished-ok adds the step when the person says so · a redo of the plan's own step is not stopped"
+else bad "T26b rc=$rc rc2=$rc2"; fi
+
 # 덧붙임 — 절차 글이 스크립트를 부른다
 w="$CORE/protocols/work.md"; h="$CORE/protocols/help/full.md"; p="$CORE/template/scv/PROMOTE.md"
 if grep -q 'plan-link.sh resume' "$w" && grep -q 'plan-link.sh pause' "$w" && grep -q 'plan-link.sh append' "$w" \
