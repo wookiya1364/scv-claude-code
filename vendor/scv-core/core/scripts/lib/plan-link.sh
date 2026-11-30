@@ -175,6 +175,32 @@ scv_plan_steps() {
 }
 
 # @pure
+# 역할: 계획에 새 단계를 붙여도 되는지 정한다 — 마지막 단계가 끝난 계획은 길이 끝난 것이라 붙이지 않는다(끝 표시는 가장 새 진행 줄의 "끝", 진행 줄이 없으면 단계 줄의 끝 표시)
+# 종류: 판정/gate
+# 예: $'## Suggested path\n\n1. [x] a\n2. b' → "pass"
+# 예: $'## Suggested path\n\n1. [x] a\n2. [x] b' → "마지막 단계(2단계)가 끝난 계획이다"
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 2단계 시작: x\n- **d 진행** — 2단계 끝: y' → "마지막 단계(2단계)가 끝난 계획이다"
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 2단계 끝: y\n- **d 진행** — 2단계 시작: 다시' → "pass"
+# 예: "# a" → "pass"
+# <PLAN.md 글> → pass | 거절 까닭. 앞 단계가 열려 있어도 마지막 단계가 끝났으면 거절이다 — 길의 끝(끝 확인)을 지난 계획이다.
+scv_plan_append_gate() {
+  local text="${1:-}" steps last num mark line state=""
+  steps="$(scv_plan_steps "$text")"
+  [[ -n "$steps" ]] || { printf 'pass'; return 0; }
+  last="${steps##*$'\n'}"
+  num="${last%%$'\t'*}"; mark="${last#*$'\t'}"; mark="${mark%%$'\t'*}"
+  local re="^- \*\*[^ ]+ 진행\*\* — ${num}단계 (시작|끝|막힘):"
+  while IFS= read -r line; do
+    [[ "$line" =~ $re ]] && state="${BASH_REMATCH[1]}"
+  done <<< "$text"
+  if [[ "$state" == "끝" || ( -z "$state" && "$mark" == done ) ]]; then
+    printf '마지막 단계(%s단계)가 끝난 계획이다' "$num"
+  else
+    printf 'pass'
+  fi
+}
+
+# @pure
 # 역할: Suggested path 의 after 번 단계 뒤에 새 단계를 끼우고 뒤 단계 번호를 하나씩 민다 — after 가 마지막 번호 이상이면 맨 끝, 0 이면 맨 앞
 # 종류: 변환
 # 예: $'## Suggested path\n\n1. [x] a\n2. b\n\n## Links' 1 "c" → $'## Suggested path\n\n1. [x] a\n2. c\n3. b\n\n## Links'
