@@ -1,7 +1,7 @@
 ---
 name: help
-description: "Show SCV workflow + diagnose project + recommend next step. With an argument, talk through an idea OR search the archive for past work — SCV picks the right mode from your wording. Use whenever the user is thinking out loud about a change, asks what to do next, asks what SCV can do, or wants to find past work — not only when they type /scv:help. Never answer 'what should we work on' from memory; this command reads the project's real state and persists the conversation."
-argument-hint: "[\"natural-language idea OR retrospective question (optional)\"]"
+description: "Rewrite a request for the model that answers it, by that model's prompting guide. With no request, show a short SCV overview, the project diagnosis and one next step. Use whenever the user asks what SCV can do or what to do next — not only when they type /scv:help."
+argument-hint: "[\"request to rewrite (optional)\"]"
 allowed-tools: ["Bash(${CLAUDE_PLUGIN_ROOT}/scripts/help.sh:*)", "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/hydrate.sh:*)", "Bash(mkdir:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(echo:*)", "Bash(test:*)", "Bash(date:*)", "AskUserQuestion", "Read", "Write", "Edit"]
 ---
 

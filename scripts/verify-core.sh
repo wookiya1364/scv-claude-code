@@ -267,7 +267,7 @@ else:
 expected = {
     "channel", "codegen", "deck", "handoff", "help", "install-deps", "promote",
     "mods", "mods-install", "mods-remove", "regression", "report", "routine",
-    "set-models", "status", "sync", "update", "work", "workspace", "ask-mode", "catalog-source", "gear", "words",
+    "set-models", "status", "sync", "update", "work", "workspace", "ask-mode", "catalog-source", "gear", "words", "install",
 }
 if set(action_items) != expected:
     raise SystemExit(
