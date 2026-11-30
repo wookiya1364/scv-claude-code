@@ -51,7 +51,7 @@ turn() {
 # 이유: 가드를 정한 방식으로 부른다 — 훅 입력 조각을 넣고 가드가 낸 글을 돌려준다
 gate() {
   (cd "$1" && jq -cn --arg c "$1" --argjson x "$3" '{session_id:"s1",cwd:$c} + $x' \
-     | SCV_GUARD_MODE="$2" SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_HELP_FIRST_ALLOW="" bash "$GUARD" 2>/dev/null)
+     | SCV_GUARD_MODE="$2" SCV_GUARD_SCRIPTS="$CORE/scripts" bash "$GUARD" 2>/dev/null)
 }
 denied() { [[ "$1" == *'"permissionDecision":"deny"'* ]]; }
 LINE_OF() { printf '[SCV 기어] 이 요청에 맞는 저장해 둔 방법이 있음: %s — 이 기어로 해 주세요(action:gear run %s). 값은 위 요청에서 읽고, 없는 값은 물어 주세요.' "$1" "$1"; }
@@ -75,7 +75,7 @@ gear="$(turn "$R" "목록을 만들어 줘"$'\n\n'"$(LINE_OF make-list)")"
 mark="$(cat "$R/scv/journal/.help-turns/s1/.gear-turn" 2>/dev/null || true)"
 nb="$(printf '%s' "$normal" | wc -c | tr -d ' ')"; gb="$(printf '%s' "$gear" | wc -c | tr -d ' ')"
 if [[ "$gear" == *"[SCV 기어 턴] 이 요청은 저장해 둔 기어 make-list"* && "$gear" == *"넣을 자료는 표준 입력으로(text)"* && "$gear" == *"PickTool 로 한 번에 묻는다"* && "$gear" == *"| bash "*"gear.sh run make-list"* \
-   && "$gear" != *"SCV: 이 턴의 첫 행동"* && "$gear" != *"[SCV plain language]"* && "$gear" != *"[SCV 확인 범위]"* && "$gear" != *"[SCV choices"* \
+   && "$gear" != *"[SCV 프롬프트]"* && "$gear" != *"[SCV preflight]"* && "$gear" != *"[SCV plain language]"* && "$gear" != *"[SCV 확인 범위]"* && "$gear" != *"[SCV choices"* \
    && "$mark" == make-list && "$gb" -gt 0 && $((gb * 2)) -le "$nb" ]]; then ok "T2 기어 턴 안내 ${gb}B(보통 턴 ${nb}B) · 표시 있음"
 else bad "T2 gear=${gb}B normal=${nb}B mark=[$mark]"; printf '%s\n' "$gear" | head -8 >&2; fi
 
@@ -87,18 +87,18 @@ turn "$R" "action:gear run make-list" >/dev/null; had=no; [[ -f "$R/scv/journal/
 after="$(turn "$R" "목록은 어디에 생겨?")"
 offg="$(turn "$R2" "action:gear run make-list")"
 norm() { sed -E -e 's#/[^[:space:])]*/t3(off)?([/)[:space:]]|$)#/R\\2#g' -e 's/[0-9]{2}:[0-9]{2}/HH:MM/g' <<< "$1"; }
-if [[ "$(norm "$on")" == "$(norm "$off")" && "$on" == *"SCV: 이 턴의 첫 행동"* && "$had" == yes && ! -e "$R/scv/journal/.help-turns/s1/.gear-turn" \
+if [[ "$(norm "$on")" == "$(norm "$off")" && "$on" == *"[SCV 프롬프트] 이 턴 메시지"* && "$had" == yes && ! -e "$R/scv/journal/.help-turns/s1/.gear-turn" \
    && "$after" == *"[SCV plain language]"* && "$offg" != *"[SCV 기어 턴]"* ]]; then
   ok "T3 보통 턴은 끈 것과 같은 글 · 기어 턴 뒤 보통 턴은 규칙 전문 · 지난 표시 지움 · 끄면 보통 턴"
 else bad "T3 had=$had"; diff <(norm "$on") <(norm "$off") | head -6 >&2 || true; fi
 
-# T4 — 기어 턴은 도움말 · 등록 없이 첫 도구를 쓸 수 있다(실행기 · 읽기 모두). 보통 턴의 읽기는 거절
+# T4 — 기어 턴은 등록 없이 첫 도구를 쓸 수 있다(실행기 · 읽기 모두). 보통 턴의 읽기도 통과한다('도움말 먼저' 규칙은 없어졌다)
 R="$(new_repo t4)"; turn "$R" "action:gear run make-list" >/dev/null
 o1="$(gate "$R" gate-any '{"tool_name":"Read","tool_input":{"file_path":"a.txt"}}')"
 o2="$(gate "$R" gate-any "$(jq -cn --arg c "bash \"$G\" run make-list" '{tool_name:"Bash",tool_input:{command:$c}}')")"
 R2="$(new_repo t4n)"; turn "$R2" "목록을 만들어 줘" >/dev/null
 o3="$(gate "$R2" gate-any '{"tool_name":"Read","tool_input":{"file_path":"a.txt"}}')"
-[[ -z "$o1$o2" ]] && denied "$o3" && ok "T4 기어 턴의 첫 도구는 통과(보통 턴은 거절)" || bad "T4 [$o1] [$o2] [$o3]"
+[[ -z "$o1$o2$o3" ]] && ok "T4 기어 턴의 첫 도구는 통과(보통 턴의 읽기도 통과 — 쓰기는 등록 검사가 본다)" || bad "T4 [$o1] [$o2] [$o3]"
 
 # T5 — 기어 턴에서도 파일 쓰기는 지금처럼 본다: 등록 없는 쓰기는 거절
 R="$(new_repo t5)"; turn "$R" "action:gear run make-list" >/dev/null
@@ -122,7 +122,6 @@ gate "$R" gate-any "$(jq -cn --arg c "bash \"$G\" run make-list" '{tool_name:"Ba
 out="$(cd "$R" && printf 'ab' | SCV_GEAR_STATE_DIR="$R/.gear-state" GIT_AUTHOR_NAME="Hook User" bash "$G" run make-list 2>/dev/null)"
 o="$(stop_of "$R")"; w="$(warn_of "$R")"
 R2="$(new_repo t6n)"; turn "$R2" "목록을 만들어 줘" >/dev/null
-gate "$R2" gate-any '{"tool_name":"Skill","tool_input":{"skill":"scv:help"}}' >/dev/null
 o2="$(stop_of "$R2")"; w2="$(warn_of "$R2")"
 jl="$(cat "$R"/scv/journal/*.md 2>/dev/null | grep -c '기어 make-list .*종료 코드 0' || true)"
 if [[ "$out" == AB && "$o" != *'"decision"'* && -z "${w//[[:space:]]/}" && -n "${w2//[[:space:]]/}" && "$jl" == 1 ]]; then

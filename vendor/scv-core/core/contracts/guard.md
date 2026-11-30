@@ -89,6 +89,7 @@ ask-mode
 catalog-source
 gear
 words
+install
 ```
 
 Six of these (`update`, `set-models`, `mods`, `mods-install`, `mods-remove`, `channel`) have `entrypoint: null` in
@@ -136,11 +137,12 @@ write, or the guard blocks the action it exists to protect. Verified by hand on
 | codegen | 47 | no |
 | deck | 75 | no |
 | handoff | 62 | no — its writes target a temp dir, outside the working tree |
-| help | 64 (`settings-set.sh`) | no — the settings write *is* the first script call |
+| help | 16 | no — help writes nothing; it only runs its read-only script |
 | catalog-source | 46 | no — its writes (settings, catalog, the moved code) are made by the minting script itself |
 | gear | 49 | no — the list call comes first; a tooth body or a gear text is edited only after `gear.sh new` created it |
 | words | 50 | no — the list call comes first, and its only write (the dictionary file) is made by the minting script itself |
 | ask-mode | 45 | no — its only write (the settings file) is made by the minting script itself |
+| install | 43 | no — the read-only plan call comes first, and its writes (the seeded workflow files, the settings file) are made by the minting script itself |
 | install-deps | 36 | no |
 | promote | 12 | no |
 | regression | 45 | no |
@@ -157,10 +159,11 @@ write, or the guard blocks the action it exists to protect. Verified by hand on
 | update | — | adapter-owned; Core ships no write |
 | channel | — | adapter-owned; Core ships no write |
 
-`help` was the one real ordering hole: its language setting was written before
+`help` was once the one real ordering hole: its language setting was written before
 any script ran, so on a mint-from-script host the first interaction in a fresh
-project had no receipt yet. Routing it through `scripts/settings-set.sh` closed it, and
-the fix is self-reinforcing — the write and the mint are now the same call.
+project had no receipt yet. Routing it through `scripts/settings-set.sh` closed it.
+Help no longer writes anything — first-time setup, the language included, is
+`install`, whose writes are made by its own minting script.
 
 ## Sanctioned exceptions
 
@@ -237,26 +240,17 @@ equivalents; a cell naming an exception is never refused). A subagent's write fo
 session that delegated it, with a reason that hands the edit back to the lead. Writes inside the workflow tree
 (the records) are never refused for the scope.
 
-## Rule H — a person's turn calls help before any other tool (v0.80.0+)
+## Rule H — removed (was: a person's turn calls help before any other tool, v0.80.0 – 0.109.0)
 
-The per-turn hook asks for the help action first, and asking alone did not hold: in one long working
-session the model went straight to the enforced registration and skipped help for more than ten turns,
-so the conversation record stopped. Rule H moves the requirement to the first tool call, before any
-answer is written.
+Removed: it refused every tool until the turn had called help, because the model wrote the conversation record
+inside help and a session that skipped help stopped recording. The turn-end hook writes that record now
+(`contracts/recording.md`), so nothing depends on help being called; Rule P and the Stop hook's block for a
+turn that never registered are unchanged.
 
-- A new mode, `gate-any`, is registered by the wrapper on every tool the host can gate. It never mints and
-  never checks paths. It passes the help call itself — an SCV skill call, or a shell command that runs an
-  SCV action's entry script from an SCV install (`…scv…/help.sh`, `work.sh`, `promote-helper.sh`, …; a
-  project's own `help.sh` does not count) — and records that this turn called help. It passes the tool names
-  the wrapper lists in `SCV_HELP_FIRST_ALLOW` (host tools; core names none). Every other tool is refused
-  until the turn is marked, with a reason that names the help action.
-- `mint` mode (an SCV action starting) and `gate-bash` on an action entry script record the same mark, so
-  a turn that carries another SCV action the person typed is treated as having called help.
-- The decision and the record live in `scripts/model-prompting.sh` (`help-gate`, `helped`). No opinion —
-  the tool passes — when no turn token exists, on an automatic-input turn, in a session that never received
-  a person's message, inside a subagent, when `SCV_ALWAYS_ON=off` or `SCV_FORCE_HELP=off`, or on any failure.
-- A turn that uses no tool at all has no place to be stopped before its text; the Stop hook blocks that
-  turn once (`help` in the once-per-turn record).
+The hook mode it introduced stays: `gate-any` is registered by the wrapper on every tool the host can gate,
+never mints and never checks paths, and carries the rules that look at a tool call itself (Rules S, Q and W
+below). A wrapper may still set `SCV_HELP_FIRST_ALLOW`, the tool names Rule H let through — it is accepted
+and ignored.
 
 ## Rule S — a question goes to the choice tool, not the closing-summary tool (v0.102.0+)
 
@@ -272,7 +266,6 @@ but it only leaves a note for the next turn (holding the turn there would show t
 - The reason comes from `scripts/choice-gate.sh summary` (`scv_summary_ask_reason`). It is empty — and the
   call passes — when this run has no choice tool: the host names none, the project sets
   `SCV_CHOICE_GATE=off`, or the host's unattended condition holds.
-- The rule is checked before the `SCV_HELP_FIRST_ALLOW` list, because wrappers list the summary tool there.
 - Core names no tool and no field. Without `SCV_SUMMARY_ASK`, or with a malformed value, nothing changes.
 
 ## Rule Q — a question in the middle of the work is refused once (v0.107.0+)

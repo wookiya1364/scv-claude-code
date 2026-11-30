@@ -12,7 +12,7 @@ export SCV_STOP_MODE=block   # 0.83.0+ — 이 시험은 막힘(block)을 본다
 #   and T19 · T20 (등록 판정 경로 — 답 모양 검사 경로의 T19 는 test-answer-lint-source [T11]), T23 · T25 · T26,
 #   T27~T31 · T33 (추정 해소 — 사람 없는 실행 · 코덱스 모양 원본 · 도구 출처 표시 · 실제 긴 턴 모양 · 판정 정확도 ·
 #   시스템 bash 3.2 속도와 출력).
-#   (T16 = test-host-neutral · test-model-prompting · test-help-budget, T21 · T22 = test-model-prompting,
+#   (T16 = test-host-neutral · test-model-prompting · test-help-rewrite-only, T21 · T22 = test-model-prompting,
 #    T10~T12 · T17 · T18 = 설치본 · CI 실측).
 # 픽스처는 중립 도구 이름(PickTool)만 쓴다 — 코어에는 호스트 도구 이름을 적지 않는다.
 # Run: bash core/tests/test-choice-questions.sh
@@ -61,8 +61,6 @@ hook_p() {  # <저장소> <프로필> <프롬프트> [코어] → 매 턴 훅 �
   local core="${4:-$CORE}"
   (cd "$1" && jq -cn --arg p "$3" '{prompt:$p,session_id:"s1"}' \
      | CLAUDE_PLUGIN_ROOT="$core" SCV_HOST_PROFILE="$2" bash "$core/template/hooks/on-user-prompt.sh" 2>/dev/null)
-  # 0.80.0+ — 이 시험의 사람 턴은 help 를 부른 턴으로 둔다(help 먼저 판정은 test-help-first.sh 가 본다).
-  [[ -f "$core/scripts/model-prompting.sh" ]] && (cd "$1" && SCV_HOST_PROFILE="$2" bash "$core/scripts/model-prompting.sh" helped --session s1 >/dev/null 2>&1) || true
 }
 stop_p() {  # <저장소> <프로필> <마지막 답> <계속 중 true|false> [코어] → 종료 훅 stdout
   local r="$1" core="${5:-$CORE}" tr="$WORK/tr-$RANDOM$RANDOM.jsonl"
@@ -360,7 +358,6 @@ stop_s() {  # <저장소> <세션> <답> <계속 중 true|false> → 종료 훅 
 turn_s() {  # <저장소> <세션> — 그 세션의 사람 턴을 열고 등록한다
   (cd "$1" && jq -cn --arg s "$2" '{prompt:"로그인 고쳐",session_id:$s}' \
      | CLAUDE_PLUGIN_ROOT="$CORE" SCV_HOST_PROFILE="$WORK/profile-full.env" bash "$PROMPT_HOOK" >/dev/null 2>&1)
-  (cd "$1" && SCV_HOST_PROFILE="$WORK/profile-full.env" bash "$MP" helped --session "$2" >/dev/null 2>&1)   # 0.80.0+ help 를 부른 턴
   (cd "$1" && printf '%s\n' "$SUB_OK" | SCV_HOST_PROFILE="$WORK/profile-full.env" bash "$MP" register --model vendor-model-a --session "$2" >/dev/null 2>&1)
 }
 R="$(new_repo sg15)"; turn_s "$R" sess-a; turn_s "$R" sess-b

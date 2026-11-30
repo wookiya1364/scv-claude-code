@@ -2,7 +2,7 @@
 # test-lean-loop.sh — 가벼운 루프(SCV_LEAN_LOOP) · 처음과 끝만 묻기(SCV_ASK_MODE)
 # (계획 20261120-wookiya1364-lean-loop · TESTS.md T1 ~ T6).
 #
-# 장부(help 부르기 · 등록 명령 · 규약 읽음 표시)를 훅이 대신 하는지, 계획 기록 검사가 막지 않고 기록만 남기는지,
+# 장부(등록 명령)를 훅이 대신 하는지, 계획 기록 검사가 막지 않고 기록만 남기는지,
 # ends 모드가 자리마다 맞게 묻는지, 기본값은 출력이 그대로인지 본다. 픽스처는 중립 도구 이름(PickTool)만 쓴다.
 set -uo pipefail
 
@@ -34,16 +34,14 @@ hook() {  # <프로젝트> [프롬프트] → 매 턴 훅 출력
 mp() { local d="$1"; shift; ( cd "$d" && SCV_HOST_PROFILE="$PROF" bash "$MP" "$@" 2>/dev/null ); }
 LEAN='{"SCV_LANG":"korean","SCV_LEAN_LOOP":"on"}'
 
-# ---------- T1 — help 를 부르라는 지시 없이 진단 · 규약이 실리고 표시가 써진다 ----------
+# ---------- T1 — 등록 명령을 부르라는 지시 대신 가벼운 루프 한 줄과 진단이 실린다 ----------
+# (0.109.0 까지는 도움말 규약 전문도 훅이 한 번 싣고 읽음 표시를 썼다 — 그 전문과 '도움말 먼저' 검사가 없어져 그 몫은 없다.)
 P="$(mkproj t1 "$LEAN")"; O="$(hook "$P")"
 st="$(head -1 "$P/scv/journal/.help-state" 2>/dev/null)"
-hg="$(mp "$P" help-gate --session s1)"
-if ! grep -qF '이 턴의 첫 행동' <<<"$O" && grep -qF '[SCV 가벼운 루프]' <<<"$O" && grep -qF 'full protocol (read once per session)' <<<"$O" \
-   && grep -qF '"protocol":1' <<<"$st" && [[ -z "$hg" ]]; then
-  O2="$(hook "$P")"
-  if ! grep -qF 'full protocol (read once per session)' <<<"$O2"; then ok "T1 help 지시 없음 · 첫 턴 규약 전문 + 읽음 표시 · 둘째 턴은 다시 싣지 않음 · help 먼저 검사 통과"
-  else bad "T1 둘째 턴에도 규약 전문"; fi
-else bad "T1 지시=$(grep -c '이 턴의 첫 행동' <<<"$O") 가벼운줄=$(grep -c '가벼운 루프' <<<"$O") 규약=$(grep -c 'read once per session' <<<"$O") 표시=[$st] help-gate=[$hg]"; fi
+if ! grep -qF '이 턴의 첫 행동' <<<"$O" && grep -qF '[SCV 가벼운 루프] 등록 명령을 돌리지 않는다 — 훅이 한다.' <<<"$O" && ! grep -qF '[SCV 프롬프트]' <<<"$O" \
+   && grep -qF 'Current project diagnosis' <<<"$O" && grep -qF '"turn":1' <<<"$st" && ! grep -qF '"protocol"' <<<"$st" && ! grep -qF '[SCV 규약' <<<"$O"; then
+  ok "T1 등록 지시 대신 가벼운 루프 한 줄 · 진단 · 턴 수 표시(규약 전문 싣기는 없다)"
+else bad "T1 지시=$(grep -c '이 턴의 첫 행동' <<<"$O") 가벼운줄=$(grep -c '가벼운 루프' <<<"$O") 표시=[$st]"; fi
 
 # ---------- T2 — 등록 명령 없이 쓰기가 열리고, 답 맨 위 인용이 등록된다 ----------
 P="$(mkproj t2 "$LEAN")"; hook "$P" >/dev/null
@@ -68,12 +66,11 @@ gd="$(guardw "$P" "$WORK/gs3")"
 if [[ "$gl" != *deny* && "$gd" == *deny* ]]; then ok "T2b 가벼운 루프는 훅만 돈 뒤 첫 쓰기 허용 · 끄면 그대로 거절"
 else bad "T2b 켬=[${gl:0:120}] 끔=[${gd:0:120}]"; fi
 
-# ---------- T3 — 대화 기록 · 지문 되새김을 모델에 맡기지 않는다 ----------
+# ---------- T3 — 사람 말은 훅이 일지에 남긴다(모델 도구 호출 없음) ----------
 P="$(mkproj t3 "$LEAN")"; hook "$P" "기록 확인 문장" >/dev/null
 jr="$(grep -rlF '기록 확인 문장' "$P/scv/journal" 2>/dev/null | head -1)"
-nonce="$(cat "$P/scv/journal/.help-nonce" 2>/dev/null)"
-if [[ -n "$jr" && -n "$nonce" ]]; then ok "T3 사람 말은 훅이 일지에 · 규약 지문은 훅이 표시(모델 도구 호출 없음)"
-else bad "T3 일지=[$jr] 지문=[$nonce]"; fi
+if [[ -n "$jr" && ! -e "$P/scv/journal/.help-nonce" ]]; then ok "T3 사람 말은 훅이 일지에 · 옛 규약 지문 파일은 만들지 않는다"
+else bad "T3 일지=[$jr]"; fi
 
 # ---------- T4 — 계획 기록 검사는 가벼운 루프에서 막지 않고 기록만 ----------
 R="$WORK/repo"; mkdir -p "$R/scv/promote/p1" "$R/src"
@@ -109,8 +106,8 @@ else bad "T5 판정=[$got] all=[$all] 파일=$(grep -c 'choices · ends' <<<"$Of
 # ---------- T6 — 기본값(설정 없음 · 예전 기본값 all · off)은 출력이 같다 — 0.107.0+ 기본은 처음과 끝만 묻기 ----------
 P1="$(mkproj t6a)"; P2="$(mkproj t6b '{"SCV_LANG":"korean","SCV_ASK_MODE":"all","SCV_LEAN_LOOP":"off"}')"
 A="$(hook "$P1" | sed "s#$P1#<P>#g")"; B="$(hook "$P2" | sed "s#$P2#<P>#g")"
-if [[ "$A" == "$B" ]] && grep -qF '이 턴의 첫 행동' <<<"$A" && grep -qF '[SCV choices · ends] Ask with PickTool' <<<"$A" \
-   && ! grep -qF '가벼운 루프' <<<"$A"; then ok "T6 설정 없음 = 예전 기본값 all · off (바이트 같음), 예전 지시 그대로 · 선택 줄은 처음과 끝만"
+if [[ "$A" == "$B" ]] && grep -qF '[SCV 프롬프트] 이 턴 메시지' <<<"$A" && grep -qF '[SCV choices · ends] Ask with PickTool' <<<"$A" \
+   && ! grep -qF '가벼운 루프' <<<"$A"; then ok "T6 설정 없음 = 예전 기본값 all · off (바이트 같음), 다시 쓰기 지시 그대로 · 선택 줄은 처음과 끝만"
 else bad "T6 같음=$([[ "$A" == "$B" ]] && echo 예 || echo 아니오)"; diff <(printf '%s' "$A") <(printf '%s' "$B") | head -5 >&2; fi
 
 # ---------- T7 — ask-mode 명령: 인자 없으면 뒤집기 · ends/all 지정 · 환경 변수가 이기면 알림 · 잘못된 인자는 쓰지 않음 ----------

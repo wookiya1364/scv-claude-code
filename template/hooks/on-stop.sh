@@ -3,7 +3,8 @@
 #
 # Purpose: when the host agent finishes responding (the stop / session-end hook
 # event, e.g. the event named `Stop`), summarize the assistant's response into
-# the committed team journal.
+# the committed team journal, and append this turn to the session's
+# conversation record under scv/conversations/ (the model writes no record).
 #
 # Contract (see docs/wrapper-integration.md §6 "Hook seam" in scv-core):
 #   - stdin carries ONE JSON object containing a `transcript_path` field — a
@@ -11,6 +12,12 @@
 #   - This template defensively extracts the latest assistant text blocks and
 #     appends a bounded tail via journal-append.sh (redaction runs before any
 #     write). Transcript formats it cannot parse are quietly skipped.
+#   - The turn record (scripts/turn-record.sh) takes the answer from the
+#     `last_assistant_message` field, the user's text and the rewritten request
+#     from the turn folder, and writes one Turn block through the same
+#     redaction filter. A stop that blocks only holds the answer; the block is
+#     written when the turn ends. A turn it could not write leaves one note the
+#     next prompt hook prints once.
 #   - Registration/installation is WRAPPER-OWNED — Core ships only this
 #     template and the contract. The wrapper should export SCV_CORE_ROOT.
 #
@@ -72,13 +79,13 @@ if command -v python3 >/dev/null 2>&1; then
   [[ "$_scv_clean" == *[![:space:]]* ]] && SUMMARY="$_scv_clean"
 fi
 # ---------- drift check (v0.50.0+, 본문 출처 v0.51.0+) -----------------------
-# 규약 지문 메아리 + 답 모양 린트. 이번 턴의 대화 기록에 이 세션의 규약 지문이 있는지, 직전 답의
-# 골격이 답 모양 계약 안인지를 표식 스크립트가 판정한다 — 흐려졌으면 표식을 protocol=0 으로 되돌리고
-# 다음 턴 훅이 실을 경고 한 줄을 예약한다. 답을 막거나 고치지 않는다. 어떤 실패도 exit 0.
+# 답 모양 린트. 직전 답의 골격이 답 모양 계약 안인지를 표식 스크립트가 판정한다 — 흐려졌으면 표식을
+# protocol=0 으로 되돌리고 다음 턴 훅이 실을 경고 한 줄을 예약한다. 답을 막거나 고치지 않는다. 어떤 실패도 exit 0.
+# (0.109.0 까지는 이번 턴 대화 기록의 규약 지문 줄도 견줬다 — 대화 기록을 이 훅이 쓰게 되어 그 검사는 없다.)
 # 린트가 볼 본문의 출처(v0.51.0+): (1) 호스트가 stdin 에 넘긴 `last_assistant_message` — 공식 문서가
 # "원본은 비동기로 적혀 늦을 수 있으니 이 값을 쓰라" 고 명시한다. (2) 그 값이 없는 호스트에서는 원본에서
 # 마지막 사람 프롬프트 이후의 어시스턴트 텍스트만 보고, 아직 안 적혔으면 짧게(4회 × 250ms) 다시 읽는다.
-# (3) 그래도 없으면 이번 턴 린트를 생략한다 — 낡은 답(한 턴 전)을 보느니 안 본다. 지문 검사는 그대로 돈다.
+# (3) 그래도 없으면 이번 턴 린트를 생략한다 — 낡은 답(한 턴 전)을 보느니 안 본다.
 # 원본 → 턴 스트림 함수(_scv_turn_stream · _scv_turn_stream_wide)는 lib/turn-stream.sh 에 있다(0.79.0+ — 도구 뒤 언어 검사 훅과 함께 쓴다).
 # shellcheck disable=SC1090
 source "${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}/scripts/lib/turn-stream.sh" 2>/dev/null || true
@@ -101,16 +108,42 @@ fi
 # 하위 에이전트 안의 멈춤(훅 입력의 에이전트 id)도 하위 세션이다 — 지금 래퍼는 그 사건을 걸지 않지만, 걸려도 리드의 검사를 하지 않게.
 [[ -n "$(printf '%s' "$INPUT" | jq -r 'try (.agent_id // empty)' 2>/dev/null)" ]] && _scv_human=0
 # 0.103.0+ — 기어 턴(계획 gear-direct-light-turn): 매 턴 훅이 이 턴을 기어 턴으로 표시했으면(.gear-turn — 기어 이름 한 줄) 가벼운 길이다.
-# 지문 되새김 · 답 모양 · 그림 알림 · 등록과 인용 · 도움말 먼저 · 끝 보고 검사를 하지 않고, 계획 기록 검사는 막지 않는다.
-# 선택지 · 원칙 · 언어 검사와 저널 기록은 그대로 돈다. 표시는 사람 턴에서만 본다.
+# 답 모양 · 그림 알림 · 등록과 인용 · 끝 보고 검사를 하지 않고, 계획 기록 검사는 막지 않는다.
+# 선택지 · 원칙 · 언어 검사와 저널 · 대화 기록은 그대로 돈다. 표시는 사람 턴에서만 본다.
 _scv_gt=""
 if [[ "$_scv_human" == 1 && -f "$_scv_tdir/.gear-turn" && ! -L "$_scv_tdir/.gear-turn" ]]; then
   _scv_gt="$(head -c 128 "$_scv_tdir/.gear-turn" 2>/dev/null | head -n 1 | LC_ALL=C tr -cd 'a-z0-9-')"
 fi
-# 0.107.0+ — 가벼운 턴(계획 20261129-wookiya1364-one-shot-loop): 매 턴 훅이 질문 · 진행 확인으로 표시한 턴(.light-turn)은 등록과 인용 ·
-# 도움말 먼저 검사를 받지 않는다. 계획 기록 검사 · 끝 보고 · 선택지 · 언어 검사는 그대로 돈다 — 파일을 바꿨으면 그대로 잡힌다.
+# 0.107.0+ — 가벼운 턴(계획 20261129-wookiya1364-one-shot-loop): 매 턴 훅이 질문 · 진행 확인으로 표시한 턴(.light-turn)은 등록과 인용
+# 검사를 받지 않는다. 계획 기록 검사 · 끝 보고 · 선택지 · 언어 검사는 그대로 돈다 — 파일을 바꿨으면 그대로 잡힌다.
 _scv_lt=""
 [[ "$_scv_human" == 1 && -f "$_scv_tdir/.light-turn" && ! -L "$_scv_tdir/.light-turn" ]] && _scv_lt=1
+# ---------- turn record (계획 20261130-wookiya1364-help-rewrite-only) -----------
+# 대화 기록(scv/conversations/ 의 Turn 블록)은 이 훅이 쓴다 — 모델은 쓰지 않는다. 재료는 이미 있다: 턴 시작 때 저장된 사용자 글,
+# 등록이 저장한 다시 쓴 요청, 선택 답, 호스트가 넘긴 마지막 답. 판단은 순수 함수(lib/turn-record.sh), 읽기 · 가리기 · 쓰기는
+# scripts/turn-record.sh. 막는 멈춤은 답만 맡겨 두고(stash — 턴이 이어진다), 턴이 끝나는 멈춤에서 블록 하나를 쓴다(write).
+# 사람 메시지를 받지 않은 세션(하위 세션)은 기록하지 않는다. 어떤 실패도 막지 않는다 — 못 쓴 턴은 다음 턴에 한 줄로 알린다.
+_scv_rec_sh="$_scv_core/scripts/turn-record.sh"
+_scv_rec_mode="write"
+# @effect _scv_rec
+# 이유: 이번 멈춤의 마지막 답을 대화 기록 스크립트에 넘긴다 — 그 스크립트가 턴 폴더를 읽고 기록 파일에 쓴다
+_scv_rec() {  # <stash|write>
+  [[ "$_scv_human" == 1 && -f "$_scv_rec_sh" ]] || return 0
+  local _a _auto=0 _t
+  _a="$(printf '%s' "$INPUT" | jq -r 'try (.last_assistant_message // empty)' 2>/dev/null || true)"
+  # 호스트가 마지막 답을 넘기지 않으면 이 훅이 대화 기록에서 읽은 이번 턴의 글을 쓴다(답 모양 검사가 고른 본문, 없으면 지금 읽는다).
+  [[ "$_a" == *[![:space:]]* ]] || _a="${_scv_last:-}"
+  if [[ "$_a" != *[![:space:]]* ]] && declare -F scv_turn_slice >/dev/null 2>&1 && declare -F _scv_turn_stream_wide >/dev/null 2>&1; then
+    _a="$(scv_turn_slice "$(_scv_turn_stream_wide)" | head -c 262144)"
+  fi
+  # 자동 알림 턴(매 턴 훅이 남긴 표시 = 지금 턴 표) · 다른 세션의 메시지로 열린 턴은 사람의 글이 없는 턴이다.
+  _t="$(head -c 4096 "$_scv_tdir/.help-turn" 2>/dev/null | head -n 1)"
+  [[ -n "$_t" && "$(head -c 4096 "$_scv_tdir/.help-turn-auto" 2>/dev/null | head -n 1)" == "$_t" ]] && _auto=1
+  [[ "${_scv_open:-0}" == 1 ]] && _auto=1
+  printf '%s' "$_a" | bash "$_scv_rec_sh" "$1" --dir "$_scv_tdir" --session "$_scv_sess" --transcript "$TRANSCRIPT" --auto "$_auto" >/dev/null 2>&1 || true
+  return 0
+}
+# ---------- /turn record ------------------------------------------------------
 # ---------- turn plan check (0.87.0+) ---------------------------------------
 # 이번 턴에 파일을 바꿨는데 계획 기록(plan-link progress · append · pause · exempt)이 없으면 막는다 — SCV_STOP_MODE 와 따로,
 # SCV_TURN_PLAN_CHECK=on(기본)이면 늘 막는다(사용자 결정 2026-11-09). 2번 막히면 turn-check.sh 가 통과시키고 '기록 없음'을 남긴다.
@@ -124,6 +157,7 @@ if [[ "$_scv_human" == 1 && -f "$_scv_tc_sh" ]]; then
   if grep -qx 'TURN_PLAN: block' <<<"$_scv_tco"; then
     _scv_tcr="$(sed -n 's/^TURN_PLAN_REASON: //p' <<<"$_scv_tco" | head -n 1)"
     _scv_tcf="$(sed -n 's/^TURN_PLAN_FILES: //p' <<<"$_scv_tco" | head -n 1)"
+    _scv_rec stash   # 막힌 턴은 이어진다 — 지금 답은 맡겨 두고, 턴이 끝날 때 대화 기록에 함께 적는다
     jq -cn --arg r "$_scv_tcr"$'\n'"바뀐 파일: $_scv_tcf"$'\n'"[SCV] 앞 답은 이미 사용자 화면에 있다 — 기록 명령만 실행하고 한 줄로 끝내라." '{decision:"block",reason:$r}' 2>/dev/null || true
     exit 0
   fi
@@ -142,6 +176,7 @@ if [[ "$_scv_human" == 1 && -f "$_scv_pb_sh" && -d "$_scv_pb_cat" && -s "$_scv_t
   _scv_pbo="$(bash "$_scv_pb_sh" turn-end --dir "$_scv_tdir" 2>/dev/null || true)"
   if grep -qx 'PURE_BENCH: block' <<<"$_scv_pbo"; then
     _scv_pbr="$(sed -n 's/^PURE_BENCH_REASON: //p' <<<"$_scv_pbo" | head -n 1)"
+    _scv_rec stash
     jq -cn --arg r "$_scv_pbr" '{decision:"block",reason:$r}' 2>/dev/null || true
     exit 0
   fi
@@ -159,16 +194,12 @@ if [[ "$_scv_human" == 1 && -f "$_scv_hs" && -f "$_scv_hslib" ]]; then
   source "$_scv_hslib" 2>/dev/null || true
   _scv_get() { declare -F settings_get >/dev/null 2>&1 || return 0; settings_get "$1" 2>/dev/null || true; }
   _scv_sw() { local v; v="$(printf '%s' "${1:-}" | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')"; [[ "$v" == "off" ]] && printf 'off' || printf 'on'; }
-  _scv_echo="$(_scv_sw "$(_scv_get SCV_HELP_ECHO)")"; _scv_lint="$(_scv_sw "$(_scv_get SCV_ANSWER_LINT)")"
-  # 규약을 매 턴 읽는 프로젝트(SCV_HELP_LOAD_ONCE=off)에서는 지문이 무의미 — 메아리만 끈다.
-  [[ "$(_scv_sw "$(_scv_get SCV_HELP_LOAD_ONCE)")" == "off" ]] && _scv_echo="off"
-  # 0.97.0+ 가벼운 루프 — 대화 기록(Turn 의 protocol: 지문)은 훅의 일지가 대신하므로 지문 되새김 검사를 하지 않는다.
-  [[ "$(_scv_get SCV_LEAN_LOOP | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" == "on" ]] && _scv_echo="off"
+  _scv_lint="$(_scv_sw "$(_scv_get SCV_ANSWER_LINT)")"
   # 0.101.0+ 글 대신 그림 알림(끄기: 설정 SCV_PICTURE_NOTICE=off). 기본 켜짐 — 실제 세션 기록 808턴에서 11번 떴고 그중 3번이
-  # 틀린 알림이었다(2026-11-24 잼, 사용자 결정). 틀려도 다음 턴의 한 줄이고 규약은 다시 싣지 않는다.
+  # 틀린 알림이었다(2026-11-24 잼, 사용자 결정). 틀려도 다음 턴의 한 줄이고 규칙 전문은 다시 싣지 않는다.
   # 답 모양 검사를 끈 프로젝트(SCV_ANSWER_LINT=off)에서는 그림 알림도 끈다 — 그 스위치의 약속은 "답 글을 읽지 않는다"이다.
   _scv_pic="$(_scv_sw "$(_scv_get SCV_PICTURE_NOTICE)")"; [[ "$_scv_lint" == "on" ]] || _scv_pic="off"
-  if [[ -z "$_scv_gt" ]] && [[ "$_scv_echo" == "on" || "$_scv_lint" == "on" || "$_scv_pic" == "on" ]]; then   # 셋 다 off 면 읽지도 쓰지도 않는다 (0.49 와 같음)
+  if [[ -z "$_scv_gt" ]] && [[ "$_scv_lint" == "on" || "$_scv_pic" == "on" ]]; then   # 둘 다 off 면 읽지도 쓰지도 않는다 (0.49 와 같음)
     _scv_cap=0   # 0.96.0+ — 문장 수 상한 없음(숫자로 박은 길이 규칙은 글을 뚝뚝 끊는다 — 계획 rules-once-no-caps)
     _scv_last=""; _scv_src="none"
     if [[ "$_scv_lint" == "on" || "$_scv_pic" == "on" ]] && declare -F scv_turn_slice >/dev/null 2>&1 && declare -F scv_stop_pick_source >/dev/null 2>&1; then
@@ -220,13 +251,13 @@ if [[ "$_scv_human" == 1 && -f "$_scv_hs" && -f "$_scv_hslib" ]]; then
         fi
       fi
     fi
-    printf '%s' "$_scv_last" | bash "$_scv_hs" stop --echo "$_scv_echo" --lint "$_scv_lint" --cap "$_scv_cap" --lang "$_scv_lang" ${_scv_ltf:+--lang-text "$_scv_ltf"} --src "$_scv_src" --turn-dir "$_scv_tdir" --picture "$_scv_pic" --draw-calls "$_scv_dc" --draw-known "$_scv_dk" >/dev/null 2>&1 || true
+    printf '%s' "$_scv_last" | bash "$_scv_hs" stop --lint "$_scv_lint" --cap "$_scv_cap" --lang "$_scv_lang" ${_scv_ltf:+--lang-text "$_scv_ltf"} --src "$_scv_src" --turn-dir "$_scv_tdir" --picture "$_scv_pic" --draw-calls "$_scv_dc" --draw-known "$_scv_dk" >/dev/null 2>&1 || true
     [[ -n "$_scv_ltf" ]] && rm -f "$_scv_ltf" 2>/dev/null
   fi
 fi
 # ---------- /drift check -----------------------------------------------------
 
-# v0.60.0+ — 모델별 가이드를 결과로 판정한다. help 가 이번 턴에 가이드를 냈을 때만(.help-guide-turn) 읽음 표시와
+# v0.60.0+ — 모델별 가이드를 결과로 판정한다. 도움말 스크립트가 이번 턴에 가이드를 냈을 때만(.help-guide-turn) 읽음 표시와
 # 답의 인용을 보고, 어긋나면 다음 턴 경고를 덧붙인다. 답 본문은 위 드리프트 검사가 고른 것을 그대로 쓴다(없으면 빈 값 —
 # 그러면 "보였나" 는 판정하지 않는다). 어떤 실패도 막지 않는다.
 # v0.62.0+ — 매 턴 등록 판정도 같은 호출이 한다: 이번 턴 요청을 등록하지 않았거나 다시 쓴 요청을 답에 보이지 않았으면
@@ -344,18 +375,6 @@ if [[ -n "$_scv_lastmsg" && "${_scv_lint:-on}" == on && -f "$_scv_langlib" ]] &&
       && _scv_r_lang="$(scv_lang_fix_note "$_scv_lg" "$_scv_ln" final "$(scv_lang_first_other "$_scv_win_end" "$_scv_lg")")"
   fi
 fi
-# 0.80.0+ — help 먼저(계획 help-first-gate-080): 도구 앞 검사(가드 gate-any)가 help 전의 도구를 막는다. 도구를 하나도 쓰지 않고
-# 글만 쓴 턴은 앞에서 막을 자리가 없다 — 그 턴만 여기서 한 번 막는다(판정은 model-prompting.sh help-gate 한 곳).
-_scv_r_help=""
-# 다른 세션이 보낸 메시지로 열린 턴(_scv_open)은 사람이 쓴 턴이 아니다 — help 를 요구하지 않는다.
-if [[ "$_scv_human" == 1 && -z "$_scv_gt$_scv_lt" && "${_scv_open:-0}" != 1 && -f "$_scv_mp" ]]; then
-  _scv_d_help="$_scv_active"
-  declare -F scv_gates_delivered >/dev/null 2>&1 && _scv_d_help="$(scv_gates_delivered help "$_scv_active" "$_scv_sess" "$_scv_tok" "$_scv_grec")"
-  if [[ "$_scv_d_help" != 1 ]]; then
-    _scv_r_help="$(bash "$_scv_mp" help-gate ${_scv_sarg[@]+"${_scv_sarg[@]}"} 2>/dev/null | head -c 2048 || true)"
-    [[ "$_scv_r_help" == *[![:space:]]* ]] || _scv_r_help=""
-  fi
-fi
 # 0.82.0+ — 끝 보고 확인 범위(계획 finish-report-evidence, 본문 contracts/finish-report.md): 이번 턴 도구 기록으로 근거 목록을 만들고,
 # 끝 답에 확인한 것 · 확인 못 한 것 · 제가 대신 정한 것(SCV 기록 · 질문만 쓴 턴은 '확인 범위' 한 줄)이 없거나, '없음'에 이유가 없거나,
 # '확인한 것'이 근거 목록에 없는 실행을 말하거나, 바꾼 시험의 실패를 못 봤는데 밝히지 않으면 한 턴에 한 번 막는다(다른 검사와 묶어서).
@@ -417,10 +436,9 @@ _scv_blocked=""
 [[ -n "$_scv_r_principle" ]] && _scv_blocked="${_scv_blocked:+$_scv_blocked,}principle"
 [[ -n "$_scv_r_choice" ]] && _scv_blocked="${_scv_blocked:+$_scv_blocked,}choice"
 [[ -n "$_scv_r_lang" ]] && _scv_blocked="${_scv_blocked:+$_scv_blocked,}lang"
-[[ -n "$_scv_r_help" ]] && _scv_blocked="${_scv_blocked:+$_scv_blocked,}help"
 [[ -n "$_scv_r_finish" ]] && _scv_blocked="${_scv_blocked:+$_scv_blocked,}finish"
 if declare -F scv_gates_reason >/dev/null 2>&1 && declare -F scv_gates_record >/dev/null 2>&1 && declare -F scv_gates_drop >/dev/null 2>&1; then
-  _scv_block_reason="$(scv_gates_reason "$_scv_r_help" "$_scv_r_prompt" "$_scv_r_principle" "$_scv_r_choice" "$_scv_r_lang" "$_scv_r_finish")"
+  _scv_block_reason="$(scv_gates_reason "$_scv_r_prompt" "$_scv_r_principle" "$_scv_r_choice" "$_scv_r_lang" "$_scv_r_finish")"
   _scv_gfile="$_scv_tdir/.help-turn-gates"
   _scv_newrec="$(scv_gates_record "$_scv_sess" "$_scv_tok" "$_scv_grec" "$_scv_active" "$_scv_blocked")"
   # 첫 멈춤은 같은 세션의 지난 기록을 먼저 지운다 — 막으면서 새 기록 쓰기에 실패해도 지난 턴 기록이 이번 것으로 남지 않게
@@ -447,7 +465,7 @@ if declare -F scv_gates_reason >/dev/null 2>&1 && declare -F scv_gates_record >/
     fi
   fi
 else
-  _scv_block_reason="${_scv_r_help:-${_scv_r_prompt:-${_scv_r_principle:-${_scv_r_choice:-${_scv_r_lang:-$_scv_r_finish}}}}}"
+  _scv_block_reason="${_scv_r_prompt:-${_scv_r_principle:-${_scv_r_choice:-${_scv_r_lang:-$_scv_r_finish}}}}"
 fi
 _scv_emit_block() {
   [[ -n "${_scv_block_reason:-}" ]] || return 0
@@ -465,9 +483,10 @@ _scv_emit_block() {
   fi
   # 0.78.0+: 막기 전에 보낸 답은 이미 사용자 화면에 있다 — 다시 쓴 답이 앞 답을 통째로 되풀이해 답이 두 번 보였다(2026-11-03).
   _scv_block_reason+=$'\n'"[SCV] 앞 답은 이미 사용자 화면에 있다 — 고친 부분만 짧게 써라(앞 답을 되풀이하지 말 것)."
+  _scv_rec_mode="stash"   # 막힌 턴은 이어진다 — 대화 기록은 턴이 끝나는 멈춤에서 쓴다
   jq -cn --arg r "$_scv_block_reason" '{decision:"block",reason:$r}' 2>/dev/null || true
 }
-trap '_scv_emit_block' EXIT
+trap '_scv_emit_block; _scv_rec "$_scv_rec_mode"' EXIT
 
 [[ "$SUMMARY" == *[![:space:]]* ]] || exit 0
 # v0.65.0+ — 사람 메시지를 받지 않은 세션(팀원 등 하위 세션)의 답은 저널에 적지 않는다: 그 답은 리드가 받아 자기 답으로 적고, 하위

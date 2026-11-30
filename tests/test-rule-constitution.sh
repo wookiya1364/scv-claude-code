@@ -144,12 +144,13 @@ grep -q 'must NOT ask interactive questions' "$REG" && ok "--ci 규칙 그대로
 
 echo "── T11. 지침 충돌 정리 (instruction-conflicts T5~T8, 2026-11-01) ──"
 # 서로 반대로 요구하던 글이 한쪽으로 정해진 채 남아 있는지 — 문장 뜻은 비교하지 않고, 정한 쪽 문구만 본다.
-AS="$CORE/protocols/help/archive-search.md"
-grep -q "Tell me which folder" "$AS" && fail "보관 검색 끝이 아직 글 질문" || ok "보관 검색 끝: 글 질문 없음"
-grep -q 'archive-search.md`, step 6' "$CORE/contracts/choices.md" && ok "choices 가 보관 검색 끝을 대체한다고 적었다" || fail "choices 대체 목록에 보관 검색 없음"
-grep -q "no conversation file yet, it is one journal line" "$CORE/protocols/help.md" \
-  && grep -q "it is one journal line and opens no file" "$CORE/protocols/help/full.md" \
-  && ok "짧은 턴: help · full 이 기록 계약과 같은 말" || fail "짧은 턴 규칙이 기록 계약과 다르다"
+# 0.109.0 까지는 보관 검색 갈래 글(help/archive-search.md)의 끝 질문과 help · full 두 곳의 기록 문장을 견줬다. 도움말이 모델별 재작성만
+# 하게 되면서 갈래 글과 full 이 없어졌다 — 남은 한 곳(help)이 기록을 훅의 일로 적고, choices 가 없어진 글을 가리키지 않는지 본다.
+! grep -qE 'archive-search\.md|help/full\.md' "$CORE/contracts/choices.md" && ok "choices 가 없어진 갈래 글을 가리키지 않는다" || fail "choices 가 없어진 글을 가리킨다"
+grep -q "turn-end hook" "$CORE/protocols/help.md" \
+  && ! grep -q "it is one journal line" "$CORE/protocols/help.md" \
+  && grep -q "모델은 쓰지 않는다" "$CORE/contracts/recording.md" \
+  && ok "기록: help · 기록 계약이 같은 말(턴 끝 훅이 쓴다)" || fail "기록 규칙이 기록 계약과 다르다"
 grep -q "marking an incoming handoff \`claimed\`" "$CORE/protocols/promote.md" && ok "promote 금지 목록에 handoff 예외" || fail "promote 금지 목록에 handoff 예외 없음"
 grep -q "^- Touch files outside the plan's scope\.$" "$CORE/protocols/codegen.md" && fail "codegen 금지 목록이 아직 '범위 밖 금지'" || ok "codegen 금지 목록: 묻지 않고는 금지"
 printf '%s\n' "$SECTION" | grep -q "measured to be harmful" \

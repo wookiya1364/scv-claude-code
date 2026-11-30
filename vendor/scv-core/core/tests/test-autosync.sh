@@ -233,12 +233,12 @@ out="$(hook "$P")"
 grep -q "workflow docs refreshed" <<<"$out" && pass "T9 the refresh is reported in the turn's own output" \
                                             || fail "T9 the refresh happened silently" "$out"
 n_note="$(grep -n 'workflow docs refreshed' <<<"$out" | head -n 1 | cut -d: -f1)"
-n_dir="$(grep -n 'SCV: 이 턴의 첫 행동' <<<"$out" | head -n 1 | cut -d: -f1)"
+n_dir="$(grep -n '^\[SCV preflight\] 이번 턴의 프로젝트 상태를 함께 실었다' <<<"$out" | head -n 1 | cut -d: -f1)"
 n_diag="$(grep -n 'Current project diagnosis' <<<"$out" | head -n 1 | cut -d: -f1)"
 if [[ -n "$n_note" && -n "$n_dir" && -n "$n_diag" && $n_dir -lt $n_note && $n_note -lt $n_diag ]]; then
-  pass "T9 the report sits between the directive and the diagnosis"
+  pass "T9 the report sits between the preflight banner and the diagnosis"
 else
-  fail "T9 wrong position (directive=$n_dir report=$n_note diagnosis=$n_diag)"
+  fail "T9 wrong position (banner=$n_dir report=$n_note diagnosis=$n_diag)"
 fi
 
 # (2) 다음 턴은 조용하다 — 갱신할 것이 없으면 한 줄도 늘지 않는다
@@ -261,8 +261,8 @@ out="$( cd "$P" && printf '{"prompt":"hello"}' \
         | env CLAUDE_PLUGIN_ROOT="$FAKE" bash "$HOOK" 2>/dev/null )" || rc=$?
 [[ $rc -eq 0 ]] && pass "T9 a failing probe never blocks the turn" \
                 || fail "T9 the hook exited $rc when the probe died"
-grep -q 'SCV: 이 턴의 첫 행동' <<<"$out" && pass "T9 the directive still goes out without a probe" \
-                                          || fail "T9 the directive was lost with the probe" "$out"
+grep -q '^\[SCV preflight\]' <<<"$out" && pass "T9 the preflight banner still goes out without a probe" \
+                                          || fail "T9 the banner was lost with the probe" "$out"
 grep -q 'settings file created' <<<"$out" && fail "T9 an unrelated scv: report leaked into the turn" "$out" \
                                           || pass "T9 unrelated scv: reports do not leak"
 grep -q 'something unrelated' <<<"$out" && fail "T9 raw probe stderr leaked into the turn" "$out" \

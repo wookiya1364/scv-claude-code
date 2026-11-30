@@ -32,10 +32,10 @@ new_repo() {  # <이름> [설정 조각 JSON] → 저장소 경로
   jq -n --argjson x "$x" '{SCV_LANG:"korean", SCV_MODEL_PROMPTING:"off", SCV_REWRITE_PRINCIPLE:"off", SCV_SHOW_REAL:"off"} + $x' > "$r/scv/scv_settings.json"
   printf '%s' "$r"
 }
-gate() {  # <저장소> <프로필> <훅 입력 JSON 조각> [요약 도구 값] [help 통과 목록] → 가드 stdout
+gate() {  # <저장소> <프로필> <훅 입력 JSON 조각> [요약 도구 값] → 가드 stdout
   (cd "$1" && jq -cn --arg c "$1" --argjson x "$3" '{session_id:"s1",cwd:$c} + $x' \
      | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_HOST_PROFILE="$2" SCV_SUMMARY_ASK="${4-SumTool=ask}" \
-       SCV_HELP_FIRST_ALLOW="${5:-SumTool}" bash "$GUARD" 2>/dev/null)
+       bash "$GUARD" 2>/dev/null)
 }
 denied() { [[ "$1" == *'"permissionDecision":"deny"'* ]]; }
 SUM_ASK='{"tool_name":"SumTool","tool_input":{"recap":"두 화면을 고쳤음.","ask":"이대로 둘까요?","actions":[{"label":"이대로"},{"label":"더 고침"}]}}'
@@ -52,8 +52,8 @@ denied "$o" && [[ "$o" == *"[SCV 선택지]"* && "$o" == *"PickTool 을 먼저 �
 o1="$(gate "$R" "$WORK/pick.env" "$SUM_PLAIN")"; o2="$(gate "$R" "$WORK/pick.env" "$SUM_BLANK")"
 ! denied "$o1" && ! denied "$o2" && ok "S2 질문이 없는 요약은 통과" || bad "S2 [$o1] [$o2]"
 
-# S3 — 이름이 다른 도구는 같은 칸이 있어도 보지 않는다(help 통과 목록에 넣어 Rule H 와 가른다)
-o="$(gate "$R" "$WORK/pick.env" "$OTHER_ASK" "SumTool=ask" "SumTool|OtherTool")"
+# S3 — 이름이 다른 도구는 같은 칸이 있어도 보지 않는다
+o="$(gate "$R" "$WORK/pick.env" "$OTHER_ASK" "SumTool=ask")"
 ! denied "$o" && ok "S3 다른 도구는 통과" || bad "S3 [$o]"
 
 # S4 — 래퍼가 요약 도구를 알려 주지 않으면 0.101.0 과 같다

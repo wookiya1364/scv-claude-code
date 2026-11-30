@@ -62,9 +62,9 @@ individually quoted elements. Wrappers may not supply an arbitrary shell
 expression.
 
 Free-form help text is not transported through shell syntax. The protocol
-classifies the prompt data itself and calls the helper with a fixed
-`--with-context` control flag when archive context is needed. If it later
-writes a conversation, it uses exactly one parsed data element.
+reads the prompt data itself and calls the helper with a fixed
+`--with-context` control flag (a request came with the call); the helper never
+receives the text. The request stays exactly one parsed data element.
 
 A dollar-prefixed action template must have the exact shape
 `$name:{action}`. Materialized shell files bind `name` to the literal `$name`

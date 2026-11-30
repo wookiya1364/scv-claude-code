@@ -173,7 +173,6 @@ Claude 가 지금 무엇을 하는지, 무엇이 나를 기다리는지를 대�
 | 옛 기능이 소리 없이 깨진다 | 지난 계획의 테스트를 다시 돌린다 | `/scv:regression` |
 | 계획서가 글자 벽이다 | 번호 붙은 그림 한 장 | `/scv:deck` · `FEATURE_ARCHITECTURE.md` |
 | 어디까지 닿을지 모른다 | 함께 바뀌는 파일을 보인다 | `SCV_GRAPH` · `SCV_GRAFT` |
-| "이거 전에 해 봤나?" | 지난 계획 · 대화까지 찾는다 | [지난 작업 찾기](vendor/scv-core/core/protocols/help/archive-search.md) |
 | 같은 함수를 또 만든다 | 함수 사전에서 먼저 찾는다 | [순수함수 사전](vendor/scv-core/core/contracts/purity.md) |
 | 과정이 잘 도는지 모른다 | 기록을 숫자로 보여 준다 | `metrics.sh` |
 
@@ -235,6 +234,7 @@ bash "$CORE/scripts/metrics.sh"                                 # 과정 숫자
 | `/scv:catalog-source` | 코드 주석 없이 순수 함수 사전이 원본 |
 | `/scv:gear` | 기어 실행 · 만들기 — `scv/gears/` 의 재사용 작업 단위 |
 | `/scv:words` | 낱말 사전 — 피할 말과 그 활용을 정한 말로 바꿔 말하기 |
+| `/scv:install` | 이 프로젝트에 SCV 를 한 번에 설치하기 |
 
 ## 가드레일
 

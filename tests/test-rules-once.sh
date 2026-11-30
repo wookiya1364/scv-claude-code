@@ -18,7 +18,6 @@ bad() { echo "✖ $1" >&2; fail=1; }
 DEFAULT_SETTINGS='{"SCV_LANG":"korean"}'   # 기본값을 변수로 둔다 — 옛 셸(3.2)은 ${2:-{…\}} 안의 닫는 괄호 앞 역슬래시를 글자로 남긴다
 mkproj() { local p="$WORK/$1"; mkdir -p "$p/scv/raw" "$p/scv/conversations"; printf '%s\n' "${2:-$DEFAULT_SETTINGS}" > "$p/scv/scv_settings.json"; echo "$p"; }
 hook() { ( cd "$1" && printf '{"prompt":"안녕","session_id":"%s"}' "$2" | CLAUDE_PLUGIN_ROOT="$CORE" SCV_GUARD_STATE="$WORK/gs" bash "$PROMPT_HOOK" 2>/dev/null ); }
-mark() { ( cd "$1" && bash "$STATE_SH" mark >/dev/null 2>&1 ); }
 is_full() { grep -qF '[SCV plain language]' <<<"$1" && grep -qF '[SCV 확인 범위]' <<<"$1" && ! grep -qF '[SCV 규칙]' <<<"$1"; }
 is_short() { grep -qF '[SCV 규칙]' <<<"$1" && ! grep -qF '[SCV plain language]' <<<"$1" && ! grep -qF '[SCV 확인 범위]' <<<"$1"; }
 
@@ -39,11 +38,11 @@ else bad "T2 남은 곳 $n"; fi
 # ---------- T3 · T4 — 같은 맥락이면 한 줄, 맥락이 비워지면(요약 · 비움 · 재개 = 세션 시작 초기화) 다시 전문 (0.97.1+ 맥락 표시) ----------
 reset_ctx() { ( cd "$1" && bash "$STATE_SH" reset --turn-dir "scv/journal/.help-turns/${2:-s1}" >/dev/null 2>&1 ); }
 P="$(mkproj t3)"
-O1="$(hook "$P" s1)"; mark "$P"
+O1="$(hook "$P" s1)"
 O2="$(hook "$P" s1)"
 O3="$(hook "$P" s1)"
 b1=$(printf '%s' "$O1" | wc -c | tr -d ' '); b3=$(printf '%s' "$O3" | wc -c | tr -d ' ')
-if is_full "$O1" && is_short "$O2" && is_short "$O3" && (( b1 - b3 >= 1500 )); then ok "T3 첫 턴 전문 · 규약 표시(mark) 뒤에도 한 줄 (${b1}B → ${b3}B)"
+if is_full "$O1" && is_short "$O2" && is_short "$O3" && (( b1 - b3 >= 1500 )); then ok "T3 첫 턴 전문 · 그 뒤로는 한 줄 (${b1}B → ${b3}B)"
 else bad "T3 full1=$(is_full "$O1" && echo y) short2=$(is_short "$O2" && echo y) short3=$(is_short "$O3" && echo y) ${b1}B→${b3}B"; fi
 reset_ctx "$P"; O4="$(hook "$P" s1)"; O5="$(hook "$P" s1)"
 if is_full "$O4" && is_short "$O5"; then ok "T4 맥락이 비워진(초기화) 뒤 첫 턴은 전문, 그다음은 다시 한 줄"
@@ -57,22 +56,22 @@ else bad "T5"; fi
 
 # ---------- T6 — 끄면 예전과 같다 ----------
 P="$(mkproj t6 '{"SCV_LANG":"korean","SCV_RULES_ONCE":"off"}')"
-hook "$P" s1 >/dev/null; mark "$P"; hook "$P" s1 >/dev/null; O="$(hook "$P" s1)"
+hook "$P" s1 >/dev/null; hook "$P" s1 >/dev/null; O="$(hook "$P" s1)"
 is_full "$O" && [[ ! -e "$P/scv/journal/.help-turns/s1/.rules-seen" ]] && ok "T6 SCV_RULES_ONCE=off: 셋째 턴도 전문, 표시를 쓰지 않음" || bad "T6"
 
 # ---------- T7 — 다른 세션은 섞이지 않는다 ----------
 P="$(mkproj t7)"
-hook "$P" s1 >/dev/null; mark "$P"; hook "$P" s1 >/dev/null; Os1="$(hook "$P" s1)"
+hook "$P" s1 >/dev/null; hook "$P" s1 >/dev/null; Os1="$(hook "$P" s1)"
 Os2="$(hook "$P" s2)"
 if is_short "$Os1" && is_full "$Os2"; then ok "T7 s1 은 한 줄인 때 처음 온 s2 는 전문"
 else bad "T7 s1short=$(is_short "$Os1" && echo y) s2full=$(is_full "$Os2" && echo y)"; fi
 
-# ---------- T8 — 초기화 뒤 모델이 규약 표시를 건너뛰어도(지문이 빈 채) 전문은 한 번뿐 (0.97.0 실제 세션: 73턴 중 한 줄 3) ----------
+# ---------- T8 — 초기화 뒤 맥락 지문이 빈 채여도 전문은 한 번뿐 (0.97.0 실제 세션: 73턴 중 한 줄 3) ----------
 P="$(mkproj t8)"
-hook "$P" s1 >/dev/null; mark "$P"; hook "$P" s1 >/dev/null
-reset_ctx "$P"                       # 대화 요약 · 재개 — 지문이 지워지고, 이후 mark 는 일어나지 않는다
+hook "$P" s1 >/dev/null; hook "$P" s1 >/dev/null
+reset_ctx "$P"                       # 대화 요약 · 재개 — 지문이 지워지고, 가이드 읽음 표시(지문을 만드는 일)는 일어나지 않는다
 Oa="$(hook "$P" s1)"; Ob="$(hook "$P" s1)"; Oc="$(hook "$P" s1)"; Od="$(hook "$P" s1)"
-nonce="$(cat "$P/scv/journal/.help-nonce" 2>/dev/null)"
+nonce="$(sed -n 's/.*"nonce":"\([0-9a-f]*\)".*/\1/p' "$P/scv/journal/.help-state" 2>/dev/null)"
 if is_full "$Oa" && is_short "$Ob" && is_short "$Oc" && is_short "$Od" && [[ -z "$nonce" ]]; then
   ok "T8 지문이 빈 채 네 턴: 전문 한 번 뒤 한 줄 셋"
 else bad "T8 a=$(is_full "$Oa" && echo f || echo s) b=$(is_short "$Ob" && echo s || echo f) c=$(is_short "$Oc" && echo s || echo f) d=$(is_short "$Od" && echo s || echo f) nonce=[$nonce]"; fi

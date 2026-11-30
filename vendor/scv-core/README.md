@@ -62,7 +62,7 @@ rules are resolved; every protocol defers to it.
 
 | Action | What it does | Owner |
 |---|---|---|
-| `action:help` | Diagnose the project · refine an idea · search past work | Core |
+| `action:help` | Rewrite a request for the answering model · short overview | Core |
 | `action:status` | What's in flight: raw changes, active plans, epics, handoffs | Core |
 | `action:promote` | Materials → plan folder (`PLAN.md` + `TESTS.md` + diagrams) | Core |
 | `action:work` | Implement · run tests · archive · PR with evidence | Core |
@@ -85,6 +85,7 @@ rules are resolved; every protocol defers to it.
 | `action:catalog-source` | No comments in code — the catalog is the source | Core |
 | `action:gear` | Run or make gears — reusable work units in `scv/gears/` | Core |
 | `action:words` | Word dictionary — say B instead of A, inflections included | Core |
+| `action:install` | First-time setup: project files, settings, language, tools | Core |
 
 ### The loop
 
@@ -95,7 +96,7 @@ all of them.
 ```mermaid
 %%{init: {'theme':'base', 'themeVariables': {'primaryColor':'#1e1e1e','primaryTextColor':'#fff','primaryBorderColor':'#9096a8','lineColor':'#e7e9f0','secondaryColor':'#2d2d2d','tertiaryColor':'#1e1e1e','background':'#171922','edgeLabelBackground':'#171922'}}}%%
 flowchart LR
-  Talk["Conversation<br>(just talk — every turn goes to help)"]
+  Talk["Conversation<br>(just talk — every turn is rewritten and recorded)"]
   Promote["Plan + tests<br>action:promote"]
   Work["Implement + run tests<br>action:work"]
   Archive["scv/archive/"]
@@ -111,20 +112,21 @@ flowchart LR
 
 ### Every turn
 
-Commands are not the only entrance. A per-turn hook routes free conversation
-through the help action (`SCV_ALWAYS_ON`, default on) and injects a short
-project diagnosis, so the model starts from the real state instead of asking
-for it. The full help protocol is read once per session; the hooks keep a
-fingerprint of it and reload it when a recorded turn loses the fingerprint or
-an answer breaks the answer shape (`SCV_HELP_LOAD_ONCE`,
-`SCV_HELP_RELOAD_EVERY`).
+Commands are not the only entrance. A per-turn hook prepares free conversation
+(`SCV_ALWAYS_ON`, default on): it asks the model to rewrite and register the
+request, and injects a short project diagnosis, so the model starts from the
+real state instead of asking for it. That registration is the turn's only
+preparation step — the help action is not called every turn (it rewrites a
+request when you type it yourself), and the turn-end hook writes the
+conversation record. The rules text is carried once per context and again
+when an answer breaks the answer shape.
 
 - **Plain language** — answers lead with a bold topic line, then short
   bullets with the result first, and show code values only when asked
   (`SCV_PLAIN_LANGUAGE`). The stop hook checks the
   answer's shape (`SCV_ANSWER_LINT`).
 - **Per-model prompting** — when a wrapper ships a model's official prompting
-  guide (a verbatim offline copy), help reads it once per context and rewrites
+  guide (a verbatim offline copy), the model reads it once per context and rewrites
   the request as the best prompt for that model — the guide alone decides how
   the rewrite is written (a model with no guide of its own reads the common
   guide). Every turn, the rewritten request and the turn's scope are
@@ -186,9 +188,9 @@ read. Every key and its default:
   promote and work with bash and jq, no install (`SCV_GRAPH`). Graft is
   optional: when it is installed, plan and work headers also list code
   candidates and change impact (`SCV_GRAFT`); SCV never installs it.
-- **Past work** — help's recall mode searches plan bodies, tests, the decision
-  log, and conversations, not only titles
-  ([`archive-search`](core/protocols/help/archive-search.md)).
+- **Past work** — the model looks in the archived plans (`scv/archive/`), the
+  active plans and the decision log directly; the once-per-context rules text
+  tells it to. There is no search command.
 - **Decisions** — `scv/DECISIONS.md` is append-only and written at plan
   approval, archive, and obsolete, plus lessons learned along the way.
 - **Process metrics** — `core/scripts/metrics.sh` reads the project's own
