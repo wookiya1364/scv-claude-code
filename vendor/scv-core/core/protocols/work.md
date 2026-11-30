@@ -429,6 +429,9 @@ makes the plan look stalled with no reason. Decide first, then record with `plan
   Put it after the step it depends on. A finished step (`[x]`) is never rewritten: when its
   requirement changed, `--redo <N>` adds a "다시 하기" step at the end. Add the matching TESTS.md
   scenario in the same edit.
+  A plan whose last step is done takes no new step (0.108.0+ — its path is over, and a plan that keeps growing
+  never closes): the command stops and names the ways on — a new plan, the small path, `--redo <N>` for a change to
+  this plan's own result. `--finished-ok` adds the step anyway, only when the person says to add it to this plan.
 - **Different goal** — make a new plan B (`/scv:promote`), then go one of three ways by the files
   the two jobs change:
   - **The two may change the same file, or B's files are not known** — pause this plan A and link B back:
