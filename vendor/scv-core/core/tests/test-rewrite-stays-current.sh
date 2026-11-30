@@ -60,8 +60,6 @@ tf() { printf '%s/scv/journal/.help-turns/%s/%s' "$1" "${3:-s1}" "$2"; }   # <�
 hook() {  # <저장소> <세션> <프롬프트> [대화 기록] → 매 턴 훅 출력
   (cd "$1" && jq -cn --arg s "$2" --arg p "$3" --arg t "${4:-}" '{prompt:$p,session_id:$s} + (if $t == "" then {} else {transcript_path:$t} end)' \
      | bash "$PROMPT_HOOK" 2>/dev/null)
-  # 0.80.0+ — 이 시험의 사람 턴은 help 를 부른 턴으로 둔다(help 먼저 판정은 test-help-first.sh 가 본다).
-  (cd "$1" && bash "$MP" helped --session "$2" >/dev/null 2>&1) || true
 }
 sub_of() {  # [범위] [마침 칸 값] → 등록 제출
   printf 'goal | msg | fix the login bug\nfinish | %s\nscope | msg | %s\nsources | asked | which log? (recommended: app.log)\nrewrite | - | %s\n' \
@@ -200,8 +198,8 @@ help_guide() {  # 출력을 다 받은 뒤 고른다 — 앞줄만 읽고 파이
   local o; o="$(cd "$1" && bash "$HELP" --with-context --model vendor-model-a 2>/dev/null)"; grep -m1 '^GUIDE:' <<<"$o"
 }
 c=0
-# (a) 읽은 뒤 이어받기 · 재접속만 — 열 턴 넘게 지나도(다시 읽기 주기 2), 세션 표식이 초기화돼도 loaded
-R="$(new_repo t6a)"; printf '{"SCV_HELP_RELOAD_EVERY": "2"}\n' > "$R/scv/scv_settings.json"
+# (a) 읽은 뒤 이어받기 · 재접속만 — 열 턴 넘게 지나도, 세션 표식이 초기화돼도 loaded
+R="$(new_repo t6a)"
 TA="$WORK/t6a.jsonl"; { jl_user "로그인 고쳐"; jl_res "GUIDE: load model-a GUIDE_MARK_CMD: $MARK_A"; jl_bash "$MARK_A"; turns 12; } > "$TA"
 help_guide "$R" >/dev/null                                                   # 지난 모델 기록(.help-guide-last)
 for i in 1 2 3 4 5; do hook "$R" s1 "다음 $i" "$TA" >/dev/null; done
@@ -359,7 +357,6 @@ stop_peer() {  # <저장소> <프로필> <답> → 사람 턴(답) 뒤에 다른
      | SCV_HOST_PROFILE="$2" bash "$STOP_HOOK" 2>/dev/null)
 }
 R="$(new_repo t9c)"; (cd "$R" && jq -cn '{prompt:"로그인 고쳐",session_id:"s1"}' | SCV_HOST_PROFILE="$WORK/profile-peer.env" bash "$PROMPT_HOOK" >/dev/null 2>&1)
-(cd "$R" && SCV_HOST_PROFILE="$WORK/profile-peer.env" bash "$MP" helped --session s1 >/dev/null 2>&1)   # 0.80.0+ help 를 부른 사람 턴
 (cd "$R" && sub_of | SCV_HOST_PROFILE="$WORK/profile-peer.env" bash "$MP" register --model vendor-model-a --session s1 >/dev/null 2>&1)
 TP0="$WORK/t9c-first.jsonl"; { jl_user "로그인 고쳐"; jl_asst "$GOOD"; } > "$TP0"
 (cd "$R" && jq -cn --arg p "$TP0" --arg a "$GOOD" '{session_id:"s1",transcript_path:$p,last_assistant_message:$a,stop_hook_active:false}' \
@@ -397,8 +394,8 @@ else
   c=$((c + 1)); echo "  · (root 로 도는 중 — 읽기 전용이 효과가 없어 (3) 생략)"
 fi
 R="$(new_repo t9d3)"; mv "$R/scv/journal" "$WORK/shared-journal-t9d3"; ln -s "$WORK/shared-journal-t9d3" "$R/scv/journal"
-(cd "$R" && bash "$CORE/scripts/help-state.sh" mark >/dev/null 2>&1)
-[[ -s "$WORK/shared-journal-t9d3/.help-nonce" ]] && c=$((c + 1)) || echo "      (4) a linked journal folder (shared across worktrees) is still written"
+(cd "$R" && bash "$CORE/scripts/help-state.sh" ctx >/dev/null 2>&1)
+grep -q '"nonce":"[0-9a-f]\{8\}"' "$WORK/shared-journal-t9d3/.help-state" 2>/dev/null && c=$((c + 1)) || echo "      (4) a linked journal folder (shared across worktrees) is still written"
 R="$(new_repo t9d4)"; hook "$R" s1 "x" >/dev/null; reg "$R" s1 >/dev/null
 CODE=$'```bash\n'"$(for i in $(seq 1 2500); do printf 'echo "step %s"\n' "$i"; done)"$'\necho "Proceed?"\n```\n\n모든 단계를 마쳤습니다.'
 o="$(stop "$R" s1 "$GOOD"$'\n\n'"$CODE" false)"

@@ -81,7 +81,6 @@ SCV_GRAPH
 SCV_GRAFT
 SCV_SHOW_REAL
 FEATURE_ARCHITECTURE.md
-archive-search
 metrics.sh'
   case "$1:$2" in
     core:root) printf '%s\nSCV_RESUME_RECAP\nSCV_DELEGATE_EFFORT\n' "$common" ;;

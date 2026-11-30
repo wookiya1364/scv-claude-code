@@ -276,11 +276,11 @@ if [[ $rc == 0 && "$(grep -cE '^[0-9]+\. ' "$PROMOTE_DIR/a/PLAN.md")" == 4 && $r
 else bad "T26b rc=$rc rc2=$rc2"; fi
 
 # 덧붙임 — 절차 글이 스크립트를 부른다
-w="$CORE/protocols/work.md"; h="$CORE/protocols/help/full.md"; p="$CORE/template/scv/PROMOTE.md"
+w="$CORE/protocols/work.md"; h="$CORE/scripts/lib/rules-plan.sh"; p="$CORE/template/scv/PROMOTE.md"
 if grep -q 'plan-link.sh resume' "$w" && grep -q 'plan-link.sh pause' "$w" && grep -q 'plan-link.sh append' "$w" \
    && grep -q 'plan-link.sh split' "$w" && grep -q 'plan-link.sh join' "$w" \
-   && grep -q 'plan-link.sh' "$h" && grep -q 'paused_by' "$p" && grep -q 'return_to' "$p" && grep -q '변경 이력' "$p"; then
-  ok "protocols — work (pause · append · resume · split · join), help, PROMOTE.md (paused_by · return_to · 변경 이력)"
+   && grep -q '계획 밖의 요청은 계획에 남긴다' "$h" && grep -q 'paused_by' "$p" && grep -q 'return_to' "$p" && grep -q '변경 이력' "$p"; then
+  ok "protocols — work (pause · append · resume · split · join), 세션에 한 번 싣는 계획 안내, PROMOTE.md (paused_by · return_to · 변경 이력)"
 else bad "protocols do not call plan-link.sh / document the fields"; fi
 
 if [[ $fail -ne 0 ]]; then echo "test-plan-link: FAIL" >&2; exit 1; fi

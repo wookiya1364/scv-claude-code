@@ -5,7 +5,9 @@
 # hand the model back what this project was in the middle of: active plans,
 # recent decisions, and the active conversation. Everything printed here is
 # ASSEMBLED from files that are already written (promote/, INDEX.tsv,
-# conversations/); this hook writes nothing anywhere.
+# conversations/); the only things this hook writes are per-session marks in
+# the journal folder (the reset below, and one line that pairs this session
+# with the conversation record file it continues).
 # After a clear (`source` is `clear`) the active conversation is printed as its
 # last part only (12,000 characters, starting at a turn heading) plus one line
 # naming the full record file — a clear is meant to empty the context, and the
@@ -52,8 +54,8 @@ _scv_read() {  # <KEY> — 라이브러리가 없으면 빈값(=기본값).
 }
 
 # 순수부 — 없으면 아무 것도 하지 않는다. 문자열부 없이 블록을 손으로 찍지 않는다.
-# v0.49.0+ — 컨텍스트가 비워졌다(압축·지우기·재개): 다음 help 호출이 규약 전체를 다시 읽도록
-# 표식을 되돌린다. 되찾기(recap) 스위치와 무관하게, 어떤 실패도 exit 0 로.
+# v0.49.0+ — 컨텍스트가 비워졌다(압축·지우기·재개): 맥락에 묶인 표시들(맥락 지문 · 가이드 읽음 기록 · 규칙 · 원칙 ·
+# 낱말 안내를 실었다는 표시)을 되돌려, 다음 사람 턴이 그것들을 다시 싣게 한다. 되찾기(recap) 스위치와 무관하게, 어떤 실패도 exit 0 로.
 # 표준입력은 여기서 한 번만 읽는다 — 무엇이 컨텍스트를 비웠는지(source)와, v0.65.0+ 이 세션(session_id)을 본다.
 INPUT="$(cat 2>/dev/null || true)"
 # v0.65.0+ — 이번 턴 상태(경고 · 이번 턴 가이드 기록)는 세션마다 따로 있다: 이 세션의 자리에서 초기화한다.
@@ -82,6 +84,18 @@ if [[ -n "$INPUT" && -f "$_scv_tc_sh" ]] && command -v jq >/dev/null 2>&1; then
   fi
 fi
 # ---------- /turn plan check -------------------------------------------------
+# ---------- turn record: 같은 기록 파일을 잇는다 --------------------------------
+# 대화 기록은 턴 끝 훅이 세션마다 한 파일에 쓴다(scripts/turn-record.sh). 비우면 호스트가 세션 번호를 새로 주므로, 여기서 이 세션을
+# 앞 세션의 기록 파일에 잇는다 — 호스트가 대화 기록 머리에 앞 세션 번호를 적어 주면 그 세션의 파일, 아직 못 읽으면 '비운 뒤' 표시만
+# 남겨 턴 끝 훅이 정하게 한다. 요약 · 다시 열기는 세션 번호가 그대로라 이미 짝이 있다(그때는 아무것도 쓰지 않는다).
+# 쓰는 것은 저널 폴더의 세션-파일 표 한 줄뿐이다. 어떤 실패도 세션을 막지 않는다.
+_scv_rec_sh="$CORE_HOME/scripts/turn-record.sh"
+if [[ -n "$INPUT" && -n "${_scv_ssid:-}" && -f "$_scv_rec_sh" ]] && command -v jq >/dev/null 2>&1; then
+  _scv_rtr="$(printf '%s' "$INPUT" | jq -r 'try (.transcript_path // empty)' 2>/dev/null || true)"
+  bash "$_scv_rec_sh" adopt --session "$_scv_ssid" --source "${_scv_src:-$(printf '%s' "$INPUT" | jq -r 'try (.source // empty)' 2>/dev/null || true)}" \
+    ${_scv_rtr:+--transcript "$_scv_rtr"} >/dev/null 2>&1 || true
+fi
+# ---------- /turn record ------------------------------------------------------
 _scv_resume_lib="$CORE_HOME/scripts/lib/resume-recap.sh"
 [[ -f "$_scv_resume_lib" ]] || exit 0
 # shellcheck disable=SC1090

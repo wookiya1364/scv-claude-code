@@ -281,18 +281,3 @@ ref_scv_reg_split_chain() {
   done
   printf '%s\x1f\n' "$seg"
 }
-
-# 원래 자리: scripts/lib/archive-search.sh
-ref_scv_as_count_terms() {
-  local line="${1:-}" terms="${2:-}" t n=0
-  local lower; lower="$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')"
-  local tl
-  while IFS= read -r t; do
-    [[ -n "$t" ]] || continue
-    # 있는 그대로 먼저 — 문자 변환이 여러 바이트 글자를 깨뜨리는 환경이 있다.
-    case "$line" in *"$t"*) n=$((n+1)); continue ;; esac
-    tl="$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]')"
-    case "$lower" in *"$tl"*) n=$((n+1)) ;; esac
-  done <<< "$terms"
-  printf '%s' "$n"
-}

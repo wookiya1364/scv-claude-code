@@ -68,8 +68,8 @@ Before dialog, decide what counts as **source material** for this promote:
 | Situation | Source |
 |---|---|
 | `scv/raw/` has **unused** files (outside `scv/raw/stale/`) AND `/scv:promote` invocation has no conversation file path | The unused `scv/raw/` files (lifecycle tracked in `readpath.json`) — the classic flow. Docs already under `scv/raw/stale/` are *consumed*; include one as an extra source only when the user explicitly asks — re-consuming appends the new slug to its `ref_docs` entry. If it is flagged `OUTDATED-CANDIDATE`, verify its claims against the current code first. |
-| `/scv:help` triggered this promote (Mode B Step B4) and passed a conversation file path | The conversation file at `scv/conversations/<file>` is the source. Read its turns as the user's intent. `scv/raw/` may also have files — merge both as sources if so. |
-| No **unused** `scv/raw/` files AND no conversation triggered | Nothing to promote — print "Nothing to refine. Drop materials into `scv/raw/`, or just describe the idea in plain words to start a conversation (with `SCV_ALWAYS_ON=off`: `/scv:help \"<idea>\"`)." (Consumed docs sit in `scv/raw/stale/` — mention they can be reused on explicit request.) Stop. |
+| The conversation led to this promote (the per-turn rules text hands work over once goal, scope and a way to check are clear), or the invocation names a conversation file path | The conversation file at `scv/conversations/<file>` is the source — this session's file, written by the turn-end hook (`scv/journal/.help-rec-sessions` maps the session to it; this turn itself is not in it yet). Read its turns as the user's intent. `scv/raw/` may also have files — merge both as sources if so. |
+| No **unused** `scv/raw/` files AND no conversation triggered | Nothing to promote — print "Nothing to refine. Drop materials into `scv/raw/`, or just describe the idea in plain words to start a conversation." (Consumed docs sit in `scv/raw/stale/` — mention they can be reused on explicit request.) Stop. |
 
 When the source includes a conversation file, also include the conversation's `slug` in the `raw_sources` array of the new PLAN.md frontmatter so traceability is preserved (e.g., `raw_sources: [scv/conversations/20260506-103000-refund-button.md]`). The conversation file is committed alongside the plan (v0.22.0+ — `scv/conversations/` is version-controlled, redaction-filtered), so the path is a durable team-visible audit trail.
 
@@ -463,7 +463,7 @@ flow(
 - Related PRs:
 ```
 
-**`scv/promote/<folder>/TESTS.md`** — author `## Test scenarios` so that **every feature / behavior from the source** (the `/scv:help` conversation and/or `scv/raw/`) is its **own concrete, detailed** scenario. That set is the **minimum requirement** and equals what the PR ships — never drop, merge away, or vaguen a user-stated feature. You MAY add supplementary tests on top (e.g. unit tests for pure logic, edge cases); additions are welcome, subtractions are not. For a UI plan, the per-slug E2E spec must assert these same user-facing features.
+**`scv/promote/<folder>/TESTS.md`** — author `## Test scenarios` so that **every feature / behavior from the source** (the conversation and/or `scv/raw/`) is its **own concrete, detailed** scenario. That set is the **minimum requirement** and equals what the PR ships — never drop, merge away, or vaguen a user-stated feature. You MAY add supplementary tests on top (e.g. unit tests for pure logic, edge cases); additions are welcome, subtractions are not. For a UI plan, the per-slug E2E spec must assert these same user-facing features.
 
 ```markdown
 # Test Plan — <TITLE>
@@ -573,8 +573,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/decisions-append.sh" \
   (버린 대안) — one line each, with the reason they lost. Write "none
   considered" only when the dialog genuinely had no fork.>
 - refs: scv/promote/<folder>/PLAN.md
-- conversation: <scv/conversations/<file> when this promote came from an
-  /scv:help conversation; omit otherwise>
+- conversation: <scv/conversations/<file> when this promote came from a
+  conversation; omit otherwise>
 ```
 
 <!-- SCV:GUIDANCE -->

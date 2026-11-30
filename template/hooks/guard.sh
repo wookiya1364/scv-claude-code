@@ -11,8 +11,10 @@
 #   SCV_GUARD_MODE=mint        an action is starting — record a receipt, never deny
 #   SCV_GUARD_MODE=gate-write  an editor-style write — may deny
 #   SCV_GUARD_MODE=gate-bash   a shell command — mints on an action script, else may deny
-#   SCV_GUARD_MODE=gate-any    any tool (0.80.0+) — refuses every tool until this person's turn
-#                              has called help (Rule H); never mints, never checks paths
+#   SCV_GUARD_MODE=gate-any    any tool (0.80.0+) — the rules that look at a tool call itself, not at a
+#                              path: Rule W (long foreground waits), Rule S (a question in the
+#                              closing-summary tool), Rule Q (a question in the middle of the work);
+#                              never mints, never checks paths
 #
 # Optional environment, all supplied by the wrapper:
 #   SCV_GUARD           off        disable entirely (process env only — never a file,
@@ -23,8 +25,8 @@
 #                                  a shell call into any of them mints
 #   SCV_GUARD_EXEMPT    <paths>    colon-separated extra exempt paths (host config)
 #   SCV_GUARD_RULE_B    off        keep Rule A only
-#   SCV_HELP_FIRST_ALLOW <regex>   tool names Rule H lets through before help (host tools — the
-#                                  wrapper names them; core never does)
+#   SCV_HELP_FIRST_ALLOW <regex>   retired with Rule H ("help first") — a wrapper may still pass it;
+#                                  it is accepted and ignored
 #   SCV_GUARD_RULE_D    off        skip the function-declaration check (Rule D, 0.81.0+)
 #   SCV_SUMMARY_ASK     <tool>=<field>  the host's closing-summary tool and the input field that carries
 #                                  a question for the user (Rule S, 0.102.0+ — gate-any only)
@@ -157,23 +159,13 @@ store_deny_reason() {
   printf 'SCV guard: the receipt store at %s cannot be written, so no action can record itself and every guarded write is refused. This is a machine problem, not a workflow one — fix the directory permissions or point SCV_GUARD_STATE at a writable path.' "$STATE_DIR"
 }
 
-ACTIONS_RE="${SCV_GUARD_ACTIONS:-help|status|promote|work|codegen|deck|update|regression|report|sync|install-deps|workspace|handoff|set-models|routine|mods-install|mods-remove|mods|channel|ask-mode|catalog-source|gear|words}"
+ACTIONS_RE="${SCV_GUARD_ACTIONS:-help|status|promote|work|codegen|deck|update|regression|report|sync|install-deps|install|workspace|handoff|set-models|routine|mods-install|mods-remove|mods|channel|ask-mode|catalog-source|gear|words}"
 
-# ---------- help mark (0.80.0+) ---------------------------------------------
-# Rule H needs to know that this person's turn has called help (or carried another SCV action).
-# The decision and the turn record live in model-prompting.sh (helped / help-gate); this file only
-# reports the moment an action starts. Best-effort: a failure here records nothing and denies nothing.
+# ---------- scripts directory -------------------------------------------------
+# Where the helper scripts live (turn-check.sh, choice-gate.sh, model-prompting.sh, lib/): the first
+# entry of SCV_GUARD_SCRIPTS, else the scripts folder beside this hook.
 _scv_mp_dir="${SCV_GUARD_SCRIPTS:-}"; _scv_mp_dir="${_scv_mp_dir%%:*}"
 [[ -n "$_scv_mp_dir" ]] || _scv_mp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" 2>/dev/null && pwd)"
-_scv_mp_sid="$(field '.session_id')"
-_scv_mp_agent="$(field '.agent_id')"
-mp_run() {
-  [[ -f "$_scv_mp_dir/model-prompting.sh" && -d "$PROJECT_ROOT" ]] || return 0
-  local -a a=("$@" --agent "$_scv_mp_agent")
-  [[ -n "$_scv_mp_sid" ]] && a+=(--session "$_scv_mp_sid")
-  (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/model-prompting.sh" "${a[@]}" 2>/dev/null | head -c 2048) || true
-}
-help_mark() { mp_run helped >/dev/null; }
 
 # ---------- turn plan check (0.87.0+) ----------------------------------------
 # 턴 끝 계획 기록 검사(scripts/turn-check.sh)의 도구 앞 몫: (1) 명령이 계획 기록 명령이면 이번 턴 영수증을 남긴다,
@@ -221,7 +213,6 @@ if [[ "$MODE" == "mint" ]]; then
     # Hosts spell the id with their own prefix; match the id itself.
     if printf '%s' "$reported" | grep -qE "(^|[^a-z-])(${ACTIONS_RE})([^a-z-]|$)"; then
       mint "$reported"
-      help_mark
     fi
   fi
   allow
@@ -285,13 +276,11 @@ deny() {
 
 PLAN_FILES='PLAN.md TESTS.md WRAPUP.md FEATURE_ARCHITECTURE.md'
 
-# ---------- Rule H (0.80.0+): a person's turn calls help before any other tool ---
-# The per-turn hook asks for help first, and asking was not enough: in a long working session the
-# model went straight to the (enforced) registration and skipped help for more than ten turns.
-# gate-any runs on every tool. The help call itself passes and marks the turn: an SCV skill call,
-# or a shell command that runs an SCV action's entry script. Tools the wrapper names in
-# SCV_HELP_FIRST_ALLOW pass. Everything else is refused until the turn is marked — at the first
-# tool, before any answer is written, so nothing has to be redone.
+# ---------- gate-any: rules that look at the tool call itself ---------------------------------------
+# Runs on every tool the wrapper registers it on. It never mints and never checks paths.
+# Until 0.109.0 this mode also carried Rule H: every tool was refused until the turn had called the help
+# action. Help was forced so that the conversation record would not stop; the turn-end hook writes that
+# record now, so the rule is gone (contracts/guard.md, "Rule H"). SCV_HELP_FIRST_ALLOW is ignored.
 if [[ "$MODE" == "gate-any" ]]; then
   # ---------- Rule W (0.104.0+): long work runs in the background, not behind a foreground wait ----
   # While the model sits in a long wait, a new message from the person interrupts the work and the plan
@@ -310,11 +299,13 @@ if [[ "$MODE" == "gate-any" ]]; then
     [[ -n "${_scv_wwhy//[[:space:]]/}" ]] && deny "$_scv_wwhy"
   fi
   _scv_skill="$(field '.tool_input.skill')"
+  # An SCV action starting (a skill call, or a shell command that runs an action's entry script) is
+  # neither a summary nor a choice call — it passes here, as it always did.
   if [[ -n "$_scv_skill" ]] && printf '%s' "$_scv_skill" | grep -qE "(^|[^a-z-])(${ACTIONS_RE})([^a-z-]|$)"; then
-    help_mark; allow
+    allow
   fi
   _scv_cmd="$(field '.tool_input.command')"
-  if [[ -n "$_scv_cmd" ]] && is_action_script "$_scv_cmd"; then help_mark; allow; fi
+  if [[ -n "$_scv_cmd" ]] && is_action_script "$_scv_cmd"; then allow; fi
   _scv_tool="$(field '.tool_name')"
   # ---------- Rule S (0.102.0+): a question goes to the choice tool, not the closing-summary tool ----
   # Some hosts give the model a closing-summary tool that can carry a question with reply buttons. In one
@@ -343,11 +334,6 @@ if [[ "$MODE" == "gate-any" ]]; then
     _scv_qwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" ask --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_qwhy//[[:space:]]/}" ]] && deny "$_scv_qwhy"
   fi
-  if [[ -n "${SCV_HELP_FIRST_ALLOW:-}" && -n "$_scv_tool" ]] && printf '%s' "$_scv_tool" | grep -qxE -- "${SCV_HELP_FIRST_ALLOW}"; then
-    allow
-  fi
-  _scv_hwhy="$(mp_run help-gate)"
-  [[ -n "${_scv_hwhy//[[:space:]]/}" ]] && deny "$_scv_hwhy"
   allow
 fi
 
@@ -376,7 +362,6 @@ if [[ "$MODE" == "gate-bash" ]]; then
       [[ "$_scv_dir" == /* ]] || continue
       if printf '%s' "$cmd" | grep -qF -- "$_scv_dir"; then
         mint "script"
-        is_action_script "$cmd" && help_mark
         allow
       fi
     done

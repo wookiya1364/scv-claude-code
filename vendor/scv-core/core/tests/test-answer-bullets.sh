@@ -120,7 +120,7 @@ v="$(lintb "${RWQ}"$'**주제**\n- 결과임\n- 풀이함\n')"
 [[ -z "$v" ]] && ok "P7 the earlier shape still passes" || bad "P7 old got [$v]"
 
 # P8 — 새 표시는 다음 턴 경고에 사람이 읽을 말로 실린다
-d="$(scv_drift_decide ok $'bullet-long=7>6\nlead-polite=1\n' on on korean)"
+d="$(scv_drift_decide $'bullet-long=7>6\nlead-polite=1\n' on korean)"
 [[ "${d%%$'\x1f'*}" == 1 && "$d" == *"불릿"* && "$d" == *"결론"* ]] && ok "P8 new marks become readable warning lines" || bad "P8 got [$d]"
 
 # P9 — 규칙 문구가 새 모양을 말한다: 이유 문장이 있고 불릿 상한 숫자는 문구에 없다

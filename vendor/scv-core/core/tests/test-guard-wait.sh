@@ -18,7 +18,7 @@ KOREAN='{"SCV_LANG":"korean"}'
 mkproj() { local p="$WORK/$1"; mkdir -p "$p/scv/journal" "$p/scv/promote"; printf '%s\n' "${2:-$KOREAN}" > "$p/scv/scv_settings.json"; printf '%s' "$p"; }
 gate() {  # <프로젝트> <도구 입력 JSON> → 가드가 낸 글
   ( cd "$1" && jq -cn --arg c "$1" --argjson x "$2" '{session_id:"s1",cwd:$c,tool_name:"AnyTool",tool_input:$x}' \
-    | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_STATE="$WORK/gs" SCV_HELP_FIRST_ALLOW="" bash "$GUARD" 2>/dev/null )
+    | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_STATE="$WORK/gs" bash "$GUARD" 2>/dev/null )
 }
 mine() { grep -c 'SCV 뒤에서' <<<"$1" || true; }
 
@@ -42,7 +42,7 @@ done
 Q="$(mkproj t9 '{"SCV_LANG":"korean","SCV_BACKGROUND_FIRST":"off"}')"
 d="$(gate "$Q" '{"wait_for_output_ms":200000}')"; e="$(gate "$Q" '{"command":"sleep 120 && tail -3 run.log"}')"
 f="$( cd "$P" && jq -cn --arg c "$P" '{session_id:"s1",cwd:$c,tool_name:"AnyTool",tool_input:{wait_for_output_ms:200000}}' \
-  | SCV_BACKGROUND_FIRST=off SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_STATE="$WORK/gs" SCV_HELP_FIRST_ALLOW="" bash "$GUARD" 2>/dev/null )"
+  | SCV_BACKGROUND_FIRST=off SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_STATE="$WORK/gs" bash "$GUARD" 2>/dev/null )"
 [[ "$(mine "$d")" == 0 && "$(mine "$e")" == 0 && "$(mine "$f")" == 0 ]] && ok "T9 설정 · 환경 변수로 끄면 이 규칙의 거절 0건" || bad "T9 설정=$(mine "$d"),$(mine "$e") 환경=$(mine "$f")"
 
 exit "$fail"

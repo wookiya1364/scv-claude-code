@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# test-help-shape.sh — help 규약의 "답 모양" 절이 온전한지 잠근다.
+# test-help-shape.sh — 글 모양 계약(contracts/writing.md) 11조 "답의 자리 여섯"이 온전한지 잠근다.
+# (0.109.0 까지 이 글은 help 규약의 "Answer shape" 절이었다. 도움말이 모델별 재작성만 하게 되면서 계약으로 옮겼고,
+#  문장은 그대로다 — 계획 20261130-wookiya1364-help-rewrite-only.)
 #
 # 답은 모델이 쓰므로 출력 자체는 검사하지 않는다 — 그 길은 0.39.0 이 갔다가 답이
 # 통째로 재생성되는 값을 치르고 걷어냈다. 대신 규약에 필요한 문장이 다 있는지를
@@ -15,19 +17,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE=""
 for up in "$HERE/.." "$HERE/../.."; do
   for sub in core vendor/scv-core/core plugins/scv/vendor/scv-core/core; do
-    if [[ -f "$up/$sub/protocols/help.md" ]]; then CORE="$(cd "$up/$sub" && pwd)"; break 2; fi
+    if [[ -f "$up/$sub/contracts/writing.md" ]]; then CORE="$(cd "$up/$sub" && pwd)"; break 2; fi
   done
 done
 [[ -n "$CORE" ]] || { echo "test-help-shape: payload not found from $HERE" >&2; exit 1; }
-PROTO="$CORE/protocols/help.md"
+PROTO="$CORE/contracts/writing.md"
 
 PASS=0; FAIL=0
 ok()   { echo "  ✓ $1"; PASS=$((PASS + 1)); }
 fail() { echo "  ✖ FAIL: $1"; FAIL=$((FAIL + 1)); }
 
-# 답 모양 절만 잘라낸다 — 절 제목부터 다음 "## " 까지.
-SECTION="$(awk '/^## Answer shape/{f=1} f&&/^## /&&!/^## Answer shape/{exit} f' "$PROTO")"
-[[ -n "$SECTION" ]] || { echo "✖ 답 모양 절이 없다"; exit 1; }
+# 11조만 잘라낸다 — "11. **" 로 시작하는 줄부터 다음 "## " 제목 앞까지.
+SECTION="$(awk '/^11\. \*\*/{f=1} f&&/^## /{exit} f' "$PROTO")"
+[[ -n "$SECTION" ]] || { echo "✖ 글 모양 계약에 11조(답의 자리 여섯)가 없다"; exit 1; }
 # 문장은 줄바꿈을 넘어 이어질 수 있다 — 구절 검사는 한 줄로 편 본문에서 한다.
 FLAT="$(tr '\n' ' ' <<<"$SECTION" | tr -s ' ')"
 
@@ -79,30 +81,15 @@ grep -q "either one\s*$" "$PROTO" || grep -q "either one" "$PROTO" \
 echo "── [T7] 쉬운말은 결론을, 이 절은 그 뒤를 다스린다 ──"
 grep -q "governs the lead" <<<"$FLAT" && grep -q "governs everything after the lead" <<<"$FLAT" \
   && ok "역할 분담이 적혀 있다" || fail "쉬운말과의 역할 분담 없음"
-# 쉬운말 절 본문은 바이트 단위로 그대로여야 한다 — 기준선은 저장소 HEAD 다.
-if git -C "$CORE/.." rev-parse --verify HEAD >/dev/null 2>&1; then
-  REL="$(cd "$CORE/.." && git ls-files --full-name -- core/protocols/help.md 2>/dev/null | head -1)"
-  if [[ -n "$REL" ]]; then
-    plain_now="$(awk '/^## Plain language first/{f=1} f&&/^## /&&!/^## Plain language first/{exit} f' "$PROTO")"
-    plain_head="$(cd "$CORE/.." && git show "HEAD:$REL" 2>/dev/null | awk '/^## Plain language first/{f=1} f&&/^## /&&!/^## Plain language first/{exit} f')"
-    if [[ -n "$plain_head" ]]; then
-      [[ "$plain_now" == "$plain_head" ]] && ok "쉬운말 절 본문이 HEAD 와 동일하다" || fail "쉬운말 절 본문이 바뀌었다"
-    else
-      echo "  – T7 쉬운말 비교 SKIP (HEAD 에 파일 없음)"
-    fi
-  else
-    echo "  – T7 쉬운말 비교 SKIP (git 추적 밖)"
-  fi
-else
-  echo "  – T7 쉬운말 비교 SKIP (git 저장소 아님)"
-fi
+# (쉬운말 절은 help 규약에서 없어졌다 — 결론 쪽 규칙은 이 계약의 1 · 2조이고, 매 턴 글의 문구는 test-force-help · run-dry 가 잠근다.)
+grep -q '^1\. \*\*답 모양은 굵은 주제 → 결론 줄 → 불릿' "$PROTO" && ok "결론 쪽 규칙(1조)이 같은 계약에 있다" || fail "1조가 없다"
 
 echo "── [T8] 사실에는 '확인됨' 을 붙인다 ──"
 grep -q "Facts and estimates never mix" <<<"$FLAT" && ok "사실과 추정을 섞지 않는다" || fail "사실/추정 규칙 없음"
 grep -q "(confirmed)" <<<"$FLAT" && ok "'(confirmed)' 표시가 명시돼 있다" || fail "확인됨 표시 없음"
 
 echo "── [T9] 되돌림을 만들지 않았다 ──"
-grep -qiE "\bblock\b|\bretry\b|되돌" <<<"$SECTION" && fail "답 모양 절에 차단·되돌림 문구가 있다" || ok "차단·되돌림 문구 없음"
+grep -qiE "\bblock\b|\bretry\b|되돌" <<<"$SECTION" && fail "11조에 차단·되돌림 문구가 있다" || ok "차단·되돌림 문구 없음"
 STOP_HOOK="$CORE/template/hooks/on-stop.sh"
 if [[ -f "$STOP_HOOK" ]] && git -C "$CORE/.." rev-parse --verify HEAD >/dev/null 2>&1; then
   ( cd "$CORE/.." && git diff --quiet HEAD -- core/template/hooks/on-stop.sh 2>/dev/null ) \
@@ -116,6 +103,9 @@ grep -q "are for you, not for the user; they never appear in an answer" <<<"$FLA
 grep -q "reuse the user's own word" <<<"$FLAT" && ok "사용자의 말을 그대로 쓴다" || fail "사용자 어휘 규칙 없음"
 grep -q "define it in the same sentence with an example, then stop using it" <<<"$FLAT" \
   && ok "피할 수 없는 용어는 한 번 설명하고 그 뒤로는 쓰지 않는다" || fail "용어 처리 규칙 없음"
+
+grep -q 'contracts/writing.md' "$CORE/protocols/help.md" && grep -q 'contracts/writing.md' "$CORE/template/hooks/on-user-prompt.sh" \
+  && ok "도움말 규약과 매 턴 글이 이 계약을 가리킨다(옮긴 글이 떠 있지 않다)" || fail "이 계약을 가리키는 곳이 없다"
 
 echo "── [T11] 옛 계약 문구가 살아 있다 ──"
 grep -q "one question per turn" "$PROTO" && ok "'one question per turn' 유지" || fail "옛 계약 문구가 사라졌다 — run-dry 가 막는다"

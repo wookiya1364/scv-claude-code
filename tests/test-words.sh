@@ -255,12 +255,12 @@ done
 if [[ -z "$ACTIONS" ]]; then skip "T17 액션 목록 — actions.json 이 없는 사본"; n="없음"; act=skip
 else
   n="$(jq '.actions | length' "$ACTIONS" 2>/dev/null)"; act=bad
-  [[ "$n" == 23 ]] && jq -e '.actions[] | select(.id == "words" and .owner == "core" and .protocol == "protocols/words.md" and .entrypoint == "scripts/words.sh")' "$ACTIONS" >/dev/null 2>&1 && act=ok
+  [[ "$n" == 24 ]] && jq -e '.actions[] | select(.id == "words" and .owner == "core" and .protocol == "protocols/words.md" and .entrypoint == "scripts/words.sh")' "$ACTIONS" >/dev/null 2>&1 && act=ok
 fi
 if [[ "$act" != bad ]] \
    && grep -q 'words.sh" list' "$CORE/protocols/words.md" && grep -q 'words.sh" add ' "$CORE/protocols/words.md" && grep -q 'words.sh" remove ' "$CORE/protocols/words.md" \
    && grep -qE '^ACTIONS_RE=.*\|words\}' "$CORE/template/hooks/guard.sh" && bash "$CORE/scripts/check-purity.sh" "$CORE/scripts/lib/words.sh" "$W" >/dev/null 2>&1; then
-  if [[ "$act" == ok ]]; then ok "T17 액션 23개 · words 의 규약과 입구가 맞음 · 가드의 액션 이름 목록에 있음 · 순수성 검사 통과"
+  if [[ "$act" == ok ]]; then ok "T17 액션 24개 · words 의 규약과 입구가 맞음 · 가드의 액션 이름 목록에 있음 · 순수성 검사 통과"
   else ok "T17 words 의 규약이 명령을 부름 · 가드의 액션 이름 목록에 있음 · 순수성 검사 통과"; fi
 else bad "T17 actions=$n"; fi
 

@@ -162,6 +162,13 @@
       "execution_class": "economy",
       "protocol": "protocols/words.md",
       "entrypoint": "scripts/words.sh"
+    },
+    {
+      "id": "install",
+      "owner": "core",
+      "execution_class": "economy",
+      "protocol": "protocols/install.md",
+      "entrypoint": "scripts/install.sh"
     }
   ]
 }

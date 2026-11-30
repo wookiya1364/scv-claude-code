@@ -35,20 +35,19 @@ Drop into scv/raw/ → action:promote (refines via dialogue)
 ## 1.4. Idea-first entry — just say it (v0.9.0+, no raw needed)
 
 **You don't need files in `scv/raw/` to start.** If you have an idea but no concrete materials yet,
-just describe it in plain words in your agent session — a per-turn hook routes every message to
-`action:help` (`SCV_ALWAYS_ON`, default on), so no command is needed:
+just describe it in plain words in your agent session — a per-turn hook prepares every message
+(`SCV_ALWAYS_ON`, default on), so no command is needed:
 
 ```
 I want to add a refund button to checkout
 ```
 
-The explicit form `action:help "..."` does the same, and is the way in when `SCV_ALWAYS_ON=off`.
+With `SCV_ALWAYS_ON=off`, the explicit form `action:help "..."` rewrites one request and answers it; run `action:promote` when the idea is ready.
 
-This enters **conversation mode** — SCV refines your idea with you (asking goal / scope / acceptance questions), persists every turn to `scv/conversations/<timestamp>-<slug>.md` (committed, redaction-filtered — v0.22.0+), and offers to draft `PLAN.md + TESTS.md` when there's enough information. You can:
+SCV works the idea out with you (goal / scope / acceptance), the turn-end hook records every turn to `scv/conversations/<timestamp>-<slug>.md` (committed, redaction-filtered — v0.22.0+), and once goal, scope and a way to check are clear the work is handed to `action:promote`, which drafts `PLAN.md + TESTS.md`. You can:
 
-- **Quit anytime** — the conversation file is saved turn-by-turn. Just say you want to continue later (or run `action:help "<continue idea>"`) to resume.
-- **Promote without `scv/raw/`** — choice [1] in the conversation's "ready?" prompt creates the plan directly. Conversation stays in `scv/conversations/` (committed).
-- **Promote with team traceability** — choice [2] also copies the conversation to `scv/raw/<YYYYMMDD>-<author>-<slug>.md` (committable). Pick this when teammates value the raw-thinking history.
+- **Quit anytime** — the conversation file is written turn by turn by the hook. Just say you want to continue later; the same session keeps the same file.
+- **Promote without `scv/raw/`** — the conversation is the source; it stays in `scv/conversations/` (committed) and is listed in the plan's `raw_sources`.
 
 If you already have files in `scv/raw/`, the classic flow (§1.5 below) still works — talking it through is the *additional* entry, not a replacement.
 
@@ -377,7 +376,7 @@ CONFLUENCE_BASE_URL=https://confluence.example.com
 
 **Purpose**: fast routing without scanning every archived PLAN.md.
 - `action:regression` can consult INDEX for the supersede skip graph (`status: obsolete` entries) before opening any PLAN body.
-- `action:help` archive search (Mode B') can do a first-pass filter on `tags` / `kind` / `title` via INDEX, opening PLAN bodies only for matches.
+- A search of past work can do a first-pass filter on `tags` / `kind` / `title` via INDEX, opening PLAN bodies only for matches.
 
 **Rules**:
 - Auto-managed — never edit manually. `action:work --archive` overwrites it.
@@ -468,7 +467,7 @@ pnpm exec playwright test e2e/<YYYYMMDD>-<AUTHOR>-<slug>.spec.ts   # this plan's
 ### TESTS.md minimum requirements (for pass judgment)
 
 **The floor is the user's features.** Every feature / behavior the user described — in
-the `action:help` conversation or the `action:promote` dialog — must appear as a concrete,
+the conversation or the `action:promote` dialog — must appear as a concrete,
 **detailed** `## Test scenarios` entry. That set is the **minimum requirement**, and it
 equals what the PR ships: never drop, merge away, or vaguen a user-stated feature to
 make authoring easier. You MAY *add* supplementary tests on top (e.g. unit tests for

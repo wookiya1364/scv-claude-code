@@ -37,7 +37,7 @@ DISCORD_CHANNEL_ID_ERROR_ALERT DISCORD_CHANNEL_ID_E2E_FAILURE"
 SCV_PLAIN_KEYS="PROJECT_NAME SCV_DIR
 SCV_LANG SCV_PROMOTE_LANG SCV_PLAIN_LANGUAGE SCV_PLAIN_MAX_SENTENCES SCV_RULES_ONCE SCV_ALWAYS_ON
 SCV_LEAN_LOOP SCV_ASK_MODE SCV_CATALOG_SOURCE SCV_BACKGROUND_FIRST SCV_GEAR_DETECT SCV_WORDS
-SCV_FORCE_HELP SCV_DELEGATE_EFFORT SCV_RESUME_RECAP
+SCV_DELEGATE_EFFORT SCV_RESUME_RECAP
 NOTIFIER_PROVIDER NOTIFIER_DRY_RUN NOTIFIER_RETRY_MAX SCV_PR_NOTIFY
 SCV_PR_PLATFORM SCV_PR_BASE GITLAB_HOST
 SCV_ATTACHMENTS_BACKEND SCV_ATTACHMENTS_BRANCH SCV_ATTACHMENTS_RETENTION_DAYS
@@ -60,6 +60,51 @@ settings_is_secret() {
     [[ "$k" == "$key" ]] && return 0
   done
   return 1
+}
+
+# ---------------------------------------------------------------- 순수: 없어진 설정
+# 없어진 설정(계획 20261130-wookiya1364-help-rewrite-only 7단계): 도움말 먼저 강제 · 도움말 규약 한 번만 읽기 · 다시 읽는 주기 ·
+# 지문 메아리. 옛 판이 만든 설정 파일에는 이 이름들이 값과 함께 남아 있다 — 읽지 않으니 오류도 없다. 매 턴 훅이 남은 이름을
+# 한 줄로 한 번 알리고(표시: 저널 폴더의 .settings-retired), 설정 파일은 바꾸지 않는다(사용자 파일은 사용자 것이다).
+
+# @pure
+# 역할: 설정 글에서 없어진 설정 이름을 고른다 — 최상위에 키로 적힌 것만, 정해진 차례로 빈칸으로 이어 낸다(없으면 빈 값)
+# 종류: 고르기/settings
+# 예: '{"SCV_FORCE_HELP":"off","SCV_LANG":"korean"}' → "SCV_FORCE_HELP"
+# 예: $'{\n  "_doc": {\n    "SCV_HELP_ECHO": "설명"\n  },\n  "SCV_HELP_ECHO": "on",\n  "SCV_HELP_LOAD_ONCE": "on"\n}' → "SCV_HELP_LOAD_ONCE SCV_HELP_ECHO"
+# 예: $'{\n  "_doc": {\n    "SCV_HELP_ECHO": "설명"\n  },\n  "SCV_LANG": "korean"\n}' → ""
+# 예: '{"SCV_LANG":"SCV_FORCE_HELP"}' → ""
+# 예: "" → ""
+# 설명 묶음("_doc" 처럼 밑줄로 시작하는 키의 객체 — 여는 줄부터 닫는 중괄호만 있는 줄까지) 안의 이름은 설정이 아니라서 세지 않는다.
+# 글 안에 그 이름이 아예 없으면 줄을 훑지 않는다(매 턴 훅이 부른다 — 대부분의 프로젝트에서 글자 찾기 두 번으로 끝난다).
+scv_settings_retired() {
+  local text="${1:-}" keys="SCV_FORCE_HELP SCV_HELP_LOAD_ONCE SCV_HELP_RELOAD_EVERY SCV_HELP_ECHO" line k out="" indoc=0 found=" "
+  local re_open='^[[:space:]]*"_[A-Za-z0-9_]*"[[:space:]]*:[[:space:]]*\{[[:space:]]*$' re_close='^[[:space:]]*\},?[[:space:]]*$'
+  [[ "$text" == *'"SCV_HELP_'* || "$text" == *'"SCV_FORCE_HELP"'* ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if (( indoc )); then [[ "$line" =~ $re_close ]] && indoc=0; continue; fi
+    if [[ "$line" =~ $re_open ]]; then indoc=1; continue; fi
+    [[ "$line" == *'"SCV_HELP_'* || "$line" == *'"SCV_FORCE_HELP"'* ]] || continue
+    for k in $keys; do
+      [[ "$line" =~ \"$k\"[[:space:]]*: ]] && found+="$k "
+    done
+  done <<< "$text"
+  for k in $keys; do
+    [[ "$found" == *" $k "* ]] && out+="${out:+ }$k"
+  done
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 없어진 설정 이름들을 알림 한 줄로 만든다(이름이 없으면 빈 값)
+# 종류: 조립/settings
+# 예: "SCV_FORCE_HELP SCV_HELP_ECHO" → "[SCV 설정] 쓰이지 않는 설정이 설정 파일에 남아 있다: SCV_FORCE_HELP · SCV_HELP_ECHO — 값은 읽지 않는다(지워도 된다). 이 알림은 한 번만 나온다."
+# 예: "" → ""
+scv_settings_retired_line() {
+  local names="${1:-}" k out=""
+  for k in $names; do out+="${out:+ · }$k"; done
+  [[ -n "$out" ]] || return 0
+  printf '%s' "[SCV 설정] 쓰이지 않는 설정이 설정 파일에 남아 있다: $out — 값은 읽지 않는다(지워도 된다). 이 알림은 한 번만 나온다."
 }
 
 # ---------------------------------------------------------------- 순수: 우선순위

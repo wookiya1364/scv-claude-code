@@ -53,10 +53,12 @@ c=0
 ! has "$P/install-deps.md" "don't auto-run" && c=$((c + 1))
 [[ "$c" == 4 ]] && ok "T7 질문 정리 4/4" || bad "T7 질문 정리 $c/4"
 
-# T8 — full.md 의 미수화 안내 문구가 실제 출력(help.sh)과 같다
-want="This directory is not hydrated yet."
-has "$CORE/scripts/help.sh" "$want" && has "$P/help/full.md" "\`$want\`" && ! has "$P/help/full.md" "isn't hydrated yet" \
-  && ok "T8 안내 문구 일치" || bad "T8 full.md 와 help.sh 출력 문구가 다름"
+# T8 — 미수화 안내 문구는 한 곳(순수 함수)에만 있고 help.sh 가 그것을 찍는다. 0.109.0 까지는 help 의 갈래 글(full.md)이 같은 문구를
+#      따로 적어 둘이 어긋날 수 있었다 — 그 글이 없어져 어긋날 짝이 없다.
+want="This directory is not hydrated yet"
+has "$CORE/scripts/lib/install.sh" "$want" && ! has "$CORE/scripts/help.sh" "$want" && has "$CORE/scripts/help.sh" "scv_first_run_line 0" \
+  && [[ -z "$(grep -rlF -e "$want" -e "isn't hydrated yet" "$P" 2>/dev/null)" ]] \
+  && ok "T8 안내 문구는 한 곳" || bad "T8 미수화 안내 문구가 여러 곳에 있다"
 
 # T9 — 답 모양은 한 가지 말만 남았다(계획 20261115-wookiya1364-answer-lead-paragraph-bullets T8 · T10): 결론은 불릿 없는 줄,
 #       이어지는 생각은 문단 불릿. 옛 문구("결론은 첫 불릿")가 규칙 · 규약 · 훅 틀 · 프로젝트 틀 어디에도 없고, 새 문구가 제자리에 있다.
@@ -73,14 +75,13 @@ has "$C/writing.md" '한 화면에 들어오게' || miss+=" [규칙 본문의 �
 has "$H/on-user-prompt.sh" 'the result first in a' || miss+=" [매 턴 안내]"
 has "$H/on-user-prompt.sh" 'reads on a phone' || miss+=" [매 턴 안내의 이유 문장]"
 has "$T" 'the result first in a short lead' || miss+=" [프로젝트 틀]"
-has "$P/help.md" 'the result lines under it, no bullet' || miss+=" [도움말 답 모양 절]"
-has "$P/help/full.md" 'bold topic + result lines' || miss+=" [도움말 전체 규약]"
+has "$C/writing.md" 'the result lines under it, no bullet' || miss+=" [글 모양 계약 11조 — 답의 자리]"
 has "$C/finish-report.md" '결론 줄 없이 불릿만' || miss+=" [끝 보고 규칙]"
-[[ -z "$miss" ]] && ok "T9 새 답 모양 문구가 여덟 자리에 있음" || bad "T9 새 문구 빠짐:$miss"
-# 15개 규약(0.97.0 ask-mode 더함)의 글 모양 절은 글자까지 같다 — 한 곳만 고치면 두 가지 지시가 생긴다.
+[[ -z "$miss" ]] && ok "T9 새 답 모양 문구가 일곱 자리에 있음" || bad "T9 새 문구 빠짐:$miss"
+# 규약들(0.97.0 ask-mode · 그 뒤 install 더함)의 글 모양 절은 글자까지 같다 — 한 곳만 고치면 두 가지 지시가 생긴다.
 kinds="$(for f in "$P"/*.md; do awk '/^## Plain language first/{f=1;next} f&&/^## /{exit} f' "$f" | cksum; done | sort -u | wc -l | tr -d " ")"
 with="$( { grep -lF -- 'the result first in a short lead without a bullet' "$P"/*.md 2>/dev/null || true; } | wc -l | tr -d " ")"
-[[ "$with" == 17 && "$kinds" -le 2 ]] && ok "T9 17개 규약의 글 모양 절이 같은 글자" || bad "T9 글 모양 절: 새 문구 ${with}곳 · 서로 다른 본문 ${kinds}종"
+[[ "$with" == 18 && "$kinds" -le 2 ]] && ok "T9 18개 규약의 글 모양 절이 같은 글자" || bad "T9 글 모양 절: 새 문구 ${with}곳 · 서로 다른 본문 ${kinds}종"
 # 불릿 문장 기준 숫자는 lib/writing.sh 한 곳 — 문구에는 이유만 적는다.
 num="$( { grep -nE 'bullet[^.;]*[0-9]+ sentences|불릿[^.]*[0-9]+ ?문장' "$H/on-user-prompt.sh" "$P"/*.md "$C/writing.md" 2>/dev/null || true; } | { grep -vE '1[~–]2|_scv_first' || true; } | wc -l | tr -d " ")"
 # shellcheck source=../scripts/lib/writing.sh
@@ -109,7 +110,7 @@ miss=""
 line="$(bash -c 'source "$1"; scv_choice_line PickTool' _ "$CORE/scripts/lib/choices.sh")"
 [[ "$line" == *"Box asks refused, text flagged"* ]] || miss+=" [선택 안내 줄]"
 has "$CORE/scripts/lib/step-report.sh" '이 턴이 그 계획의 단계를 다룰 때' || miss+=" [단계 안내 줄]"
-has "$CORE/scripts/lib/force-help.sh" '사용자가 SCV 액션을 직접 친 턴은 그 액션이 이 호출을 대신한다' || miss+=" [도움말 지시]"
+# ('도움말 먼저' 지시 블록의 문장은 그 블록과 함께 없어졌다 — 계획 20261130-wookiya1364-help-rewrite-only.)
 has "$C/finish-report.md" '읽었다고 밝히면 통과를 말해도 된다' || miss+=" [끝 보고 6]"
 has "$C/finish-report.md" '세 줄을 상자에 다시 풀어 쓰지' || miss+=" [마무리 상자]"
 has "$C/finish-report.md" '사용자의 지시를 따른다' || miss+=" [전역 지시]"
