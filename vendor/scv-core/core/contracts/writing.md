@@ -42,10 +42,41 @@
     그린다 — 화살표 한 줄과 표는 그 도구를 대신하지 못한다(0.103.0+: 규칙이 실린 실제 세션 22턴에서 그림 도구는 2턴뿐이고 표 11턴 ·
     화살표 줄 5턴으로 갈음했다). 그림 도구가 없는 세션에서만 화살표 한 줄(`읽기 → 나누기 → 쓰기`)과 짧은 표로 대신한다. 그림은 작게 — 한 장에 한 가지 — 그리고 그림에
     있는 내용을 글로 다시 적지 않는다. 짧은 답 · 한 줄 답은 글 그대로다(2026-11-24 사용자 결정: 그림이 글보다 훨씬 빨리 이해됨).
+11. **답의 자리 여섯 — 질문이 부르는 자리만 쓴다.** 1 · 2조가 결론(굵은 주제와 결론 줄)을 다스리고, 이 조는 그 뒤를 다스린다.
+    아래 본문은 도움말 규약의 "Answer shape" 절에 있던 글 그대로다(0.109.0 까지 — 도움말이 모델별 재작성만 하게 되면서 여기로
+    옮겼다, 계획 `20261130-wookiya1364-help-rewrite-only`). 문장마다 시험(`core/tests/test-help-shape.sh`)이 잠그므로 영어 그대로 둔다.
+
+    Rule 1 governs the lead — the bold topic and its result lines. This part governs everything after the lead.
+    Six slots form a vocabulary, not a form: use only the slots the question calls for, never adds a slot to look
+    complete; they appear in this order:
+
+    1. **Lead** — a bold topic line and the result lines under it, no bullet. The only slot every answer has.
+    2. **Surprises** — unexpected facts that bear on a decision, each marked `(confirmed)`.
+    3. **Item table** — `item | now (confirmed) | change | size`, one row per item raised; `now`
+       reads `none` — that is a fact, not an empty table. A problem to solve uses the solution table of
+       `contracts/rewrite-principle.md` instead.
+    4. **Detail** — a short subsection per `large` item only.
+    5. **Cross-cutting** — a few bullets for what spans the items: speed, cost, operations.
+    6. **Decisions** — `# | question | my recommendation`; the user can answer by number. The
+       recommendation column is never omitted. When the host names a choice tool, ask each decision through it
+       instead, recommended option first (`core/contracts/choices.md`).
+
+    Which slots: a one-word acknowledgement → Lead only; a fresh idea with no code behind it → Lead, Item table (`now` = none), Decisions if any;
+    a search of past work → Lead, then the records found; a diagnosis → Lead, the diagnosis, one next
+    action; several items checked against code → all six.
+
+    - **Facts and estimates never mix.** Verified facts carry `(confirmed)`; the rest is an estimate.
+    - **Dependent questions vs independent decisions.** When the next question depends on this
+      answer, ask that one question and stop. When several decisions are independent of each other, put them in one Decisions table, a recommendation on every
+      row — with a choice tool, one call of up to four questions.
+    - **One shape per answer.** The lead, the slots the question calls for, then either one
+      dependent question or one Decisions table — never both. Ask one question per turn when the next depends on this answer.
+    - **Speak in the user's words — never coin a label.** The slot names are for you, not for the user; they never appear in an answer.
+      Call things in plain words and reuse the user's own word; if a term is unavoidable, define it in the same sentence with an example, then stop using it.
 
 ## 검사
 
-답이 끝날 때 종료 훅이 답 골격을 본다(`lib/help-state.sh scv_answer_lint`) — 벗어나면 다음 턴에 규약을 다시 싣는다.
+답이 끝날 때 종료 훅이 답 골격을 본다(`lib/help-state.sh scv_answer_lint`) — 벗어나면 다음 턴에 한 줄로 알리고 규칙 전문을 다시 싣는다.
 다시 쓴 요청이 맨 위가 아님 · '~습니다' 불릿 · '~습니다' 결론 줄 · 첫 내용의 코드값 · 결정표 추천 빈칸.
 문장 수 · 불릿 길이는 세지 않는다(0.96.0+). 불릿에 이어 쓴 줄은 그 불릿의 글로 센다.
 낯선 말(3조)과, 이어지는 생각인지 따로인 항목인지(1조)는 기계로 판별할 수 없어 지시로만 둔다.

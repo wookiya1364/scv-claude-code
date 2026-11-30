@@ -63,7 +63,7 @@ flowchart LR
 
 | 액션 | 하는 일 | 소유 |
 |---|---|---|
-| `action:help` | 프로젝트 진단 · 아이디어 다듬기 · 지난 작업 찾기 | Core |
+| `action:help` | 요청을 답하는 모델에 맞게 다시 쓰기 · 짧은 안내 | Core |
 | `action:status` | 진행 중인 것: raw 변경, 계획, 에픽, 핸드오프 | Core |
 | `action:promote` | 자료 → 계획 폴더(`PLAN.md` + `TESTS.md` + 그림) | Core |
 | `action:work` | 구현 · 테스트 실행 · 보관 · 증적 붙은 PR | Core |
@@ -86,6 +86,7 @@ flowchart LR
 | `action:catalog-source` | 코드 주석 없이 순수 함수 사전이 원본 | Core |
 | `action:gear` | 기어 실행 · 만들기 — `scv/gears/` 의 재사용 작업 단위 | Core |
 | `action:words` | 낱말 사전 — 피할 말과 그 활용을 정한 말로 바꿔 말하기 | Core |
+| `action:install` | 첫 설치 — 프로젝트 파일 · 설정 · 언어 · 도구 점검 | Core |
 
 ### 루프
 
@@ -95,7 +96,7 @@ flowchart LR
 ```mermaid
 %%{init: {'theme':'base', 'themeVariables': {'primaryColor':'#1e1e1e','primaryTextColor':'#fff','primaryBorderColor':'#9096a8','lineColor':'#e7e9f0','secondaryColor':'#2d2d2d','tertiaryColor':'#1e1e1e','background':'#171922','edgeLabelBackground':'#171922'}}}%%
 flowchart LR
-  Talk["대화<br>(그냥 말하기 — 매 턴 help 로)"]
+  Talk["대화<br>(그냥 말하기 — 매 턴 다시 쓰고 기록)"]
   Promote["계획 + 테스트<br>action:promote"]
   Work["구현 + 테스트 실행<br>action:work"]
   Archive["scv/archive/"]
@@ -111,18 +112,18 @@ flowchart LR
 
 ### 매 턴
 
-명령만이 입구가 아닙니다. 매 턴 훅이 일반 대화를 help 액션으로
-라우팅하고(`SCV_ALWAYS_ON`, 기본 켬) 짧은 프로젝트 진단을 함께 실어, 모델이
-상태를 다시 묻지 않고 실제 상태에서 출발하게 합니다. help 규약 전체는 세션당
-한 번 읽습니다. 훅은 그 규약의 지문을 기억해 두었다가, 기록된 턴에서 지문이
-사라지거나 답이 답 모양을 벗어나면 규약을 다시 싣습니다(`SCV_HELP_LOAD_ONCE`,
-`SCV_HELP_RELOAD_EVERY`).
+명령만이 입구가 아닙니다. 매 턴 훅이 일반 대화를 준비시킵니다(`SCV_ALWAYS_ON`,
+기본 켬): 모델에게 요청을 다시 써 등록하게 하고 짧은 프로젝트 진단을 함께 실어,
+모델이 상태를 다시 묻지 않고 실제 상태에서 출발하게 합니다. 그 등록이 턴의 준비
+전부입니다 — help 액션은 매 턴 불리지 않고(직접 칠 때 요청을 다시 써 줍니다),
+대화 기록은 턴 끝 훅이 씁니다. 규칙 글은 맥락마다 한 번 싣고, 답이 답 모양을
+벗어나면 다시 싣습니다.
 
 - **쉬운 말** — 답은 굵은 주제 줄 다음 결과가 먼저 오는 짧은 불릿으로 쓰고, 코드 값은
   물어볼 때만 보입니다(`SCV_PLAIN_LANGUAGE`).
   종료 훅이 답의 모양을 검사합니다(`SCV_ANSWER_LINT`).
 - **모델별 프롬프팅** — 래퍼가 어떤 모델의 공식 프롬프팅 가이드(원문 그대로의
-  오프라인 사본)를 싣고 있으면, help 는 컨텍스트마다 한 번 그 원문을 읽고 요청을
+  오프라인 사본)를 싣고 있으면, 모델은 컨텍스트마다 한 번 그 원문을 읽고 요청을
   그 모델에 가장 알맞은 프롬프트로 다시 씁니다 — 다시 쓰는 법은 그 가이드만
   정합니다(자기 가이드가 없는 모델은 공통 가이드를 읽습니다). 매 턴 다시 쓴 요청과
   그 턴의 범위를 등록합니다. 이번 턴이 등록되기 전의 파일 쓰기는 거절되고,
@@ -176,9 +177,9 @@ flowchart LR
   것이 없습니다(`SCV_GRAPH`). Graft 는 선택입니다. 설치돼 있으면 계획 · 구현
   머리말에 관련 코드 후보와 변경 영향 범위가 붙고(`SCV_GRAFT`), SCV 가 직접
   설치하지는 않습니다.
-- **지난 작업 찾기** — help 의 회상 모드는 제목만이 아니라 계획 본문, 테스트,
-  결정 로그, 대화까지 훑습니다
-  ([`archive-search`](core/protocols/help/archive-search.md)).
+- **지난 작업 찾기** — 모델이 보관된 계획(`scv/archive/`)과 진행 중인 계획,
+  결정 로그를 직접 봅니다. 맥락마다 한 번 싣는 규칙 글이 그렇게 시킵니다.
+  찾기 명령은 없습니다.
 - **결정** — `scv/DECISIONS.md`는 덧붙이기만 하는 기록이며, 계획 승인 · 보관 ·
   폐기 때와 도중에 얻은 교훈을 적습니다.
 - **과정 계기판** — `core/scripts/metrics.sh`는 프로젝트의 기록(보관 색인,

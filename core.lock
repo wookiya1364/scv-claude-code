@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "core_version": "0.109.0",
+  "core_version": "0.110.0",
   "core_api": 1,
   "template_version": "2.3.0",
   "source_repository": "https://github.com/wookiya1364/scv-core",
-  "source_commit": "faceac93b4970163e88f8e36dd9a0b21e256d02f",
-  "source_manifest_sha256": "b9c4a786b98aef14c51fa1e1f78f8ec7823333110fc68e9bc75c2b711ad5ba7c",
-  "source_payload_sha256": "6c4a5827666bb96450f23c4ff070dff40dc767d199455edd6e0582221df2ae25",
-  "manifest_sha256": "db3024559ef855392159a29317393506f519ae41415edab131be7286833a58ff",
-  "payload_sha256": "14f410c8db1fb98b3ed8999cd849e60a67ec0685d540fe93679cf0d79b38fad1",
-  "artifact_sha256": "d1d208fd93beeb4f8eca275bc5eff8504d65bfbef89c9a9348dc428416fc896f",
-  "vendored_at": "2026-11-30T16:09:02+09:00"
+  "source_commit": "860860dc8e6abd0d2b73f681cbbf5bfa1aafa68c",
+  "source_manifest_sha256": "90b5436b94a1ef810437a22cc4c89644e0bb5b213bfa5dcfec952c83c5b93a8f",
+  "source_payload_sha256": "1942195276625cffa052b07ba04bcb06c0a53e9a3ca422cd3c3c2b41211ec7e3",
+  "manifest_sha256": "be53569dc4b5530479d3025d051382a07773b523d64356d0c7ec9bda8339d8e5",
+  "payload_sha256": "e638b096991ad95ad3c16963adc5e3cd01d7bd4cee0f6fea51c8f62df14f573e",
+  "artifact_sha256": "93db085f2f6c1dc5b3601d9eac87b260f076fc41c91238d438b26d1d845ffb8a",
+  "vendored_at": "2026-12-01T00:20:28+09:00"
 }

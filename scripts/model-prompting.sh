@@ -3,13 +3,15 @@ declare -F settings_preload >/dev/null 2>&1 && { settings_preload 2>/dev/null ||
 #!/usr/bin/env bash
 # model-prompting.sh — 모델별 프롬프팅의 효과부. 읽기·쓰기는 여기서만, 판단은 lib/model-prompting.sh.
 #
-#   model-prompting.sh guide --model <id>   help 가 부른다: 이 모델의 가이드 원문을 읽어야 하나 → GUIDE 줄들
-#   model-prompting.sh mark  --model <id>   모델이 원문을 읽은 뒤: 이 컨텍스트(지금 규약 지문)에서 이 모델을 읽음으로 기록
+#   model-prompting.sh guide --model <id>   도움말 스크립트가 부른다: 이 모델의 가이드 원문을 읽어야 하나 → GUIDE 줄들
+#   model-prompting.sh mark  --model <id>   모델이 원문을 읽은 뒤: 이 컨텍스트(지금 맥락 지문 — 없으면 새로 만든다)에서 이 모델을 읽음으로 기록
 #   model-prompting.sh status [--model <id>] 사람이 본다: 가이드 폴더 · 색인 행 수 · 읽음 기록 · (모델이 있으면) 결정
-#   model-prompting.sh prompt              (v0.61.0+) 매 턴 훅이 부른다: 이 컨텍스트에서 아직 원문을 안 읽었으면, help 가
-#                                            마지막으로 본 모델의 원문 경로 · 표시 명령 블록을 낸다(아니면 아무것도)
+#   model-prompting.sh prompt              (v0.61.0+) 매 턴 훅이 부른다: 이 컨텍스트에서 아직 원문을 안 읽었으면, 마지막으로
+#                                            본 모델(등록 · 도움말이 받은 id)의 원문 경로 · 표시 명령 블록을 낸다(아니면 아무것도)
 #   model-prompting.sh checklist --model <id> (0.88.0+) 요구 항목 표는 없다 — 옛 호출이 깨지지 않게 등록 모양만 알린다
 #   model-prompting.sh register --model <id> < 제출  (v0.62.0+) 이번 턴 비교 결과를 등록 — 항목이 모두 채워졌을 때만.
+#                                            이 모델의 가이드 원문을 이 컨텍스트에서 아직 읽지 않았으면 등록 줄 뒤에 GUIDE 줄을 낸다
+#                                            (도움말을 부르지 않는 턴에서 원문 경로를 받는 길 — 계획 20261130-wookiya1364-help-rewrite-only)
 #                                            (v0.63.0+) 출력의 REWRITE 끝에 SCV 원칙 표식, 그 아래 PRINCIPLE: 전문 —
 #                                            contracts/rewrite-principle.md 의 SCV_LANG 구역, 설정 SCV_REWRITE_PRINCIPLE(on|off)
 #                                            (2026-10-08+) 전문 아래 해로운 변경 줄 하나 — 이번 실행의 확인 통로(choice-gate.sh
@@ -32,7 +34,7 @@ declare -F settings_preload >/dev/null 2>&1 && { settings_preload 2>/dev/null ||
 #   둔다. --session <id> 를 받으면 그 세션(빈 값이면 공용 자리 — 이 기능 전과 같다), 안 받으면 이번 턴 표가 가장 새로운 세션
 #   (모델이 직접 부르는 명령 · 세션 id 를 안 주는 호스트). 하위 세션(팀원 · 하위 에이전트)은 사람 메시지를 받지 않아 표가 없다.
 #
-# 입력: 호스트 프로필 SCV_PROMPTING_GUIDES (래퍼가 준다), 그 폴더의 INDEX.tsv, help 표식의 규약 지문(nonce),
+# 입력: 호스트 프로필 SCV_PROMPTING_GUIDES (래퍼가 준다), 그 폴더의 INDEX.tsv, 세션 상태 표식의 맥락 지문(nonce),
 #       ${SCV_JOURNAL_DIR:-scv/journal}/.help-guide (읽음 기록), .help-guide-turn (이번 턴 기록 — guide 가 쓰고 stop 이 지운다), 설정 SCV_MODEL_PROMPTING(on|off) ·
 #       SCV_MODEL_PROMPTING_MAX_AGE_DAYS(기본 90), 오늘 날짜(SCV_TODAY 로 덮어쓸 수 있다 — 검사용).
 # 어떤 실패도 exit 0 — 무엇이 없든 "GUIDE: none" 으로 떨어진다(이 기능이 없던 때와 같은 답).
@@ -54,7 +56,7 @@ source "$SCRIPT_DIR/lib/words.sh" 2>/dev/null || true       # 낱말 알림 줄�
 
 JOURNAL_DIR="${SCV_JOURNAL_DIR:-scv/journal}"
 READ_FILE="$JOURNAL_DIR/.help-guide"
-LAST_FILE="$JOURNAL_DIR/.help-guide-last"     # v0.61.0+: help 가 마지막으로 본 모델 — 컨텍스트에 묶이지 않아 초기화가 지우지 않는다
+LAST_FILE="$JOURNAL_DIR/.help-guide-last"     # v0.61.0+: 마지막으로 본 모델(등록 · 도움말이 받은 id) — 컨텍스트에 묶이지 않아 초기화가 지우지 않는다
 STATE_FILE="$JOURNAL_DIR/.help-state"
 TURNS_DIR="$JOURNAL_DIR/.help-turns"          # v0.65.0+: 세션별 턴 상태 폴더들
 
@@ -138,7 +140,7 @@ _any_human() {  # 사람 메시지 표시가 있는 세션 폴더가 하나라�
 #     본다 — 그 세션 자리가 이미 있을 때만(한 저장소에 사람 세션이 여럿이어도 자기 자리로 간다). 판별 · 표시 같은 명령은 자리를 고르지 않는다.
 SKEY=""
 # 0.88.0+: SCV 원칙 싣기 — 매 턴 훅(prompt)이 부른다. 다시 쓴 요청 끝의 표식과 등록 출력의 전문을 여기로 옮겼다: 원칙은 답(output)에
-# 대한 규칙이라 답 모양 안내와 같은 자리에 싣는다. 같은 규약 지문 안에서는 처음 한 번 전문, 그 뒤는 한 줄(지문이 비면 전문).
+# 대한 규칙이라 답 모양 안내와 같은 자리에 싣는다. 같은 맥락 안에서는 처음 한 번 전문, 그 뒤는 한 줄.
 _harm_channel() {  # → choice | text | none. 읽기(호스트 프로필 · 환경)는 choice-gate.sh 가, 판단은 순수 함수가 한다.
   local t="" u=0
   if [[ -f "$SCRIPT_DIR/choice-gate.sh" ]]; then
@@ -163,10 +165,9 @@ _principle_block() {
   [[ -n "$psec" ]] || return 0
   [[ -n "$TDIR" && -d "$TDIR" ]] && pf="$TDIR/.principle-seen"
   [[ -n "$pf" && -f "$pf" && ! -L "$pf" ]] && pseen="$(_first_line "$pf")"
-  # 0.104.0+ — 판단 근거는 규약 지문이 아니라 '이 맥락에 원칙 전문을 실었다'는 표시다(규칙 글의 0.97.1 과 같은 길, 계획
-  # principle-once-context). 지문은 종료 검사가 규약을 다시 읽게 할 때마다 바뀌어, 실제 긴 세션에서 원칙 전문이 한 줄 턴
-  # 108개 중 105개에 실렸다. 표시는 세션 시작 훅의 초기화(요약 · 비움 · 재개)만 지운다. 직전 답에 원칙 경고가 남았으면 전문.
-  # 끄면(SCV_RULES_ONCE=off) 이 일 전의 지문 비교 그대로다.
+  # 0.104.0+ — 판단 근거는 지문이 아니라 '이 맥락에 원칙 전문을 실었다'는 표시다(규칙 글의 0.97.1 과 같은 길, 계획
+  # principle-once-context). 표시는 세션 시작 훅의 초기화(요약 · 비움 · 재개)만 지운다. 직전 답에 원칙 경고가 남았으면 전문.
+  # 끄면(SCV_RULES_ONCE=off) 맥락 지문과 견준다 — 지문은 가이드 읽음 표시 때 생기고 세션 전환 · 요약 · 비움 · 재개 때 비워진다.
   if [[ "$(scv_mp_switch "$(_setting SCV_RULES_ONCE)")" == "on" ]]; then
     for pw in "$WARN_FILE" "$JOURNAL_DIR/.help-warn"; do
       [[ -s "$pw" && ! -L "$pw" ]] || continue
@@ -179,7 +180,7 @@ _principle_block() {
     [[ -n "$pf" && ! -L "$pf" ]] && printf 'ctx\n' > "$pf" 2>/dev/null
   else
     if [[ "$(scv_mp_principle_show "$pseen" "$NONCE")" == "short" ]]; then
-      echo "PRINCIPLE: (이 세션에 이미 실음 — 규칙 그대로, 규약을 다시 읽을 때 전문을 다시 싣는다)"
+      echo "PRINCIPLE: (이 세션에 이미 실음 — 규칙 그대로, 대화가 요약 · 재개되면 전문을 다시 싣는다)"
       return 0
     fi
     [[ -n "$pf" && -n "$NONCE" && ! -L "$pf" ]] && printf '%s\n' "$NONCE" > "$pf" 2>/dev/null
@@ -220,7 +221,6 @@ WARN_FILE="$TDIR/.help-warn"           # 다음 턴 경고(매 턴 훅이 싣고
 ANS_FILE="$TDIR/.help-answered"        # v0.65.0+: 선택 창 답 — "<표>\x1f<그때 마지막 등록의 차례>"
 HUMAN_FILE="$TDIR/.help-human"         # v0.65.0+: 이 세션이 사람 메시지를 받았다(하위 세션에는 없다)
 TRANS_FILE="$TDIR/.help-transcript"    # v0.65.0+: 이 세션의 대화 기록 경로(가이드 다시 읽기 판단)
-HELPED_FILE="$TDIR/.help-called"     # 0.80.0+: 이번 턴에 help(또는 SCV 액션)를 부른 턴 표 — 도구 앞 검사가 본다
 EFFORT_ARG_FILE="$TDIR/.effort-arg"      # 0.89.0+: 도움말이 받은 이 세션의 effort 값(호스트가 값을 주지 않을 때만 쓴다)
 EFFORT_PEND_FILE="$TDIR/.effort-pending"   # 0.89.2+: 이번 턴에 줄을 실은 조건 "<조건>\x1f<턴 표>" — 턴 끝 · 선택 창 답에서 물었는지 본다
 EFFORT_ASKED_FILE="$JOURNAL_DIR/.effort-asked"  # 0.89.0+: 물은 조건들 "모델|지금 값|권장 값"(한 줄에 하나) — 프로젝트에서 같은 조건은 다시 묻지 않는다(새 세션도)
@@ -275,7 +275,7 @@ if [[ -n "$GUIDES_DIR" && -f "$GUIDES_DIR/INDEX.tsv" && ! -L "$GUIDES_DIR/INDEX.
   INDEX_FILE="$GUIDES_DIR/INDEX.tsv"
   INDEX="$(head -c 65536 "$INDEX_FILE" 2>/dev/null)"
 fi
-# 지금 규약 지문 — help 표식의 여섯째 필드. 컨텍스트가 바뀌면 비워진다(lib 머리말 참조).
+# 지금 맥락 지문 — 세션 상태 표식의 nonce 필드. 컨텍스트가 바뀌면 비워진다(lib/help-state.sh 머리말 참조).
 _ST="$(scv_hstate_parse "$(_first_line "$STATE_FILE")")"
 NONCE="$(scv_hstate_nonce "$_ST")"; STATE_SESSION="${_ST%%$'\x1f'*}"
 RECORD="$(scv_mp_read_parse "$(_first_line "$READ_FILE")")"
@@ -356,74 +356,91 @@ _on() {  # 0.88.0+ — 다시 쓰기 · 등록 장치가 켜졌나: 스위치가
 _token_new() { local n; n="$(head -c 4 /dev/urandom 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')"; [[ "$n" =~ ^[0-9a-f]{8}$ ]] || n="$(printf '%04x%04x' "$RANDOM" "$RANDOM")"; printf '%s' "$n"; }
 _last_model() { local m; m="$(_first_line "$LAST_FILE")"; m="${m//[[:space:]]/}"; [[ "$m" == "none" ]] && m=""; printf '%s' "$m"; }
 
+# 가이드 판단 — 이 모델의 원문을 읽어야 하나(load · loaded · none). 도움말 스크립트(guide)와 등록(register)이 같이 쓴다.
+#   guide    : GUIDE 줄을 모두 내고, 종료 훅이 결과로 판정할 이번 턴 기록(.help-guide-turn)을 쓴다.
+#   register : 원문을 읽어야 할 때(load)만 같은 줄을 낸다 — 그 밖에는 등록 출력이 그대로다. 이번 턴 기록은 건드리지 않는다
+#              (읽지 않은 채 턴이 끝나면 다음 턴의 매 턴 훅이 같은 안내를 다시 싣는다).
+# 두 길 모두 마지막으로 본 모델(.help-guide-last)을 적는다 — 새 컨텍스트의 첫 턴에 매 턴 훅이 그 원문 경로를 싣는다.
+# @effect _guide_run
+# 이유: 가이드 폴더 · 읽음 기록 · 대화 기록을 읽고, 마지막으로 본 모델 · 이번 턴 기록 · effort 값 파일을 쓴다
+_guide_run() {
+  local mode="${1:-guide}" KEY="$KEY" MDATE="$MDATE" MISSING MPATH CPATH COMMON_ONLY RID HAVE DEC AGE REFRESH _h _r _e _tdec _detail _all _cmd _tl
+  # 0.89.0+ — 받은 effort 값(모델이 --effort 로 넘긴 것)을 이 세션 자리에 적어 둔다(값 낱말일 때만). 출력은 바뀌지 않는다.
+  if [[ -n "$EFFORT_ARG" ]]; then _e="$(scv_mp_effort_word "$EFFORT_ARG")"; [[ -n "$_e" ]] && _put "$EFFORT_ARG_FILE" "$_e"; fi
+  if [[ -z "$INDEX_FILE" && -z "${SCV_PROMPTING_GUIDES:-}" && -z "$ID" ]]; then
+    if [[ "$mode" == guide ]]; then echo "GUIDE: none"; fi
+    return 0
+  fi
+  MISSING=""
+  MPATH=""; CPATH=""
+  if [[ -n "$ROW" && -z "$MFILE" ]]; then
+    MISSING="${MFILE_RAW:-?} (not a plain file name)"   # 폴더 밖을 가리키는 색인 값은 읽히지 않는다
+  elif [[ -n "$MFILE" ]]; then
+    MPATH="$GUIDES_DIR/$MFILE"
+    [[ -f "$MPATH" && ! -L "$MPATH" ]] || MISSING="$MFILE"
+  fi
+  if [[ -n "$CFILE" && -z "$MISSING" ]]; then
+    CPATH="$GUIDES_DIR/$CFILE"
+    [[ -f "$CPATH" && ! -L "$CPATH" ]] || CPATH=""   # 공통 원문이 없으면 모델 원문만
+  fi
+  # v0.83.0+: 원문 옆에 발췌본(excerpt-<원문>)이 평범한 파일로 있으면 그것을 읽게 한다 — 원문이 있을 때만, 링크는 무시.
+  if [[ -n "$MPATH" && -z "$MISSING" ]]; then
+    _h=0; [[ -f "$GUIDES_DIR/excerpt-$MFILE" && ! -L "$GUIDES_DIR/excerpt-$MFILE" ]] && _h=1
+    MPATH="$GUIDES_DIR/$(scv_mp_read_name "$MFILE" "$_h")"
+  fi
+  if [[ -n "$CPATH" ]]; then
+    _h=0; [[ -f "$GUIDES_DIR/excerpt-$CFILE" && ! -L "$GUIDES_DIR/excerpt-$CFILE" ]] && _h=1
+    CPATH="$GUIDES_DIR/$(scv_mp_read_name "$CFILE" "$_h")"
+  fi
+  # 0.88.0+ — 색인에 이 모델의 행이 없어도 공통 원문이 있으면 그것만 읽게 한다(요구 항목 표가 없어져, 가이드 없는 모델이
+  # 다시 쓸 근거가 공통 원문뿐이다). 읽음 기록에는 "<id>@common" 으로 남긴다 — 나중에 이 모델의 행이 생기면 다시 읽게.
+  COMMON_ONLY=0; RID="$ID"
+  if [[ -z "$ROW" && "$SWITCH" == "on" && -n "$ID" && -n "$CPATH" ]]; then
+    COMMON_ONLY=1; RID="$ID@common"; KEY="$(scv_mp_common_key "$INDEX")"; MDATE="$CDATE"
+  fi
+  HAVE=0; [[ -n "$ROW" || "$COMMON_ONLY" == "1" ]] && HAVE=1
+  DEC="$(scv_mp_decision "$HAVE" "$RECORD" "$NONCE" "$RID")"
+  # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다: 마지막 압축 경계 뒤에 이 모델의 읽음 표시 명령이 있으면 loaded.
+  # 재접속 · 이어받기 · 턴 수 · 규약 다시 읽기(지문이 바뀜)만으로는 다시 읽게 하지 않는다. 기록을 못 읽으면 위 판단 그대로.
+  if [[ "$DEC" == "load" || "$DEC" == "loaded" ]]; then
+    _tdec="$(scv_mp_guide_decide "$(_guide_set "$(_first_line "$TRANS_FILE")")" "$ID")"
+    [[ -n "$_tdec" ]] && DEC="$_tdec"
+  fi
+  AGE="$(scv_mp_age_days "$MDATE" "$TODAY")"
+  REFRESH=""; _r="$(scv_mp_safe_name "$(scv_mp_meta "$INDEX" refresh)")"; [[ -n "$_r" ]] && REFRESH="$GUIDES_DIR/$_r"
+  if [[ "$mode" == guide || "$DEC" == "load" ]]; then scv_mp_guide_lines "$DEC" "$KEY" "$MPATH" "$CPATH" "$AGE" "$MAX_AGE" "$REFRESH" "$MISSING"; fi
+  # v0.60.0+: 읽음 표시 명령을 절대 경로 그대로 준다 — 모델이 경로를 짓다 빠뜨리지 않게. 이번 턴 기록은
+  # 종료 훅이 결과로 판정할 근거다(load · loaded 일 때만. none 이면 판정할 것이 없다).
+  # v0.60.1+: load 이면 턴 기록 둘째 줄부터 지금 낸 GUIDE_FILE · GUIDE_MARK_CMD 줄을 그대로 담는다 — 멈춤 훅은 다른 실행
+  # 위치(벤더 코어)에서 돌아 경로를 다시 계산하면 틀릴 수 있으니, 경고에는 help 가 실제로 낸 값을 싣는다.
+  _detail=""; _all=""
+  if [[ ( "$DEC" == "load" || "$DEC" == "loaded" ) && -z "$MISSING" && -n "$MPATH$CPATH" ]]; then
+    _cmd="$(printf 'GUIDE_MARK_CMD: bash "%s" mark --model "%s"' "$SCRIPT_DIR/model-prompting.sh" "$ID")"
+    _all=""; [[ -n "$MPATH" ]] && _all="GUIDE_FILE: $MPATH"
+    [[ -n "$CPATH" ]] && _all="${_all:+$_all$'\n'}GUIDE_FILE: $CPATH"
+    _all="$_all"$'\n'"$_cmd"
+    if [[ "$DEC" == "load" ]]; then printf '%s\n' "$_cmd"; _detail="$_all"; fi
+  fi
+  # v0.61.0+: 마지막으로 본 모델 — 새 컨텍스트의 첫 턴에 매 턴 훅이 싣는다(prompt). 가이드가 없는 모델이면 none.
+  if [[ -n "$_all" ]]; then
+    _put "$LAST_FILE" "$ID"$'\n'"$_all"
+  elif [[ -z "$ROW" && "$COMMON_ONLY" != "1" && -n "$ID" && "$SWITCH" == "on" ]]; then
+    _put "$LAST_FILE" "none"
+  fi
+  if [[ "$mode" != guide ]]; then return 0; fi
+  if [[ "$DEC" == "load" || "$DEC" == "loaded" ]] && [[ -z "$MISSING" ]]; then
+    _tl="$(printf '%s\x1f%s\x1f%s\x1f%s' "$NONCE" "$ID" "$DEC" "$KEY")"
+    [[ -n "$_detail" ]] && _tl="$_tl"$'\n'"$_detail"
+    _put "$TURN_FILE" "$_tl"
+  else
+    _drop "$TURN_FILE"
+  fi
+  return 0
+}
+
 case "$cmd" in
   guide)
-    # 0.89.0+ — 도움말이 받은 effort 값을 이 세션 자리에 적어 둔다(값 낱말일 때만). 출력은 바뀌지 않는다.
-    if [[ -n "$EFFORT_ARG" ]]; then _e="$(scv_mp_effort_word "$EFFORT_ARG")"; [[ -n "$_e" ]] && _put "$EFFORT_ARG_FILE" "$_e"; fi
-    [[ -n "$INDEX_FILE" || -n "${SCV_PROMPTING_GUIDES:-}" || -n "$ID" ]] || { echo "GUIDE: none"; exit 0; }
-    MISSING=""
-    MPATH=""; CPATH=""
-    if [[ -n "$ROW" && -z "$MFILE" ]]; then
-      MISSING="${MFILE_RAW:-?} (not a plain file name)"   # 폴더 밖을 가리키는 색인 값은 읽히지 않는다
-    elif [[ -n "$MFILE" ]]; then
-      MPATH="$GUIDES_DIR/$MFILE"
-      [[ -f "$MPATH" && ! -L "$MPATH" ]] || MISSING="$MFILE"
-    fi
-    if [[ -n "$CFILE" && -z "$MISSING" ]]; then
-      CPATH="$GUIDES_DIR/$CFILE"
-      [[ -f "$CPATH" && ! -L "$CPATH" ]] || CPATH=""   # 공통 원문이 없으면 모델 원문만
-    fi
-    # v0.83.0+: 원문 옆에 발췌본(excerpt-<원문>)이 평범한 파일로 있으면 그것을 읽게 한다 — 원문이 있을 때만, 링크는 무시.
-    if [[ -n "$MPATH" && -z "$MISSING" ]]; then
-      _h=0; [[ -f "$GUIDES_DIR/excerpt-$MFILE" && ! -L "$GUIDES_DIR/excerpt-$MFILE" ]] && _h=1
-      MPATH="$GUIDES_DIR/$(scv_mp_read_name "$MFILE" "$_h")"
-    fi
-    if [[ -n "$CPATH" ]]; then
-      _h=0; [[ -f "$GUIDES_DIR/excerpt-$CFILE" && ! -L "$GUIDES_DIR/excerpt-$CFILE" ]] && _h=1
-      CPATH="$GUIDES_DIR/$(scv_mp_read_name "$CFILE" "$_h")"
-    fi
-    # 0.88.0+ — 색인에 이 모델의 행이 없어도 공통 원문이 있으면 그것만 읽게 한다(요구 항목 표가 없어져, 가이드 없는 모델이
-    # 다시 쓸 근거가 공통 원문뿐이다). 읽음 기록에는 "<id>@common" 으로 남긴다 — 나중에 이 모델의 행이 생기면 다시 읽게.
-    COMMON_ONLY=0; RID="$ID"
-    if [[ -z "$ROW" && "$SWITCH" == "on" && -n "$ID" && -n "$CPATH" ]]; then
-      COMMON_ONLY=1; RID="$ID@common"; KEY="$(scv_mp_common_key "$INDEX")"; MDATE="$CDATE"
-    fi
-    HAVE=0; [[ -n "$ROW" || "$COMMON_ONLY" == "1" ]] && HAVE=1
-    DEC="$(scv_mp_decision "$HAVE" "$RECORD" "$NONCE" "$RID")"
-    # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다: 마지막 압축 경계 뒤에 이 모델의 읽음 표시 명령이 있으면 loaded.
-    # 재접속 · 이어받기 · 턴 수 · 규약 다시 읽기(지문이 바뀜)만으로는 다시 읽게 하지 않는다. 기록을 못 읽으면 위 판단 그대로.
-    if [[ "$DEC" == "load" || "$DEC" == "loaded" ]]; then
-      _tdec="$(scv_mp_guide_decide "$(_guide_set "$(_first_line "$TRANS_FILE")")" "$ID")"
-      [[ -n "$_tdec" ]] && DEC="$_tdec"
-    fi
-    AGE="$(scv_mp_age_days "$MDATE" "$TODAY")"
-    REFRESH=""; _r="$(scv_mp_safe_name "$(scv_mp_meta "$INDEX" refresh)")"; [[ -n "$_r" ]] && REFRESH="$GUIDES_DIR/$_r"
-    scv_mp_guide_lines "$DEC" "$KEY" "$MPATH" "$CPATH" "$AGE" "$MAX_AGE" "$REFRESH" "$MISSING"
-    # v0.60.0+: 읽음 표시 명령을 절대 경로 그대로 준다 — 모델이 경로를 짓다 빠뜨리지 않게. 이번 턴 기록은
-    # 종료 훅이 결과로 판정할 근거다(load · loaded 일 때만. none 이면 판정할 것이 없다).
-    # v0.60.1+: load 이면 턴 기록 둘째 줄부터 지금 낸 GUIDE_FILE · GUIDE_MARK_CMD 줄을 그대로 담는다 — 멈춤 훅은 다른 실행
-    # 위치(벤더 코어)에서 돌아 경로를 다시 계산하면 틀릴 수 있으니, 경고에는 help 가 실제로 낸 값을 싣는다.
-    _detail=""; _all=""
-    if [[ ( "$DEC" == "load" || "$DEC" == "loaded" ) && -z "$MISSING" && -n "$MPATH$CPATH" ]]; then
-      _cmd="$(printf 'GUIDE_MARK_CMD: bash "%s" mark --model "%s"' "$SCRIPT_DIR/model-prompting.sh" "$ID")"
-      _all=""; [[ -n "$MPATH" ]] && _all="GUIDE_FILE: $MPATH"
-      [[ -n "$CPATH" ]] && _all="${_all:+$_all$'\n'}GUIDE_FILE: $CPATH"
-      _all="$_all"$'\n'"$_cmd"
-      if [[ "$DEC" == "load" ]]; then printf '%s\n' "$_cmd"; _detail="$_all"; fi
-    fi
-    # v0.61.0+: 마지막으로 본 모델 — 새 컨텍스트의 첫 턴에 매 턴 훅이 싣는다(prompt). 가이드가 없는 모델이면 none.
-    if [[ -n "$_all" ]]; then
-      _put "$LAST_FILE" "$ID"$'\n'"$_all"
-    elif [[ -z "$ROW" && "$COMMON_ONLY" != "1" && -n "$ID" && "$SWITCH" == "on" ]]; then
-      _put "$LAST_FILE" "none"
-    fi
-    if [[ "$DEC" == "load" || "$DEC" == "loaded" ]] && [[ -z "$MISSING" ]]; then
-      _tl="$(printf '%s\x1f%s\x1f%s\x1f%s' "$NONCE" "$ID" "$DEC" "$KEY")"
-      [[ -n "$_detail" ]] && _tl="$_tl"$'\n'"$_detail"
-      _put "$TURN_FILE" "$_tl"
-    else
-      _drop "$TURN_FILE"
-    fi
+    _guide_run guide
     ;;
   mark)
     # 색인에 있는 모델만 기록한다 — 모르는 모델을 "읽음" 으로 적으면 나중에 색인이 생겨도 load 가 안 뜬다.
@@ -433,6 +450,11 @@ case "$cmd" in
     fi
     [[ -n "$ROW" ]] || { echo "GUIDE_MARK: skipped (no guide for this model)"; exit 0; }
     mkdir -p "$JOURNAL_DIR" 2>/dev/null || exit 0
+    # 맥락 지문이 아직 없으면(새 세션 · 요약 · 비움 · 재개 뒤의 첫 읽음 표시) 여기서 만든다 — 0.109.0 까지는 도움말 규약을 읽었다는
+    # 표시가 만들었다. 못 만들면 빈 지문으로 적힌다: 빈 지문은 증거가 아니라서 다음에 다시 읽게 된다(안전한 쪽).
+    if [[ -z "$NONCE" && -f "$SCRIPT_DIR/help-state.sh" ]]; then
+      NONCE="$(bash "$SCRIPT_DIR/help-state.sh" ctx 2>/dev/null | head -n 1)"; [[ "$NONCE" =~ ^[0-9a-f]+$ ]] || NONCE=""
+    fi
     [[ -L "$READ_FILE" ]] && exit 0
     tmp="$(mktemp "$READ_FILE.XXXXXX" 2>/dev/null)" || exit 0
     printf '%s\x1f%s\n' "$NONCE" "$ID" > "$tmp" 2>/dev/null && mv -f "$tmp" "$READ_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null
@@ -492,15 +514,14 @@ case "$cmd" in
     fi
     # v0.62.0+: 매 턴(모든 메시지) 새 표를 쓰고 다시 쓰기 · 등록 블록을 싣는다 — 가이드 색인이 있는 호스트에서만.
     if (( _haslist )) && _lean; then
-      # 0.97.0+ 가벼운 루프(계획 lean-loop): help 를 부른 것으로 적고, 쓰기 거절(등록 전)을 풀 자리표시 등록을 둔다.
-      # 진짜 등록은 종료 훅이 답 맨 위 인용으로 한다 — 모델은 help · 등록 명령을 부르지 않는다.
-      _put "$HELPED_FILE" "$_tok"
+      # 0.97.0+ 가벼운 루프(계획 lean-loop): 쓰기 거절(등록 전)을 풀 자리표시 등록을 둔다.
+      # 진짜 등록은 종료 훅이 답 맨 위 인용으로 한다 — 모델은 등록 명령을 부르지 않는다.
       _put "$REG_FILE" "$(printf '%s\x1f%s\x1f%s' "$_tok" "$(scv_mp_normalize_id "${_lm%%$'\n'*}")" "$(_token_new)")"$'\n'"scope | - | (가벼운 루프 — 답 맨 위 인용으로 등록)"$'\n'"rewrite | - | (가벼운 루프 — 아직 인용 없음)"
-      echo "[SCV 가벼운 루프] help 를 부르거나 등록 명령을 돌리지 않는다 — 훅이 한다. 이 턴 요청을 이 모델의 프롬프팅 가이드대로 다시 써 답 첫 줄에 '> **다시 쓴 요청**: …'으로 보여라(종료 훅이 그 인용을 등록한다). 대화 기록도 훅이 남긴다."
+      echo "[SCV 가벼운 루프] 등록 명령을 돌리지 않는다 — 훅이 한다. 이 턴 요청을 이 모델의 프롬프팅 가이드대로 다시 써 답 첫 줄에 '> **다시 쓴 요청**: …'으로 보여라(종료 훅이 그 인용을 등록한다). 대화 기록도 훅이 남긴다."
     elif (( _haslist )); then
       scv_mp_turn_block "$SWITCH" "$_tok" "$_lm" "$SCRIPT_DIR/model-prompting.sh" "$SKEY"
     fi
-    scv_mp_first_turn_lines "$SWITCH" "$_read" "$_warned" "$_rec"
+    scv_mp_first_turn_lines "$SWITCH" "$_read" "$_warned" "$_rec" "$SCRIPT_DIR/model-prompting.sh" "$_haslist"
     (( _haslist )) && (( ! NO_PRINCIPLE )) && _principle_block   # 기어 턴은 출력을 버린다 — 실었다고 적지 않게 건너뛴다
     if (( _haslist )); then
       _etr="$TRANSCRIPT_ARG"; [[ -n "$_etr" ]] || _etr="$(_first_line "$TRANS_FILE")"
@@ -644,30 +665,12 @@ case "$cmd" in
     if [[ -z "$(scv_mp_scope_forbid "$(scv_mp_register_value "$_sub" scope)" 2>/dev/null)" && ( -z "$_na" || -z "$_vf" ) ]]; then
       echo "NOTE: a turn that changes files also registers 'not_asked | - | <work you were about to add that the request did not ask for, or 없음>' and 'verify | - | <the cheapest check · its expected time>' — add them next time."
     fi
+    # 이 모델의 가이드 원문을 이 컨텍스트에서 아직 읽지 않았으면 GUIDE 줄을 낸다(읽었으면 아무것도 더하지 않는다).
+    _guide_run register
     ;;
   kind)
     # v0.63.0+ — 스위치와 무관하게 판별만 한다. 입력은 표준 입력의 프롬프트(64KB 까지).
     scv_mp_prompt_kind "$(head -c 65536 2>/dev/null || true)" "${SCV_AUTO_PROMPT_TAGS:-}" "${SCV_AUTO_PROMPT_PREFIX:-}" "${SCV_AUTO_PROMPT_SUFFIX:-}"; echo
-    ;;
-  helped)
-    # 0.80.0+ — 이번 턴에 help(또는 사용자가 실은 SCV 액션)가 시작됐다(가드의 기록 단계가 부른다). 하위 에이전트는 적지 않는다.
-    [[ -z "$AGENT_ARG" ]] || exit 0
-    _tok="$(_first_line "$TOKEN_FILE")"; [[ -n "$_tok" ]] || exit 0
-    _put "$HELPED_FILE" "$_tok"
-    echo "HELPED: turn $_tok"
-    ;;
-  help-gate)
-    # 0.80.0+ — 도구 앞 검사: 사람이 쓴 턴에서 아직 help 를 부르지 않았으면 거절 이유를 낸다(아니면 아무것도 안 낸다).
-    # 하위 에이전트 · 매 턴 help 지시가 꺼진 프로젝트(SCV_ALWAYS_ON / SCV_FORCE_HELP off)는 판정하지 않는다.
-    [[ -z "$AGENT_ARG" ]] || exit 0
-    _hsw=on
-    [[ "$(scv_mp_switch "$(_setting SCV_ALWAYS_ON)")" == off || "$(scv_mp_switch "$(_setting SCV_FORCE_HELP)")" == off ]] && _hsw=off
-    _lean && _hsw=off   # 0.97.0+ 가벼운 루프 — help 표시는 매 턴 훅이 쓴다
-    _h=1; if (( SESSION_SET )) && [[ -n "$SKEY" && ! -f "$HUMAN_FILE" ]]; then _h=0; fi
-    _tok="$(_first_line "$TOKEN_FILE")"
-    [[ "$(scv_mp_help_needed "$_tok" "$(_first_line "$HELPED_FILE")" "$(_first_line "$AUTO_FILE")" "$_h" "$_hsw")" == 1 ]] || exit 0
-    _ref=""; declare -F scv_host_profile_load >/dev/null 2>&1 && { scv_host_profile_load 2>/dev/null; [[ -n "${SCV_ACTION_TEMPLATE:-}" ]] && _ref="$(scv_action_ref help)"; }
-    scv_mp_help_reason "$_ref"; echo
     ;;
   gate)
     _on || exit 0
@@ -758,10 +761,10 @@ case "$cmd" in
         # 막을 때의 사유는 호스트가 대화 기록에 남긴다.
       fi
     fi
-    # 이번 턴에 help 가 가이드를 내지 않았으면 원문 읽음 판정은 할 것이 없다.
+    # 이번 턴에 도움말 스크립트가 가이드를 내지 않았으면 원문 읽음 판정은 할 것이 없다.
     TURN="$(scv_mp_turn_parse "$(_first_line "$TURN_FILE")")"
     [[ -n "$TURN" ]] || { _drop "$TURN_FILE"; exit 0; }
-    DETAIL="$(head -c 4096 "$TURN_FILE" 2>/dev/null | tail -n +2)"   # v0.60.1+: help 가 낸 GUIDE_FILE · GUIDE_MARK_CMD 줄
+    DETAIL="$(head -c 4096 "$TURN_FILE" 2>/dev/null | tail -n +2)"   # v0.60.1+: 그 턴에 낸 GUIDE_FILE · GUIDE_MARK_CMD 줄
     IFS=$'\x1f' read -r _tn TMODEL TDEC TKEY <<< "$TURN"
     WAS_READ="$(scv_mp_was_read "$TURN" "$RECORD" "$NONCE")"
     # 다시 쓴 요청이 기록됐나: 가장 최근에 바뀐 대화 파일이 이번 턴 기록보다 나중(같은 초 포함)에 바뀌었을 때만

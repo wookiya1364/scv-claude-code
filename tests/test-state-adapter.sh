@@ -46,8 +46,10 @@ mkdir -p "$ARG_PROJECT"
 SENTINEL="$ARG_PROJECT/argument-was-executed"
 malicious_arg="two words 'single' \"double\" ; touch $SENTINEL ; \$(touch $SENTINEL)"
 argument_output=$(cd "$ARG_PROJECT" && "$HELP" "$malicious_arg")
-[[ "$argument_output" == *"ARG_CONVERSATION: $malicious_arg"* ]] ||
-  fail "help did not preserve the parsed argument as one value"
+# Since core 0.110.0 help never reads a free-form argument: it only means "a request came
+# with the call", and the helper prints the guide line of the answering model.
+[[ "$argument_output" == *"GUIDE:"* && "$argument_output" != *"$SENTINEL"* ]] ||
+  fail "help with a request must print its guide line and never echo the argument"
 [[ ! -e "$SENTINEL" ]] ||
   fail "help executed shell syntax embedded in its argument"
 pass "help keeps spaces, quotes, and shell syntax inert"

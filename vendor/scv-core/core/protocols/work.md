@@ -685,7 +685,7 @@ If the just-archived plan's `raw_sources` includes a path under `scv/conversatio
 
 <!-- SCV:GUIDANCE -->
 ```
-Ask: "This plan was started from a /scv:help conversation (`<filename>`). Archive that conversation too?"
+Ask: "This plan was started from a conversation (`<filename>`). Archive that conversation too?"
 
 [1] "Yes — move to scv/conversations/archive/"
     description: "The conversation file is moved to scv/conversations/archive/<filename>. /scv:help's 'unfinished' list won't show it anymore. Both directories are committed (v0.22.0+), so the move is visible to the whole team on the next commit."
@@ -699,7 +699,7 @@ Ask: "This plan was started from a /scv:help conversation (`<filename>`). Archiv
 
 **On [2]**: do nothing. Conversation stays active.
 
-If `raw_sources` has no `conversations/` path (the plan came from `scv/raw/` directly, not a `/scv:help` conversation), skip Step 9b.1 entirely.
+If `raw_sources` has no `conversations/` path (the plan came from `scv/raw/` directly, not a conversation), skip Step 9b.1 entirely.
 
 ### Step 9c — supersede propagation (new · adopts A's `supersedes` declaration)
 

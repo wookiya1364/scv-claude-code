@@ -184,7 +184,6 @@ with `wookiya1364/scv-mods`. `/scv:update` updates it together with SCV.
 | Old features silently break | Past plans' tests run again | `/scv:regression` |
 | Plans read as a wall of text | One numbered picture per plan | `/scv:deck` · `FEATURE_ARCHITECTURE.md` |
 | Unclear what a change will touch | Shows files that change together | `SCV_GRAPH` · `SCV_GRAFT` |
-| "Did we already try this?" | Searches past plans and talks | [archive search](vendor/scv-core/core/protocols/help/archive-search.md) |
 | The same helper gets rewritten | Checks the function catalog first | [pure-function catalog](vendor/scv-core/core/contracts/purity.md) |
 | No idea if the process works | Turns records into numbers | `metrics.sh` |
 
@@ -247,6 +246,7 @@ You never need this table — conversation routes for you. For explicit control:
 | `/scv:catalog-source` | No comments in code — the catalog is the source |
 | `/scv:gear` | Run or make gears — reusable work units in `scv/gears/` |
 | `/scv:words` | Word dictionary — say B instead of A, inflections included |
+| `/scv:install` | Set SCV up in this project in one run |
 
 ## Guardrails
 

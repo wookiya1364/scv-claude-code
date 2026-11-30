@@ -349,6 +349,21 @@ root_of() {
   git -C "$d" rev-parse --show-toplevel 2>/dev/null || true
 }
 
+# @effect rec_choice_keep
+# 이유: 선택 답 한 개(질문 · 답)를 이 턴의 턴 폴더에 한 줄("질문\x1f답")로 남긴다 — 턴 끝 훅이 대화 기록의 턴 블록에 싣고 지운다(turn-record.sh)
+# 계획에 적는 선택 답(choices)은 턴이 끝나기 전에 계획으로 옮겨지고 지워져, 대화 기록이 읽을 것이 남지 않는다 — 그래서 따로 남긴다.
+# 세션을 안 넘겨받았으면 가장 최근 턴의 폴더에 남긴다. 턴 폴더가 없거나 연결이면 남기지 않는다.
+rec_choice_keep() {
+  local d="$DIR" q="$Q" a="$A"
+  [[ -n "$q$a" ]] || return 0
+  [[ -n "$SID" || ! -s "$JDIR/.turn-latest" ]] || d="$(cat "$JDIR/.turn-latest" 2>/dev/null)"
+  [[ -n "$d" && -d "$d" && ! -L "$d/.help-rec-choices" ]] || return 0
+  [[ "$d" == "$JDIR" ]] || [[ ! -L "$JDIR/.help-turns" && ! -L "$d" ]] || return 0
+  q="${q//$'\n'/ }"; q="${q//$'\r'/ }"; q="${q//$'\x1f'/ }"
+  a="${a//$'\n'/ }"; a="${a//$'\r'/ }"; a="${a//$'\x1f'/ }"
+  printf '%s\x1f%s\n' "${q:0:400}" "${a:0:400}" >> "$d/.help-rec-choices" 2>/dev/null || true
+}
+
 TMPF="$(mktemp 2>/dev/null || echo /tmp/scv-tc.$$)"
 trap 'rm -f "$TMPF"' EXIT
 
@@ -641,6 +656,7 @@ case "$CMD" in
     ;;
 
   choice)
+    rec_choice_keep   # 대화 기록에 실을 이 턴의 선택 답 — 계획 기록 검사를 꺼 두어도 남긴다(계획 20261130-wookiya1364-help-rewrite-only)
     # 밖으로 나가는 톱니 앞의 확인 물음에 "실행"으로 답했으면 그 실행에 확인을 적는다 — 그 물음일 때만 띄운다.
     # 계획 기록 검사를 꺼 두어도 적는다(끄면 밖으로 나가는 톱니를 영영 못 돌리게 된다).
     [[ "$Q" != *"[기어 확인 "* ]] || bash "$SCRIPT_DIR/gear.sh" confirm --question "$Q" --answer "$A" >/dev/null 2>&1 || true

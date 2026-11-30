@@ -32,7 +32,7 @@ command -v jq >/dev/null 2>&1 || { echo "jq 없음 — 이 검사는 jq 가 필�
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/scv-lintsrc.XXXXXX")"; trap 'rm -rf "$WORK"' EXIT
 mkproj() { local p="$WORK/$1"; mkdir -p "$p/scv/raw" "$p/scv/conversations"; [[ -n "${2:-}" ]] && printf '%s\n' "$2" > "$p/scv/scv_settings.json"; echo "$p"; }
 hook() { ( cd "$1" && printf '{"prompt":"안녕","session_id":"%s"}' "$2" | CLAUDE_PLUGIN_ROOT="$CORE" SCV_GUARD_STATE="$WORK/gs" bash "$PROMPT_HOOK" 2>/dev/null ); }
-mark() { ( cd "$1" && bash "$STATE_SH" mark ); }
+mark() { ( cd "$1" && bash "$STATE_SH" ctx ); }   # 맥락 지문을 만든다(가이드 읽음 표시가 하는 일)
 nonce_of() { ( cd "$1" && bash "$STATE_SH" read | grep -o '"nonce":"[0-9a-f]*"' | cut -d'"' -f4 ); }
 append() {  # <proj> <n> <지문|''>
   local fl="$1/scv/conversations/20260916-000000-src.md"
@@ -79,8 +79,8 @@ p="$(scv_stop_pick_source '호스트 답' '원본 답')"; [[ "${p%%$US*}" == "ho
 p="$(scv_stop_pick_source '' '원본 답')"; [[ "${p%%$US*}" == "transcript" && "${p#*$US}" == "원본 답" ]] && ok "없으면 transcript" || fail "pick tr: $p"
 p="$(scv_stop_pick_source '' '')"; [[ "${p%%$US*}" == "none" && -z "${p#*$US}" ]] && ok "둘 다 없으면 none" || fail "pick none: $p"
 p="$(scv_stop_pick_source $'  \n ' '원본 답')"; [[ "${p%%$US*}" == "transcript" ]] && ok "공백뿐인 호스트 값은 없음으로" || fail "pick blank host: $p"
-l="$(scv_drift_line 2026-09-16T10:00:00 7 ok '' 0 host)"; [[ "$l" == "2026-09-16T10:00:00 turn=7 echo=ok lint=0 reload=0 src=host" ]] && ok "드리프트 줄 끝에 src" || fail "drift src: $l"
-l="$(scv_drift_line 2026-09-16T10:00:00 7 ok '' 0)"; [[ "$l" == "2026-09-16T10:00:00 turn=7 echo=ok lint=0 reload=0" ]] && ok "src 없이 부르면 옛 형식 그대로" || fail "drift old: $l"
+l="$(scv_drift_line 2026-09-16T10:00:00 7 '' 0 host)"; [[ "$l" == "2026-09-16T10:00:00 turn=7 lint=0 reload=0 src=host" ]] && ok "드리프트 줄 끝에 src" || fail "drift src: $l"
+l="$(scv_drift_line 2026-09-16T10:00:00 7 '' 0)"; [[ "$l" == "2026-09-16T10:00:00 turn=7 lint=0 reload=0" ]] && ok "src 없이 부르면 출처 칸 없이" || fail "drift old: $l"
 if [[ -f "$CORE/scripts/check-purity.sh" ]]; then
   OUT="$(bash "$CORE/scripts/check-purity.sh" "$LIB" 2>&1)"; grep -q '^OK  purity' <<<"$OUT" && ok "순수성 계약 통과" || fail "순수성: $(head -2 <<<"$OUT")"
 fi
@@ -106,7 +106,7 @@ P=$(ready t3); TR="$WORK/t3.jsonl"; tr_write "$TR" "U:안녕" "A:$BAD4" "U:다�
 t0=$(now_ms); stop_in "$P" "$(jq -cn --arg p "$TR" '{transcript_path:$p}')" >/dev/null; t1=$(now_ms); L="$(drift_last "$P")"
 [[ "$L" == *"lint=0 reload=0 src=none" ]] && ok "lint=0 reload=0 src=none" || fail "T3 줄: $L"
 [[ ! -e "$P/scv/journal/.help-warn" ]] && ok "경고 없음 (낡은 답을 보지 않음)" || fail "경고 생김"
-grep -q '"protocol":1' "$P/scv/journal/.help-state" && ok "표식 protocol 그대로 1" || fail "표식 바뀜"
+grep -q '"nonce":"[0-9a-f]\{8\}"' "$P/scv/journal/.help-state" && ok "표식의 맥락 지문 그대로" || fail "표식 바뀜"
 # 벽시계 단언은 두지 않는다 — 위 test-graph 와 같은 이유. 시간은 기록만 한다.
 ok "훅 실행 완료 ($((t1 - t0))ms)"
 D3="$L"
@@ -132,28 +132,30 @@ P=$(ready t6); TR="$WORK/t6.jsonl"; tr_write "$TR" "U:안녕"
 stop_in "$P" "$(jq -cn --arg p "$TR" --arg m "$QUOTE2" '{transcript_path:$p,last_assistant_message:$m}')" >/dev/null; L="$(drift_last "$P")"
 [[ "$L" == *"lint=0 reload=0 src=host" ]] && ok "호스트 경로로도 통과" || fail "T6 훅: $L"
 
-echo "── [T7] 드리프트 줄 형식 — 기존 토큰 그대로, 끝에 src 하나 ──"
-RE='^[0-9T:+-]+ turn=[0-9]+ echo=[a-z]+ lint=[0-9]+ reload=[01] src=(host|transcript|none)$'
+echo "── [T7] 드리프트 줄 형식 — 시각 · turn · lint · reload, 끝에 src 하나(지문 메아리 칸은 없어졌다) ──"
+RE='^[0-9T:+-]+ turn=[0-9]+ lint=[0-9]+ reload=[01] src=(host|transcript|none)$'
 for L in "$D1" "$D2" "$D3"; do grep -qE "$RE" <<<"$L" && ok "형식 일치: $L" || fail "형식 불일치: $L"; done
-grep -qE '^[0-9T:+-]+ turn=[0-9]+ echo=[a-z]+ lint=[0-9]+ reload=[01]' <<<"2026-09-16T21:05:17+09:00 turn=3 echo=skip lint=0 reload=0" && ok "0.50.0 옛 줄도 앞부분 정규식으로 집계됨" || fail "옛 줄"
 
-echo "── [T8] 지문 검사는 출처와 무관하게 그대로 ──"
+echo "── [T8] 지문 검사는 없다 — 기록에 지문 줄이 없어도 경고 · 재읽기가 없다 ──"
+# 0.109.0 까지는 이 경우 echo=missing reload=1 과 '규약 지문' 경고가 났다. 대화 기록을 턴 끝 훅이 쓰게 되어 그 검사는 없다.
 P=$(mkproj t8); hook "$P" A >/dev/null; mark "$P" >/dev/null; append "$P" 1 ""
 TR="$WORK/t8.jsonl"; tr_write "$TR" "U:안녕"
 stop_in "$P" "$(jq -cn --arg p "$TR" --arg m "$GOOD" '{transcript_path:$p,last_assistant_message:$m}')" >/dev/null; L="$(drift_last "$P")"
-[[ "$L" == *"echo=missing lint=0 reload=1 src=host" ]] && ok "echo=missing reload=1 src=host" || fail "T8 줄: $L"
-grep -q '규약 지문' "$P/scv/journal/.help-warn" 2>/dev/null && ok "지문 경고 그대로" || fail "지문 경고 없음"
+[[ "$L" == *"lint=0 reload=0 src=host" && "$L" != *"echo="* ]] && ok "lint=0 reload=0 src=host (메아리 칸 없음)" || fail "T8 줄: $L"
+! grep -q '규약 지문' "$P/scv/journal/.help-warn" 2>/dev/null && ok "지문 경고 없음" || fail "지문 경고가 났다"
 
 echo "── [T9] 스위치 off 는 0.49.1 과 같다 ──"
+# 견주는 것은 표식 쪽 파일(표식 · 지문 · 경고 · 드리프트 로그)이다 — 저널과 대화 기록은 종료 훅이 늘 쓴다.
+hs_files() { ( cd "$1" && for f in .help-state .help-nonce .help-warn .help-drift; do [[ -e "scv/journal/$f" ]] && cksum "scv/journal/$f"; done; true ); }
 P=$(ready t9 '{"SCV_ANSWER_LINT":"off","SCV_HELP_ECHO":"off"}'); TR="$WORK/t9.jsonl"; tr_write "$TR" "U:안녕" "A:$BAD4" "U:다음"
-before="$( cd "$P" && find scv/journal -type f ! -name '2*' | LC_ALL=C sort | xargs cksum )"
+before="$(hs_files "$P")"
 t0=$(now_ms); stop_in "$P" "$(jq -cn --arg p "$TR" '{transcript_path:$p}')" >/dev/null; t1=$(now_ms)
-after="$( cd "$P" && find scv/journal -type f ! -name '2*' | LC_ALL=C sort | xargs cksum )"
-[[ "$before" == "$after" ]] && ok "드리프트·경고·표식 변화 없음" || fail "파일 바뀜"
+after="$(hs_files "$P")"
+[[ "$before" == "$after" ]] && ok "드리프트·경고·표식 변화 없음(옛 설정 SCV_HELP_ECHO 는 무시)" || fail "파일 바뀜"
 ok "재시도 없이 종료 ($((t1 - t0))ms)"
 P=$(ready t9b '{"SCV_ANSWER_LINT":"off"}'); tr_write "$WORK/t9b.jsonl" "U:안녕" "A:$BAD4"
-stop_in "$P" "$(jq -cn --arg p "$WORK/t9b.jsonl" '{transcript_path:$p}')" >/dev/null; L="$(drift_last "$P")"
-[[ "$L" == *"echo=ok lint=0 reload=0 src=none" ]] && ok "린트만 off → 본문 안 읽고 지문만, src=none" || fail "T9b 줄: $L"
+stop_in "$P" "$(jq -cn --arg p "$WORK/t9b.jsonl" '{transcript_path:$p}')" >/dev/null
+[[ ! -e "$P/scv/journal/.help-drift" && ! -e "$P/scv/journal/.help-warn" ]] && ok "린트만 off → 본문도 지문도 보지 않는다(드리프트 줄 · 경고 없음)" || fail "T9b: $(drift_last "$P")"
 
 echo "── [T10] 깨진 입력에도 exit 0 ──"
 P=$(ready t10); snap() { ( cd "$1" && find . -type f ! -path './scv/journal/*' | LC_ALL=C sort ); }

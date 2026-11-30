@@ -2,7 +2,7 @@
 # test-checks-not-comments.sh — 글 대신 검사(계획 20261117-wookiya1364-checks-not-comments).
 #
 # 1단계: 매 턴 글에서 덜어 낸 규칙마다, 그 규칙을 어긴 사례를 검사가 여전히 막고 거절 문구에 고칠 방법이 있는지(T2),
-#        검사가 없는 규칙 줄은 남아 있는지(T3). T1(크기)은 test-instruction-diet.sh · test-help-budget.sh 가 맡는다.
+#        검사가 없는 규칙 줄은 남아 있는지(T3). T1(크기)은 test-instruction-diet.sh · test-help-rewrite-only.sh 가 맡는다.
 # 뒤 단계의 시나리오는 이 파일에 이어 붙는다.
 # scv-test: serial — 계획 끝 검사(재는 명령)를 실제로 돌린다
 set -euo pipefail
@@ -27,13 +27,13 @@ bad() { echo "✖ $1" >&2; fail=1; }
 us=$'\x1f'
 
 # ── T2: 덜어 낸 줄 → 그 규칙을 어긴 사례 · 검사 · 거절 문구 ─────────────────────────────
-# (a) 첫 행동 블록의 이유 · 예외 문장 → help 를 안 부른 턴: 가드 · 끝 훅이 쓰는 거절 문구가 이유를 싣는다
-why="$(scv_mp_help_reason scv:help)"
-[[ "$(scv_mp_help_needed tok1 "" "" 1 on)" == 1 ]] && ok "T2a help 를 안 부른 턴은 막힘 판정" || bad "T2a 막힘 판정 아님"
-for w in "판단하지 말고 부르라" "예외가 없다" "어디에도 남지 않는다" "지금 scv:help 를"; do
-  [[ "$why" == *"$w"* ]] || { bad "T2a 거절 문구에 '$w' 없음"; continue; }
-done
-[[ "$why" == *"판단하지 말고 부르라"* && "$why" == *"어디에도 남지 않는다"* ]] && ok "T2a 거절 문구가 이유 · 고칠 방법을 실음"
+# (a) 첫 행동 블록(매 턴 "help 를 먼저 부르라")과 그 거절 문구는 없어졌다 — 대화 기록을 턴 끝 훅이 쓰게 되어 도움말을 강제할
+#     이유가 사라졌다(계획 20261130-wookiya1364-help-rewrite-only). 그 자리를 지키는 것은 등록 검사다: 등록하지 않은 턴의 종료 이유가
+#     고칠 방법(등록 명령 · 맨 위 인용)을 싣는다.
+why="$(scv_mp_stop_reason 0 "" "" tok1 x.sh m s1)"
+[[ "$(scv_mp_stop_gate 0 "" 0 "")" == block ]] && ok "T2a 등록하지 않은 턴은 막힘 판정" || bad "T2a 막힘 판정 아님"
+[[ "$why" == *"다시 써 등록하지 않았다"* && "$why" == *'register --model "m" --session "s1"'* && "$why" == *"답 맨 위에 다시 쓴 요청 전문을 인용으로"* ]] \
+  && ok "T2a 거절 문구가 이유 · 고칠 방법을 실음" || bad "T2a 거절 문구 [$why]"
 
 # (b) 확인 범위 블록의 "'없음'엔 이유, 실패를 못 본 시험은 '확인 못 한 것'에" → 끝 보고 검사가 둘 다 잡는다
 chk="$(scv_finish_check "verified${us}a.sh 읽음"$'\n'"unverified${us}없음"$'\n'"decided${us}이름" "read${us}a.sh${us}ok${us}a.sh" "" full)"
@@ -49,14 +49,14 @@ v="$(scv_answer_lint $'> **Rewritten request**: x\n\n**Status**\n- The core rele
 [[ "$v" == *lang-mismatch* ]] && ok "T2c 한국어 설정에서 영어 최종 답 → lang-mismatch" || bad "T2c got [$v]"
 
 # 덜어 낸 줄은 매 턴 글에서 정말 빠졌다
-blk="$(scv_force_routing)"; fr="$(scv_finish_rule_line korean)"; lr="$(scv_lang_rule_line korean)"
-[[ "$blk" != *"판단하지 말고 부르라"* && "$fr" != *"실패를 못 본 시험은"* && "$lr" != *"최종 답은 막힌다"* ]] \
+blk="$(scv_mp_turn_block on tok1 m x.sh s1)"; fr="$(scv_finish_rule_line korean)"; lr="$(scv_lang_rule_line korean)"
+[[ "$blk" != *"판단하지 말고 부르라"* && "$blk" != *"help 를 부른 뒤"* && "$fr" != *"실패를 못 본 시험은"* && "$lr" != *"최종 답은 막힌다"* ]] \
   && ok "T2 덜어 낸 3곳이 매 턴 글에 없음" || bad "T2 덜어 낸 문장이 남아 있음"
 
 # ── T3: 검사가 없는 규칙 줄은 남는다 ─────────────────────────────────────────────
-# 중간 보고 언어(막지 않고 알리기만 함) · 재조회 금지를 진단으로 좁힌 문장 · 확인 범위 세 줄 이름은 검사가 대신 못 하므로 남는다.
+# 중간 보고 언어(막지 않고 알리기만 함) · 다시 쓰기 지시의 등록 명령과 맨 위 인용 · 확인 범위 세 줄 이름은 검사가 대신 못 하므로 남는다.
 [[ "$lr" == *"도구 사이 중간 보고"* ]] && ok "T3 중간 보고 언어 줄 남음" || bad "T3 중간 보고 줄 빠짐"
-[[ "$blk" == *"상태를 다시 조회하지 않는 데에만"* && "$blk" == *"지금 호출하라"* ]] && ok "T3 호출 명령 · 진단 한정 줄 남음" || bad "T3 첫 행동 필수 줄 빠짐"
+[[ "$blk" == *'register --model "m" --session "s1"'* && "$blk" == *"답 맨 위에"* ]] && ok "T3 등록 명령 · 맨 위 인용 줄 남음" || bad "T3 다시 쓰기 지시의 필수 줄 빠짐"
 [[ "$fr" == *"확인한 것 · 확인 못 한 것 · 제가 대신 정한 것"* ]] && ok "T3 확인 범위 세 줄 이름 남음" || bad "T3 세 줄 이름 빠짐"
 
 # ── T4 · T5 · T6: 고쳐 달라는 턴 뒤의 검사 제안 (진짜 매 턴 훅을 임시 저장소에서) ─────────────────

@@ -38,7 +38,6 @@ new_repo() {  # <이름> [<언어>] → 빈 scv 저장소 경로 (세션 s1 의 
 tf() { printf '%s/scv/journal/.help-turns/s1/%s' "$1" "$2"; }
 hook() {  # <저장소> [<프로필>] → 매 턴 훅 출력 (help 를 부른 턴으로 둔다)
   (cd "$1" && jq -cn '{prompt:"로그인 고쳐",session_id:"s1"}' | CLAUDE_PLUGIN_ROOT="$CORE" SCV_HOST_PROFILE="${2:-$WORK/profile.env}" bash "$HOOK" 2>/dev/null)
-  (cd "$1" && SCV_HOST_PROFILE="${2:-$WORK/profile.env}" bash "$MP" helped --session s1 >/dev/null 2>&1) || true
 }
 reg() {  # <저장소> <제출 글> → 등록 출력
   (cd "$1" && printf '%s\n' "$2" | SCV_HOST_PROFILE="$WORK/profile.env" bash "$MP" register --model vendor-model-a --session s1 2>/dev/null)
@@ -120,7 +119,7 @@ if [[ "$e1" == "rc=0" && "$e2" == "rc=0" ]]; then ok "OK [T8] a leftover switch 
 echo "T9. 다시 쓴 요청에 SCV 원칙 표식이 붙지 않는다"
 R="$(new_repo t9 korean)"; hook "$R" >/dev/null
 o="$(reg "$R" "$TWO")"
-if grep -qx 'REWRITE: Fix the login bug until the login test passes' <<<"$o" && ! grep -q 'SCV 원칙' <<<"$o" && ! grep -q '^PRINCIPLE' <<<"$o" && [[ "$(grep -c . <<<"$o")" == 2 ]]; then
+if grep -qx 'REWRITE: Fix the login bug until the login test passes' <<<"$o" && ! grep -q 'SCV 원칙' <<<"$o" && ! grep -q '^PRINCIPLE' <<<"$o" && [[ "$(grep -vc '^GUIDE' <<<"$o")" == 2 ]]; then   # 가이드를 아직 읽지 않은 맥락이면 GUIDE 줄이 뒤따른다
   ok "OK [T9] the REWRITE line is the text as given; no principle in the register output"; else fail "[T9] $o"; fi
 
 echo "T10. SCV 원칙의 내용이 매 턴 안내에 글자 그대로 있다"
@@ -177,8 +176,11 @@ grep -qx 'GUIDE: none' <<<"$o4" && c=$((c + 1)) || echo "      (d) no guides fol
 h="$(hook "$R" "$WORK/profile-noguides.env")"; ! grep -q 'SCV 프롬프트' <<<"$h" && c=$((c + 1)) || echo "      (e) no guides folder → no registration block"
 if [[ $c -eq 5 ]]; then ok "OK [T13] 5/5 common guide for a model with no row"; else fail "[T13] $c/5"; fi
 
-echo "T14. 매 턴 안내 분량 — 등록 블록이 0.87 의 것보다 길지 않다"
-OLD_BLOCK_BYTES=880   # 0.87.4 의 scv_mp_turn_block(on · 모델 m-1 · 목록 없음 · 세션 없음) 출력 크기 — git show v0.87.4 의 함수로 잰 값(2026-11-10)
+echo "T14. 매 턴 안내 분량 — 등록 블록이 정한 한도보다 길지 않다"
+# 한도 1,020B. 0.87.4 의 블록은 880B 였다(2026-11-10). 0.110.0 에서 요청 밖 칸의 보기를 "없음"으로 바꾸고 확인 칸에 숫자 시간을 밝히면서
+# 857B → 1,013B 가 됐다(+156B). 같은 요청 6개로 견주니 되돌려진 등록이 8 → 0, 가이드를 뺀 준비 분량이 7.3 → 4.2 KB 였다 — 턴마다 156B 를 더 싣고
+# 파일을 바꾸는 턴마다 등록 한 번(약 3 KB)을 던다. 이 값보다 길어지면 같은 방법으로 다시 견준 뒤에 올린다.
+OLD_BLOCK_BYTES=1020
 n="$(bash -c 'source "$1"; scv_mp_turn_block on t m-1 x.sh' _ "$LIB" | wc -c | tr -d ' ')"
 if (( n <= OLD_BLOCK_BYTES )); then ok "OK [T14] per-turn block ${n}B ≤ ${OLD_BLOCK_BYTES}B"; else fail "[T14] per-turn block ${n}B > ${OLD_BLOCK_BYTES}B"; fi
 

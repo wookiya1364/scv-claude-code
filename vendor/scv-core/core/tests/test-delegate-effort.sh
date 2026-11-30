@@ -108,7 +108,7 @@ done
   && ok "정규화: 따옴표·공백·대소문자만 다른 on → on" || fail "정규화가 따옴표 붙은 on 을 껐다"
 printf '{"SCV_DELEGATE_EFFORT": "on"}\n' > "$P/scv/scv_settings.json"; OUT="$(run_hook "$P")"
 [[ "$(grep -cF "$MARK" <<<"$OUT")" == "1" ]] && ok "표식이 정확히 한 번" || fail "표식이 $(grep -cF "$MARK" <<<"$OUT")번"
-for phrase in "세션 그대로" "배경" "scv-investigator" "scv/raw/" "대화 파일" "SCV_DELEGATE_EFFORT=off"; do
+for phrase in "세션 그대로" "배경" "scv-investigator" "scv/raw/" "답에 적는다" "SCV_DELEGATE_EFFORT=off"; do
   grep -qF "$phrase" <<<"$OUT" && ok "본문에 '$phrase'" || fail "본문에 '$phrase' 없음"
 done
 BLOCK_LINES="$( ( source "$FORCE_LIB"; scv_delegate_block ) | grep -c . )"
@@ -123,17 +123,17 @@ grep -qF "[SCV plain language]" <<<"$OUT" && fail "쉬운 말 off 인데 그 블
 new_proj t5b '{"SCV_DELEGATE_EFFORT": "on", "SCV_ALWAYS_ON": "off"}'; OUT="$(run_hook "$P")"
 has_mark "$OUT" && ok "항상-켬 off 여도 위임 블록 있음" || fail "항상-켬 off 가 위임 블록을 껐다"
 grep -q "SCV: 이 턴의 첫 행동" <<<"$OUT" && fail "항상-켬 off 인데 지시가 있다" || ok "라우팅 지시는 꺼진 그대로"
+# 옛 설정 SCV_FORCE_HELP 는 없어졌다(계획 20261130-wookiya1364-help-rewrite-only) — 값이 off 로 남아 있어도 위임 블록과 진단은 그대로 실린다.
 new_proj t5c '{"SCV_DELEGATE_EFFORT": "on", "SCV_FORCE_HELP": "off"}'; OUT="$(run_hook "$P")"
-has_mark "$OUT" && ok "preflight off 여도 위임 블록 있음" || fail "preflight off 가 위임 블록을 껐다"
-grep -q "Current project diagnosis" <<<"$OUT" && fail "preflight off 인데 진단이 있다" || ok "진단은 꺼진 그대로"
+has_mark "$OUT" && ok "옛 설정(SCV_FORCE_HELP=off)이 남아 있어도 위임 블록 있음" || fail "옛 설정이 위임 블록을 껐다"
+grep -q "Current project diagnosis" <<<"$OUT" && ok "옛 설정이 남아 있어도 진단은 실린다" || fail "옛 설정 SCV_FORCE_HELP=off 가 진단을 껐다"
 new_proj t5d '{"SCV_DELEGATE_EFFORT": "on"}'; OUT="$(run_hook "$P")"
-n_dir="$(grep -n 'SCV: 이 턴의 첫 행동' <<<"$OUT" | head -1 | cut -d: -f1)"
 n_diag="$(grep -n 'Current project diagnosis' <<<"$OUT" | head -1 | cut -d: -f1)"
 n_del="$(grep -nF "$MARK" <<<"$OUT" | head -1 | cut -d: -f1)"
-if [[ -n "$n_dir" && -n "$n_diag" && -n "$n_del" && "$n_dir" -lt "$n_del" && "$n_del" -lt "$n_diag" ]]; then
-  ok "순서: 지시(${n_dir}) < 위임(${n_del}) < 진단(${n_diag}) — 지시는 진단 앞에 (0.40.0 의 교훈)"
+if [[ -n "$n_diag" && -n "$n_del" && "$n_del" -lt "$n_diag" ]] && ! grep -q 'SCV: 이 턴의 첫 행동' <<<"$OUT"; then
+  ok "순서: 위임(${n_del}) < 진단(${n_diag}) — 지시는 진단 앞에 (0.40.0 의 교훈), '도움말 먼저' 블록은 없다"
 else
-  fail "순서가 어긋났다 (지시=$n_dir 진단=$n_diag 위임=$n_del)"
+  fail "순서가 어긋났다 (진단=$n_diag 위임=$n_del)"
 fi
 # (v0.66.0+) 블록마다 자기 스위치가 있다 — 실체 보여 주기 안내(SCV_SHOW_REAL)도 함께 꺼야 완전 침묵이다.
 new_proj t5e '{"SCV_PLAIN_LANGUAGE": "off", "SCV_ALWAYS_ON": "off", "SCV_DELEGATE_EFFORT": "off", "SCV_SHOW_REAL": "off", "SCV_FINISH_REPORT": "off"}'
@@ -151,16 +151,14 @@ pure_marked() {  # <함수 이름> — 직전 함수 정의 이후에 @pure 표�
 echo "── [T7] 코어 본문은 호스트 중립이다 ──"
 BLOCK="$( ( source "$FORCE_LIB"; scv_delegate_block ) )"
 DOC="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["_doc"]["SCV_DELEGATE_EFFORT"])' "$EXAMPLE")"
-# v0.51.0: 위임 단락은 세션당 한 번 읽는 full.md 로 옮겨졌다 (라우터 다이어트).
-FULL_PROTO="$CORE/protocols/help/full.md"
-SECTION="$(awk 'index($0,"## Deep questions go to a background investigator")==1{f=1;print;next} f&&/^## /{exit} f' "$FULL_PROTO")"
-[[ -n "$SECTION" ]] && ok "help 규약(full.md)에 위임 단락이 있다" || fail "help 규약(full.md)에 위임 단락이 없다"
+# 0.109.0 까지 help 규약에 위임 단락이 있었다 — "규칙 전문은 매 턴 훅의 [SCV delegate] 블록이 싣는다"고 가리키는 글이었고,
+# 그 규약 전문이 없어지면서 함께 없어졌다. 규칙의 본문은 전부터 블록 하나다 — 여기서는 블록과 설정 설명만 본다.
 # 호스트 이름은 저장소 전체 검사(test-host-neutral)가 본다 — 이 파일에 그 이름을 적으면
 # 그 검사에 이 파일이 걸린다. 여기서는 단계 이름만 직접 본다.
-for text in "$BLOCK" "$DOC" "$SECTION"; do
+for text in "$BLOCK" "$DOC"; do
   grep -qiE '\b(ultracode|xhigh|low|medium|high|max)\b' <<<"$text" && fail "단계 이름이 코어 본문에 있다" || ok "단계 이름 없음"
 done
-grep -q "never changes that dial" "$FULL_PROTO" && ok "규약: 세션 다이얼은 손대지 않는다" || fail "규약에 세션 다이얼 불변 문장이 없다"
+grep -q "세션의 노력 단계는 SCV 가 건드리지 않는다" <<<"$BLOCK" && ok "블록: 세션 다이얼은 손대지 않는다" || fail "블록에 세션 다이얼 불변 문장이 없다"
 if [[ -f "$CORE/../tests/test-host-neutral.sh" ]]; then
   bash "$CORE/../tests/test-host-neutral.sh" >/dev/null 2>&1 && ok "호스트 중립 검사 전체 통과" || fail "호스트 중립 검사 실패"
 else
