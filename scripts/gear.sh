@@ -20,7 +20,11 @@
 #                                        알림 한 줄을 낸 뒤 요청을 기록에 쌓는다(계획 gears-detect). 겹치지 않으면 아무것도 내지 않는다
 #   gear.sh decline                      방금 알린 요청을 "기어로 만들지 않음"으로 적는다 — 그 요청은 다시 알리지 않는다
 #   gear.sh confirm --question <글> --answer <글>
-#                                        선택 답 훅이 부른다 — 질문에 [기어 확인 <표>] 가 있고 답이 "실행"이면 확인으로 적는다
+#                                        선택 답 훅이 부른다 — 질문에 [기어 확인 <표>] 가 있고 답이 "실행"이면 확인으로 적는다.
+#                                        거절하는 답("실행하지 않음" · "취소")이면 그 실행을 끝낸다(실행 상태를 지운다)
+#   gear.sh runs                         멈췄거나 돌고 있는 실행을 줄로 낸다 — 표<TAB>기어<TAB>종류<TAB>멈춘 단계<TAB>지금 단계<TAB>단계 수<TAB>멈춘 때(초)
+#   gear.sh drop <표>                     멈춘 실행을 버린다 — 그 단계는 돌지 않는다
+#   gear.sh remove <이름>                 기어 하나를 지우고 사전을 다시 만든다 — 톱니는 남긴다. 다른 기어가 쓰거나 실행이 살아 있으면 거절(1)
 #
 # 자리:  scv/gears/teeth/<톱니>.sh      톱니 본문 — 표준 입력 → 표준 출력, 한 가지 일만. 주석 없이 본문만 둔다
 #        scv/gears/teeth/TEETH.md       톱니 사전(원본) — 톱니마다 역할 · 표시 · 값 · 예시
@@ -32,6 +36,8 @@
 #        scv/gears/INDEX.tsv            만든 사전 — 이 스크립트가 쓴다(손으로 고치지 않는다)
 # 실행: 톱니는 앞 단계의 출력을 입력으로 받아 바로 돈다. 판단 단계(@)에서는 그 기어의 글 · 앞 결과 · 이어가기 표만 내고
 #       멈춘다(종료 코드 10). 밖으로 표시(outward) 톱니 앞에서는 돌리지 않고 멈춘다(11) — 사용자의 "실행" 답이 적힌 뒤에만 잇는다.
+#       도는 동안에는 지금 단계 번호(at)를, 멈출 때는 멈춘 때(since — 초)를 실행 상태에 적는다. 멈춘 지 하루가 넘은 실행과
+#       같은 기어를 새로 돌릴 때의 옛 멈춤은 치운다(계획 20261130-wookiya1364-gear-pane-flow-delete-fold).
 # 상태: 실행 도중의 상태는 기록 폴더의 숨김 자리(<저널>/.gear-run/<표>/)에 둔다 — 훅과 같은 자리를 보고, 커밋되지 않는다.
 # 표시: pure(받은 값으로 계산만 — 예시가 하나 이상) · effect(프로젝트 안 파일 읽기 · 쓰기) · outward(push · 네트워크 · 삭제 — 실행 전 확인)
 # 검사는 순수 톱니를 예시 입력으로 실제로 돌린다 — 위험 명령이 잡힌 톱니는 돌리지 않는다.
@@ -49,11 +55,12 @@ STATE="${SCV_GEAR_STATE_DIR:-$JDIR/.gear-run}"
 MAXLINES="${SCV_GEAR_TOOTH_MAX_LINES:-12}"
 EXSECS="${SCV_GEAR_EXAMPLE_SECONDS:-5}"
 SELF="bash \"$SCRIPT_DIR/gear.sh\""
+RUN_KEEP_SECONDS=86400
 
 # @effect usage
 # 이유: 쓰는 법을 표준 오류에 쓰고 종료 코드 2 로 끝낸다
 usage() {
-  sed -n '6,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -384,13 +391,54 @@ lint_gears() {
 }
 
 # @effect gear_log
-# 이유: 실행이 끝났을 때 저널에 한 줄을 남긴다 — 기어 이름 · 준 인자 · 종료 코드. 대화 없이 돌린 실행도 나중에 찾을 수 있게. 저널 폴더가 이미 있는 프로젝트에서만 적는다(없는 폴더를 만들지 않는다). 기록 실패는 실행을 막지 않는다
+# 이유: 실행이 끝났을 때 저널에 한 줄을 남긴다 — 기어 이름 · 준 인자 · 종료 코드(거절 · 버림이면 그 말). 대화 없이 돌린 실행도 나중에 찾을 수 있게. 저널 폴더가 이미 있는 프로젝트에서만 적는다(없는 폴더를 만들지 않는다). 기록 실패는 실행을 막지 않는다
 gear_log() {
   local run="$1" rc="$2" name args ja="$SCRIPT_DIR/journal-append.sh"
   [[ -f "$ja" && -f "$run/name" && -d "$JDIR" ]] || return 0
   name="$(head -n 1 "$run/name" 2>/dev/null)"; args=""
   [[ -f "$run/given" ]] && args="$(tr '\n' ' ' < "$run/given" 2>/dev/null)"
-  printf '기어 %s %s→ 종료 코드 %s\n' "$name" "$args" "$rc" | bash "$ja" --speaker gear >/dev/null 2>&1 || true
+  if [[ "$rc" =~ ^[0-9]+$ ]]; then rc="종료 코드 $rc"; fi
+  printf '기어 %s %s→ %s\n' "$name" "$args" "$rc" | bash "$ja" --speaker gear >/dev/null 2>&1 || true
+}
+
+# @effect run_rows
+# 이유: 실행 상태 폴더들을 읽어 실행마다 한 줄을 낸다(표 순서) — 읽기만 한다
+run_rows() {
+  local d tok n
+  [[ -d "$STATE" ]] || return 0
+  for d in "$STATE"/*/; do
+    [[ -d "$d" ]] || continue
+    d="${d%/}"; tok="${d##*/}"
+    [[ "$tok" =~ ^[0-9abcdef]{8}$ ]] || continue
+    n=""; [[ -f "$d/steps" ]] && n="$(grep -c . "$d/steps" 2>/dev/null)"
+    scv_gear_run_row "$tok" "$(head -n 1 "$d/name" 2>/dev/null)" "$(cat "$d/kind" 2>/dev/null)" "$(cat "$d/wait" 2>/dev/null)" \
+      "$(cat "$d/at" 2>/dev/null)" "$n" "$(cat "$d/since" 2>/dev/null)"
+    printf '\n'
+  done | grep . || true
+}
+
+# @effect runs_sweep
+# 이유: 멈춘 지 하루가 넘은 실행 상태 폴더를 지운다 — 멈춘 때가 적혀 있으면 그 값으로, 없으면(옛 판이 만든 것 · 내용이 빈 것 · 끊긴 것) 폴더가 하루 넘게 그대로일 때만. 멈춘 것이 아닌데 돌리던 프로세스가 없는 실행(누가 멈췄거나 죽은 것)은 이을 수 없으므로 바로 지운다
+runs_sweep() {
+  local d now since old pid
+  [[ -d "$STATE" ]] || return 0
+  now="$(date +%s)"
+  for d in "$STATE"/*/; do
+    [[ -d "$d" ]] || continue
+    d="${d%/}"
+    [[ "${d##*/}" =~ ^[0-9abcdef]{8}$ ]] || continue
+    since="$(cat "$d/since" 2>/dev/null)"
+    pid="$(cat "$d/pid" 2>/dev/null)"
+    if [[ ! -f "$d/kind" && "$pid" =~ ^[0-9]{1,10}$ ]] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$d"; continue; fi
+    if [[ -n "$since" ]]; then old="$(scv_gear_run_stale "$since" "$now" "$RUN_KEEP_SECONDS")"
+    else
+      old=no
+      [[ -z "$(find "$d" -maxdepth 0 -mmin +1440 2>/dev/null)" ]] || old=yes
+      [[ "$old" != yes || ! -f "$d/at" || -n "$(find "$d/at" -mmin +1440 2>/dev/null)" ]] || old=no
+    fi
+    [[ "$old" != yes ]] || rm -rf "$d"
+  done
+  return 0
 }
 
 # @effect drive
@@ -399,6 +447,7 @@ drive() {
   local run="$1" i="$2" idx tidx steps n line k s mark does conf mode rc label
   idx="$(cat "$run/index")"; tidx="$(cat "$run/teeth")"; steps="$(cat "$run/steps")"
   n="$(printf '%s\n' "$steps" | grep -c .)"
+  printf '%s' "$$" > "$run/pid"
   while (( i <= n )); do
     line="$(printf '%s\n' "$steps" | sed -n "${i}p")"
     k="${line%%$'\t'*}"; s="${line#*$'\t'}"
@@ -406,8 +455,10 @@ drive() {
     else mark="-"; does="$(printf '%s\n' "$idx" | LC_ALL=C awk -F'\t' -v n="$s" '$1 == n && $2 == "gear" { print $6; exit }')"; fi
     conf=""; [[ -f "$run/confirmed.$i" ]] && conf=yes
     mode="$(scv_gear_step_mode "$k" "$mark" "$conf")"
+    printf '%s' "$i" > "$run/at"
     case "$mode" in
       direct)
+        rm -f "$run/since"
         tooth_run "$TDIR/$s.sh" "$run/data" "$run/next" "$run/err" "$run/args.$i" "$run/argnames"; rc=$?
         if (( rc != 0 )); then
           printf 'GEAR_ERROR: %s단계 %s — 종료 코드 %s\n' "$i" "$s" "$rc" >&2
@@ -417,12 +468,12 @@ drive() {
         fi
         mv "$run/next" "$run/data"; i=$((i + 1)) ;;
       handoff)
-        printf '%s' "$i" > "$run/wait"; printf 'handoff' > "$run/kind"
+        printf '%s' "$i" > "$run/wait"; printf 'handoff' > "$run/kind"; date +%s > "$run/since"
         label="$i/$n @$s — $does"
         scv_gear_handoff_text "${run##*/}" "$label" "$(scv_gear_body "$(cat "$GDIR/$s/GEAR.md")")" "$(cat "$run/data")" "$SELF resume ${run##*/}"; printf '\n'
         exit 10 ;;
       confirm)
-        printf '%s' "$i" > "$run/wait"; printf 'confirm' > "$run/kind"
+        printf '%s' "$i" > "$run/wait"; printf 'confirm' > "$run/kind"; date +%s > "$run/since"
         label="$i/$n $s — $does"
         scv_gear_confirm_text "${run##*/}" "$label" "$(cat "$TDIR/$s.sh")" "$SELF resume ${run##*/}" "$i" "$(cat "$run/args.$i" 2>/dev/null)"; printf '\n'
         exit 11 ;;
@@ -440,6 +491,7 @@ CMD="$1"; shift
 
 case "$CMD" in
   list)
+    runs_sweep
     idx=""; [[ -d "$GDIR" ]] && idx="$(built_index)"
     [[ -n "$idx" ]] || { echo "기어 없음"; exit 0; }
     ng="$(printf '%s\n' "$idx" | LC_ALL=C awk -F'\t' '$2 == "gear"' | grep -c .)"
@@ -647,6 +699,11 @@ case "$CMD" in
     names="$(printf '%s\n' "$decl" | sed -n 's/=.*//p')"
     r="$(scv_gear_args_unknown "$given" "$decl")"
     [[ -z "$r" ]] || die 2 "모르는 인자: $(scv_gear_one_line "$r") — 쓸 수 있는 인자: $(scv_gear_one_line "${names:-없음}")"
+    # 오래된 멈춤과, 같은 기어의 옛 멈춤을 치운다 — 다시 돌리는 것이 그 물음의 답이다
+    runs_sweep
+    while IFS= read -r old; do
+      [[ "$old" =~ ^[0-9abcdef]{8}$ ]] && rm -rf "$STATE/$old"
+    done <<< "$(scv_gear_runs_superseded "$(run_rows)" "$NAME")"
     tok="$(new_token)"; run="$STATE/$tok"
     mkdir -p "$run" || die 1 "실행 상태 폴더를 만들지 못함: $run"
     printf '%s\n' "$idx" > "$run/index"; printf '%s\n' "$tidx" > "$run/teeth"; printf '%s\n' "$steps" > "$run/steps"
@@ -677,6 +734,7 @@ case "$CMD" in
       handoff)
         # 판단 단계의 결과가 다음 단계의 입력이 된다
         if [[ -t 0 ]]; then : > "$run/data"; else cat > "$run/data"; fi
+        printf '%s' "$$" > "$run/pid"   # 멈춤 표시를 떼기 전에 — 그 사이에 다른 명령의 치우기가 이 실행을 죽은 것으로 보지 않게
         rm -f "$run/wait" "$run/kind"
         drive "$run" "$((i + 1))" ;;
       confirm)
@@ -685,6 +743,7 @@ case "$CMD" in
           scv_gear_confirm_text "$tok" "$i/$n $s — $(scv_gear_index_get "$tidx" "$s" does)" "$(cat "$TDIR/$s.sh" 2>/dev/null)" "$SELF resume $tok" "$i" "$(cat "$run/args.$i" 2>/dev/null)"; printf '\n'
           exit 11
         fi
+        printf '%s' "$$" > "$run/pid"   # 멈춤 표시를 떼기 전에 — 그 사이에 다른 명령의 치우기가 이 실행을 죽은 것으로 보지 않게
         rm -f "$run/wait" "$run/kind"
         drive "$run" "$i" ;;
       *) die 2 "실행 상태를 읽지 못함: $tok" ;;
@@ -743,13 +802,68 @@ case "$CMD" in
     run="$STATE/$tok"
     # 지금 그 단계 앞에서 확인을 기다리는 실행일 때만 적는다 — 지난 단계의 물음을 다시 보내도 다음 단계가 열리지 않는다
     [[ -d "$run" && "$(cat "$run/kind" 2>/dev/null)" == confirm && "$(cat "$run/wait" 2>/dev/null)" == "$step" ]] || { echo "GEAR_CONFIRM_UNKNOWN: $ts"; exit 0; }
-    if [[ "$(scv_gear_confirm_ok "$A")" == yes ]]; then
-      : > "$run/confirmed.$step"
-      echo "GEAR_CONFIRMED: $ts"
-    else
-      rm -f "$run/confirmed.$step"   # 나중 답이 거절이면 앞의 "실행"도 거둔다
-      echo "GEAR_DECLINED: $ts"
+    case "$(scv_gear_answer_effect "$A")" in
+      confirm)
+        : > "$run/confirmed.$step"
+        echo "GEAR_CONFIRMED: $ts" ;;
+      end)
+        # 거절은 그 실행의 끝이다 — 상태를 남기면 "확인을 기다리는 실행"으로 계속 세어진다
+        gear_log "$run" "거절해서 끝냄"
+        rm -rf "$run"
+        echo "GEAR_DECLINED: $ts"
+        echo "GEAR_ENDED: $tok" ;;
+      *)
+        rm -f "$run/confirmed.$step"   # 실행도 거절도 아닌 답(되물음 등): 앞의 "실행"은 거두고 기다림은 그대로 둔다
+        echo "GEAR_DECLINED: $ts" ;;
+    esac
+    exit 0
+    ;;
+
+  runs)
+    [[ $# -eq 0 ]] || die 2 "runs 에는 인자를 줄 수 없다"
+    runs_sweep
+    run_rows
+    exit 0
+    ;;
+
+  drop)
+    tok="${1:-}"
+    [[ "$tok" =~ ^[0-9abcdef]{8}$ && $# -eq 1 ]] || die 2 "버릴 실행의 표가 필요하다(16진 8자)"
+    runs_sweep
+    run="$STATE/$tok"
+    [[ -d "$run" ]] || die 2 "모르는 표이거나 이미 끝난 실행: $tok"
+    case "$(cat "$run/kind" 2>/dev/null)" in
+      confirm|handoff) ;;
+      *) die 1 "멈춰 있는 실행만 버린다 — 돌고 있는 실행: $tok" ;;
+    esac
+    gear_log "$run" "버림"
+    rm -rf "$run"
+    echo "GEAR_DROPPED: $tok"
+    exit 0
+    ;;
+
+  remove)
+    name="${1:-}"
+    [[ $# -eq 1 ]] || die 2 "지울 기어의 이름 하나가 필요하다"
+    runs_sweep
+    kind=""; users=""; live=""
+    if [[ "$(scv_gear_name_ok "$name")" == yes && -d "$GDIR" ]]; then
+      kind="$(scv_gear_index_get "$(built_index light)" "$name" kind)"
+      flows=""
+      for d in "$GDIR"/*/; do
+        [[ -f "${d}GEAR.md" ]] || continue
+        g="${d%/}"; g="${g##*/}"
+        flows+="${flows:+$'\n'}$g"$'\t'"$(scv_gear_front_get "$(cat "${d}GEAR.md")" flow)"
+      done
+      users="$(scv_gear_users "$flows" "$name")"
+      live="$(run_rows | LC_ALL=C awk -F'\t' -v n="$name" '$2 == n { print $1 }')"
     fi
+    why="$(scv_gear_remove_gate "$name" "$kind" "$users" "$live")"
+    if [[ "$why" != pass ]]; then printf 'GEAR_ERROR: %s\n' "$why" >&2; exit 1; fi
+    [[ -f "$GDIR/$name/GEAR.md" ]] || die 1 "지울 수 없음 — 기어 글이 없다: $name"
+    rm -rf "${GDIR:?}/$name" || die 1 "지우지 못함: $name"
+    write_index || die 1 "사전을 다시 쓰지 못함"
+    echo "GEAR_REMOVED: $name"
     exit 0
     ;;
 

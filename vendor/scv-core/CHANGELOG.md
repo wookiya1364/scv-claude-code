@@ -2,6 +2,19 @@
 
 All notable changes to SCV Core are documented here.
 
+## [0.109.0] - 2026-11-30
+
+### Added
+- `gear.sh runs` — 멈췄거나 돌고 있는 기어 실행을 한 줄씩 낸다(표 · 기어 · 종류 · 멈춘 단계 · 지금 단계 · 단계 수 · 멈춘 때).
+- `gear.sh drop <표>` — 멈춘 실행을 버린다. 그 단계는 돌지 않는다.
+- `gear.sh remove <이름>` — 기어 하나를 지우고 사전을 다시 만든다. 톱니는 남긴다. 다른 기어의 흐름이 쓰거나 그 기어의 실행이 살아 있으면 이유와 함께 거절한다(종료 코드 1).
+- 실행 상태에 지금 도는 단계(`at`) · 멈춘 때(`since`) · 돌리는 프로세스 번호(`pid`)를 적는다 — SCV 창이 어느 톱니가 도는지 그릴 수 있다.
+- 순수 함수 여섯: `scv_gear_answer_effect` · `scv_gear_run_row` · `scv_gear_run_stale` · `scv_gear_runs_superseded` · `scv_gear_users` · `scv_gear_remove_gate`. 시험 `core/tests/test-gear-runs.sh` 14묶음.
+
+### Changed
+- 밖으로 나가는 단계의 확인 물음에 거절로 답하면("실행하지 않음" · "취소") 그 실행이 끝난다 — 전에는 실행 상태가 남아 "확인을 기다리는 실행"으로 계속 세어졌다. 거절한 실행은 이어갈 수 없고 다시 돌려야 한다. 되묻는 답은 전처럼 기다림을 그대로 둔다.
+- 멈춘 지 24시간이 넘은 실행, 같은 기어를 새로 돌릴 때의 옛 멈춤, 돌리던 프로세스가 없는 실행(누가 멈췄거나 죽은 것)을 기어 명령이 돌 때 치운다.
+
 ## [0.108.0] - 2026-11-30
 
 ### Added
