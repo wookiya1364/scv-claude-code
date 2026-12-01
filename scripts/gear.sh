@@ -36,6 +36,8 @@
 #        scv/gears/INDEX.tsv            만든 사전 — 이 스크립트가 쓴다(손으로 고치지 않는다)
 # 실행: 톱니는 앞 단계의 출력을 입력으로 받아 바로 돈다. 판단 단계(@)에서는 그 기어의 글 · 앞 결과 · 이어가기 표만 내고
 #       멈춘다(종료 코드 10). 밖으로 표시(outward) 톱니 앞에서는 돌리지 않고 멈춘다(11) — 사용자의 "실행" 답이 적힌 뒤에만 잇는다.
+#       기어 글 맨 위에 confirm: none 한 줄이 있으면(0.113.0+) 그 기어를 직접 돌릴 때 밖으로 표시 톱니 앞에서 멈추지 않는다 —
+#       건너뛴 단계마다 GEAR_NO_CONFIRM 한 줄을 표준 오류에 낸다. 판단 단계의 멈춤(10)은 그대로다.
 #       도는 동안에는 지금 단계 번호(at)를, 멈출 때는 멈춘 때(since — 초)를 실행 상태에 적는다. 멈춘 지 하루가 넘은 실행과
 #       같은 기어를 새로 돌릴 때의 옛 멈춤은 치운다(계획 20261130-wookiya1364-gear-pane-flow-delete-fold).
 # 상태: 실행 도중의 상태는 기록 폴더의 숨김 자리(<저널>/.gear-run/<표>/)에 둔다 — 훅과 같은 자리를 보고, 커밋되지 않는다.
@@ -145,8 +147,10 @@ gear_lines() {
     acc="${acc//$'\n'/; }"; acc="$(scv_gear_one_line "$acc")"
     # 0.102.0+ — 셋째 칸: 펼친 흐름에서 가장 센 표시(pure | effect | outward | judge, 깨진 흐름은 -). 가벼운 사전(run)은 재지 않는다
     fm="-"; [[ -n "$light" ]] || fm="$(scv_gear_flow_mark "$flat" "$tidx")"
+    # 0.113.0+ — 확인 스위치를 켠 기어만 끝에 칸 하나(confirm=none)가 붙는다. 그 밖의 기어 줄은 전과 같다
+    if [[ "$(scv_gear_confirm_switch "$text")" == off ]]; then acc="$T$acc${T}confirm=none"; else acc="${acc:+$T$acc}"; fi
     printf '%s\tgear\t%s\t%s\t%s\t%s\t%s%s\n' "$name" "$fm" "${gin:-*}" "${gout:-*}" \
-      "$(scv_gear_one_line "$(scv_gear_front_get "$text" does)")" "$(scv_gear_one_line "$(scv_gear_front_get "$text" words)")" "${acc:+$T$acc}"
+      "$(scv_gear_one_line "$(scv_gear_front_get "$text" does)")" "$(scv_gear_one_line "$(scv_gear_front_get "$text" words)")" "$acc"
   done
   return 0
 }
@@ -321,6 +325,16 @@ lint_gears() {
     e="$(scv_gear_flow_check "$flat" "$tidx")"
     r="$e"
     while IFS= read -r line; do [[ -n "$line" ]] && out+="GEAR_FLOW: $name: $line"$'\n'; done <<< "$e"
+    # 확인 스위치: 잘못된 값은 실패로, 켠 기어는 알림 한 줄로 — 확인 없이 도는 기어가 조용히 있지 않게
+    case "$(scv_gear_confirm_switch "$text")" in
+      bad) out+="GEAR_CONFIRM_BAD: $name — confirm 줄의 값이 none 이 아니다(지금: $(scv_gear_one_line "$(scv_gear_front_get "$text" confirm)")) — 확인은 꺼지지 않는다"$'\n' ;;
+      off)
+        i=0
+        while IFS= read -r line; do
+          [[ "$line" == tooth$'\t'* && "$(scv_gear_index_get "$tidx" "${line#*$'\t'}" mark)" == outward ]] && i=$((i + 1))
+        done <<< "$flat"
+        out+="GEAR_NO_CONFIRM: $name — 확인 없이 도는 기어: 밖으로 나가는 단계 ${i}개(기어 글의 confirm: none)"$'\n' ;;
+    esac
     # 받는 값 · 돌려주는 값: 기어 글에 적은 이름을 첫 · 끝 톱니와 맞춰 본다(흐름의 처음 · 끝이 톱니일 때만)
     gin="$(scv_gear_sig_name "$(scv_gear_front_get "$text" in)")"; gout="$(scv_gear_sig_name "$(scv_gear_front_get "$text" out)")"
     first="$(printf '%s\n' "$flat" | head -n 1)"; last="$(printf '%s\n' "$flat" | tail -n 1)"
@@ -398,6 +412,7 @@ gear_log() {
   name="$(head -n 1 "$run/name" 2>/dev/null)"; args=""
   [[ -f "$run/given" ]] && args="$(tr '\n' ' ' < "$run/given" 2>/dev/null)"
   if [[ "$rc" =~ ^[0-9]+$ ]]; then rc="종료 코드 $rc"; fi
+  [[ ! -f "$run/switch" ]] || rc+=" · 확인 없이"
   printf '기어 %s %s→ %s\n' "$name" "$args" "$rc" | bash "$ja" --speaker gear >/dev/null 2>&1 || true
 }
 
@@ -444,8 +459,9 @@ runs_sweep() {
 # @effect drive
 # 이유: 실행 폴더의 상태를 읽어 단계를 차례로 돌린다 — 톱니를 실행하고, 넘김 · 확인에서 상태를 쓰고 멈추고, 끝나면 결과를 내고 상태를 지운다
 drive() {
-  local run="$1" i="$2" idx tidx steps n line k s mark does conf mode rc label
+  local run="$1" i="$2" idx tidx steps n line k s mark does conf mode rc label sw
   idx="$(cat "$run/index")"; tidx="$(cat "$run/teeth")"; steps="$(cat "$run/steps")"
+  sw="$(cat "$run/switch" 2>/dev/null)"
   n="$(printf '%s\n' "$steps" | grep -c .)"
   printf '%s' "$$" > "$run/pid"
   while (( i <= n )); do
@@ -454,11 +470,13 @@ drive() {
     if [[ "$k" == tooth ]]; then mark="$(scv_gear_index_get "$tidx" "$s" mark)"; does="$(scv_gear_index_get "$tidx" "$s" does)"
     else mark="-"; does="$(printf '%s\n' "$idx" | LC_ALL=C awk -F'\t' -v n="$s" '$1 == n && $2 == "gear" { print $6; exit }')"; fi
     conf=""; [[ -f "$run/confirmed.$i" ]] && conf=yes
-    mode="$(scv_gear_step_mode "$k" "$mark" "$conf")"
+    mode="$(scv_gear_step_mode "$k" "$mark" "$conf" "$sw")"
     printf '%s' "$i" > "$run/at"
     case "$mode" in
       direct)
         rm -f "$run/since"
+        # 확인을 건너뛴 밖으로 톱니는 조용히 지나가지 않는다 — 단계마다 한 줄
+        [[ "$mark" != outward || "$conf" == yes ]] || { scv_gear_skip_line "$i/$n" "$s" "$does" >&2; printf '\n' >&2; }
         tooth_run "$TDIR/$s.sh" "$run/data" "$run/next" "$run/err" "$run/args.$i" "$run/argnames"; rc=$?
         if (( rc != 0 )); then
           printf 'GEAR_ERROR: %s단계 %s — 종료 코드 %s\n' "$i" "$s" "$rc" >&2
@@ -498,7 +516,7 @@ case "$CMD" in
     nt="$(printf '%s\n' "$idx" | LC_ALL=C awk -F'\t' '$2 == "tooth"' | grep -c .)"
     printf '기어 %s개\n' "$ng"
     if (( ng > 0 )); then
-      printf '이름\t값\t인자\t하는 일\t흐름\n'
+      printf '이름\t값\t인자\t하는 일\t확인\t흐름\n'
       while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         name="${line%%$'\t'*}"
@@ -630,7 +648,7 @@ case "$CMD" in
     nf=0; nw=0; ns=0
     if [[ -n "$out" ]]; then
       printf '%s\n' "$out"
-      nf="$(printf '%s\n' "$out" | grep -v -e '^GEAR_WARN: ' -e '^GEAR_SHOW: ' | grep -c .)"
+      nf="$(printf '%s\n' "$out" | grep -v -e '^GEAR_WARN: ' -e '^GEAR_SHOW: ' -e '^GEAR_NO_CONFIRM: ' | grep -c .)"
       nw="$(printf '%s\n' "$out" | grep -c '^GEAR_WARN: ')"
       ns="$(printf '%s\n' "$out" | sed -n 's/^GEAR_SHOW: .* 보기용 예시 \([0-9]*\)개.*/\1/p' | LC_ALL=C awk '{ s += $1 } END { print s + 0 }')"
     fi
@@ -657,6 +675,8 @@ case "$CMD" in
     elif [[ -f "$GDIR/$NAME/GEAR.md" ]]; then walk="$(flat_walk "$NAME" "$tidx" 1 "" "")"
     else die 2 "없는 기어 · 톱니: $NAME"
     fi
+    # 확인 스위치: 직접 부른 기어의 글만 본다 — 안에 든 기어의 줄은 따르지 않고, 톱니를 직접 돌릴 때는 없다
+    sw=""; [[ "$walk" == "tooth"$'\t'"$NAME"$'\t' || ! -f "$GDIR/$NAME/GEAR.md" ]] || sw="$(scv_gear_confirm_switch "$(cat "$GDIR/$NAME/GEAR.md")")"
     steps="$(printf '%s\n' "$walk" | cut -f1,2)"
     # 한 단계도 돌기 전에 검사한다 — 없는 이름 · 값 이름 불일치 · 빠진 파일 · 표시 없는 위험 명령
     errs="$(scv_gear_flow_check "$steps" "$tidx")"
@@ -708,6 +728,7 @@ case "$CMD" in
     mkdir -p "$run" || die 1 "실행 상태 폴더를 만들지 못함: $run"
     printf '%s\n' "$idx" > "$run/index"; printf '%s\n' "$tidx" > "$run/teeth"; printf '%s\n' "$steps" > "$run/steps"
     printf '%s\n' "$NAME" > "$run/name"; [[ -z "$given" ]] || printf '%s\n' "$given" > "$run/given"
+    [[ "$sw" != off ]] || printf 'off' > "$run/switch"
     # 단계마다 들어갈 인자를 적어 둔다 — 멈췄다 이어 가도 같은 값이 쓰인다
     [[ -z "$names" ]] || printf '%s\n' "$names" > "$run/argnames"
     i=0
