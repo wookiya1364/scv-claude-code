@@ -194,3 +194,117 @@ scv_resume_tail() {
       for (j = from; j != NR + 1; j++) { printf "%s%s", sep, L[j]; sep = "\n" }
     }'
 }
+
+# @pure
+# 역할: 세션을 시작할 때 실을 기록을 고른다 — 뒤에 준 후보(이 세션이 잇는 기록, 가장 최근에 손댄 기록, 지금 순서로 고른 것)를 차례로 보고 줄 목록에 있는 첫 번째 경로를 돌려준다
+# 종류: 고르기
+# 예: $'a.md\tactive\t5\nb.md\tpromoted\t9' b.md "" a.md → "b.md"
+# 예: $'a.md\tactive\t5\nb.md\tpromoted\t9' "" b.md a.md → "b.md"
+# 예: $'a.md\tactive\t5' gone.md "" a.md → "a.md"
+# 예: $'a.md\tactive\t5' "" "" "" → ""
+# <"경로<TAB>표시<TAB>손댄 시각" 줄들> <후보 경로>… → 경로 하나(없으면 빈 글).
+# 0.93.3 의 순서(계획에 이어진 대화가 먼저)는 대화 기록을 손으로 쓰던 때의 것이다. 0.110.0 부터 턴 끝 훅이 세션마다 한 파일에
+# 턴을 적으므로 "방금까지 적던 기록"은 정해져 있다 — 이 세션이 잇는 파일이고, 그것을 아직 모르면 가장 최근에 손댄 파일이다.
+# 계획에 이어진 옛 대화가 그 앞에 서면 새 대화는 방금 한 일 대신 며칠 전 대화를 받는다(2026-12-01 실제 세션: 비우기 3번이
+# 모두 전날 기록을 실었다). 후보가 줄 목록에 없으면(지워졌거나 다른 폴더) 건너뛴다 — 없는 파일을 싣지 않는다.
+scv_resume_live_pick() {
+  local lines="${1:-}" c path rest
+  shift || true
+  for c in "$@"; do
+    [[ -n "$c" ]] || continue
+    while IFS=$'\t' read -r path rest; do
+      if [[ "$path" == "$c" ]]; then printf '%s' "$c"; return 0; fi
+    done <<< "$lines"
+  done
+  return 0
+}
+
+# @deterministic
+# 역할: 전체 한도에서 이미 실을 글들의 글자 수(글마다 줄바꿈 하나를 더해)를 뺀 남은 글자 수를 낸다 — 모자라면 0
+# 종류: 세기
+# 예: 100 "가나다" → "96"
+# 예: 100 "abc" "de" → "93"
+# 예: 5 "가나다라마바" → "0"
+# 예: 100 → "100"
+# <전체 한도(글자)> <실을 글>… → 남은 글자 수.
+# 앱은 훅이 싣는 글이 10,000자를 넘으면 앞 2KB 만 모델에게 보이고 나머지는 파일로 돌린다(2026-12-01 실제 실행: 10,000자는
+# 그대로, 10,001자는 잘림 — 바이트가 아니라 글자 수). 기록의 끝부분은 머리 글과 목록을 뺀 나머지 자리에만 싣는다.
+# 글자는 scv_resume_tail 과 같은 방식으로 센다(이어지는 바이트를 뺀 바이트 수) — 언어 설정과 상관없이 같은 값이다.
+scv_resume_budget() {
+  local limit="${1:-0}" n
+  case "$limit" in ''|*[!0-9]*) limit=0 ;; esac
+  limit=$((10#$limit))
+  shift || true
+  if (( $# == 0 )); then printf '%s' "$limit"; return 0; fi
+  n="$(printf '%s\n' "$@" | LC_ALL=C awk '{ t = $0; gsub(/[\200-\277]/, "", t); n += length(t) + 1 } END { print n + 0 }')"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if (( limit > n )); then printf '%s' $(( limit - n )); else printf '0'; fi
+}
+
+# @deterministic
+# 역할: 기록 글에서 마지막 턴("## Turn " 으로 시작하는 마지막 머리 줄부터 끝까지)을 뽑는다 — 정한 글자 수보다 길면 앞부분과 끝부분만 남기고 가운데에 줄임 표시 한 줄을 넣는다(턴 머리가 없으면 빈 글)
+# 종류: 다듬기
+# 예: $'## Turn 1\nabc\n## Turn 2\ndef' 100 → $'## Turn 2\ndef'
+# 예: $'## Turn 1\nabc\n## Turn 2\ndef' 0 → $'## Turn 2\ndef'
+# 예: $'abc\ndef' 100 → ""
+# <가림 필터를 거친 기록 글> <최대 글자 수> → 마지막 턴 글.
+# 새 대화가 가장 먼저 알아야 하는 것은 방금 턴이다: 사용자가 한 말, 다시 쓴 요청, 답의 끝(다음 할 일이 적히는 자리).
+# 이 덩어리를 실리는 글의 맨 위에 둔다 — 앱의 한도가 더 줄어 글이 잘려도 앞부분에 남는다.
+# 길면 앞 2/5(사용자 글 쪽)와 뒤 3/5(답의 끝 쪽)를 남긴다. 줄 단위로 남기고, 한 줄이 너무 길면 그 줄의 앞이나 끝만 남긴다.
+# 한도가 0 · 숫자가 아님 · 없음이면 줄이지 않는다. 글자는 scv_resume_tail 과 같은 방식으로 센다.
+# awk 안에서 꺾쇠를 쓰지 않는다(넘었는지는 나눗셈의 몫으로): 순수성 검사가 꺾쇠를 파일 읽기 · 쓰기와 가르지 못한다.
+scv_resume_last_turn() {
+  local text="${1:-}" max="${2:-0}"
+  case "$max" in ''|*[!0-9]*) max=0 ;; esac
+  max=$((10#$max))
+  [[ "$text" == *"## Turn "* ]] || return 0
+  printf '%s\n' "$text" | LC_ALL=C awk -v max="$max" '
+    function chars(s,   t) { t = s; gsub(/[\200-\277]/, "", t); return length(t) }
+    function over(a, b) { return int(a / (b + 1)) != 0 }
+    function last(s, n,   p, k) {
+      p = length(s) + 1; k = 0
+      while (p != 1 && k != n) { p--; if (substr(s, p, 1) !~ /[\200-\277]/) k++ }
+      return substr(s, p)
+    }
+    function first(s, n,   p, k, len) {
+      len = length(s); p = 0; k = 0
+      while (p != len && k != n) { p++; if (substr(s, p, 1) !~ /[\200-\277]/) k++ }
+      while (p != len && substr(s, p + 1, 1) ~ /[\200-\277]/) p++
+      return substr(s, 1, p)
+    }
+    { L[NR] = $0; if (substr($0, 1, 8) == "## Turn ") at = NR }
+    END {
+      if (!at) exit
+      total = 0
+      for (j = at; j != NR + 1; j++) total += chars(L[j]) + (j != at)
+      if (max == 0 || !over(total, max)) {
+        sep = ""
+        for (j = at; j != NR + 1; j++) { printf "%s%s", sep, L[j]; sep = "\n" }
+        exit
+      }
+      mark = "[... the middle of this turn is left out here - the record file has all of it ...]"
+      room = max - chars(mark) - 2
+      if (over(chars(mark) + 2, max)) room = 0
+      h = int(room * 2 / 5); t = room - h
+      used = 0; he = at - 1; hpart = ""
+      for (j = at; j != NR + 1; j++) {
+        c = chars(L[j]) + (j != at)
+        if (over(used + c, h)) { left = h - used - (j != at); if (int(left / 40) != 0) { hpart = first(L[j], left); he = j } break }
+        used += c; he = j
+      }
+      used = 0; ts = NR + 1; tpart = ""
+      for (j = NR; j != he; j--) {
+        c = chars(L[j]) + (j != NR)
+        if (over(used + c, t)) { left = t - used - (j != NR); if (int(left / 40) != 0) tpart = last(L[j], left); break }
+        used += c; ts = j
+      }
+      sep = ""
+      for (j = at; j != he + 1; j++) {
+        if (j == he && hpart != "") printf "%s%s", sep, hpart; else printf "%s%s", sep, L[j]
+        sep = "\n"
+      }
+      printf "%s%s", sep, mark; sep = "\n"
+      if (tpart != "") printf "%s%s", sep, tpart
+      for (j = ts; j != NR + 1; j++) printf "%s%s", sep, L[j]
+    }'
+}
