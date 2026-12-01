@@ -194,7 +194,7 @@ _principle_block() {
 }
 
 case "$cmd" in
-  kind|mark|status) ;;
+  kind|status) ;;
   *)
     if (( SESSION_SET )); then
       SKEY="$(scv_mp_session_key "$SESSION_ARG")"
@@ -224,41 +224,87 @@ TRANS_FILE="$TDIR/.help-transcript"    # v0.65.0+: 이 세션의 대화 기록 �
 EFFORT_ARG_FILE="$TDIR/.effort-arg"      # 0.89.0+: 도움말이 받은 이 세션의 effort 값(호스트가 값을 주지 않을 때만 쓴다)
 EFFORT_PEND_FILE="$TDIR/.effort-pending"   # 0.89.2+: 이번 턴에 줄을 실은 조건 "<조건>\x1f<턴 표>" — 턴 끝 · 선택 창 답에서 물었는지 본다
 EFFORT_ASKED_FILE="$JOURNAL_DIR/.effort-asked"  # 0.89.0+: 물은 조건들 "모델|지금 값|권장 값"(한 줄에 하나) — 프로젝트에서 같은 조건은 다시 묻지 않는다(새 세션도)
-SCAN_FILE="$TDIR/.help-guide-scan"    # v0.65.0+: 대화 기록을 어디까지 읽었나 — "<경로>\x1f<바이트>\x1f<표시된 모델 집합>"
+SCAN_FILE="$TDIR/.help-guide-scan"    # v0.65.0+: 대화 기록을 어디까지 읽었나 — "<경로>\x1f<바이트>\x1f<상태>\x1f2"(넷째 칸은 상태의 판 — 0.111.0+)
 _fsize() { stat -c '%s' "$1" 2>/dev/null || stat -f '%z' "$1" 2>/dev/null || printf ''; }
-_guide_set() {  # <대화 기록> → 마지막 압축 경계 뒤에 읽음 표시한 모델 집합(공백 구분, 없으면 빈 값) 또는 "N"(판단 못 함)
-  # 기록은 덧붙기만 한다 — 지난번에 읽은 곳(SCAN_FILE)부터 새로 붙은 부분만 읽고 집합을 이어 접는다(끝부분 읽기는 큰 파일에서도
-  # 수십 ms — 맥 기본 tail -c 는 건너뛰어 읽는다). 처음 · 파일이 바뀜 · 줄어듦이면 처음부터. 덜 적힌 마지막 줄은 다음에 다시 읽는다.
-  local t="$1" size cp co cs start=0 set="" lastb out len off
+# @effect _guide_sizes
+# 이유: 가이드 폴더의 원문 파일 이름과 크기를 읽는다
+_guide_sizes() {  # → 가이드 폴더의 원문들 "이름=바이트"(공백 구분). 이름은 글자 · 숫자 · 점 · 밑줄 · 붙임표만(그 밖은 뺀다).
+  local f n z out=""
+  [[ -n "$GUIDES_DIR" && -d "$GUIDES_DIR" ]] || return 0
+  for f in "$GUIDES_DIR"/*.md; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    n="${f##*/}"; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    z="$(_fsize "$f")"; [[ "$z" =~ ^[0-9]+$ ]] && (( z > 0 )) || continue
+    out="${out:+$out }$n=$z"
+  done
+  printf '%s' "$out"
+}
+# @effect _guide_need
+# 이유: 받은 원문 파일들의 크기를 읽는다
+_guide_need() {  # <경로>… → 그 파일들의 "이름=바이트"(공백 구분) — 없는 파일 · 빈 경로는 뺀다
+  local p n z out=""
+  for p in "$@"; do
+    [[ -n "$p" && -f "$p" && ! -L "$p" ]] || continue
+    n="${p##*/}"; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    z="$(_fsize "$p")"; [[ "$z" =~ ^[0-9]+$ ]] && (( z > 0 )) || continue
+    out="${out:+$out }$n=$z"
+  done
+  printf '%s' "$out"
+}
+# @effect _guide_set
+# 이유: 대화 기록과 지난 훑기 자리(.help-guide-scan)를 읽고, 새 훑기 자리와 상태를 그 파일에 쓴다
+_guide_set() {  # <대화 기록> → 마지막 요약 경계 뒤에 가이드 파일마다 모델에게 간 바이트의 상태(scv_mp_guide_fold) 또는 "N"(판단 못 함)
+  # 기록은 덧붙기만 한다 — 지난번에 읽은 곳(SCAN_FILE)부터 새로 붙은 부분만 읽고 상태를 이어 접는다(끝부분 읽기는 큰 파일에서도
+  # 수십 ms — 맥 기본 tail -c 는 건너뛰어 읽는다). 처음 · 파일이 바뀜 · 줄어듦 · 옛 판의 상태면 처음부터. 덜 적힌 마지막 줄은 다음에 다시 읽는다.
+  # 0.111.0+ — 읽음의 근거는 표시 명령이 아니라 읽은 증거다: 가이드 파일을 이름으로 든 도구 호출과, 그 호출의 결과로 모델에게 간 글의 크기.
+  local t="$1" size cp co cs cv start=0 st="" lastb out len off sizes names="" pend="" w
   [[ -n "$t" && -f "$t" && -r "$t" ]] || { printf 'N'; return 0; }
   command -v jq >/dev/null 2>&1 || { printf 'N'; return 0; }
   size="$(_fsize "$t")"; [[ "$size" =~ ^[0-9]+$ ]] || { printf 'N'; return 0; }
-  IFS=$'\x1f' read -r cp co cs <<< "$(_first_line "$SCAN_FILE")"
-  if [[ "$cp" == "$t" && "$co" =~ ^[0-9]+$ ]] && (( co <= size )); then
-    start=$co; set="$cs"
+  sizes="$(_guide_sizes)"; [[ -n "$sizes" ]] || { printf 'N'; return 0; }
+  for w in $sizes; do names="${names:+$names }${w%%=*}"; done
+  IFS=$'\x1f' read -r cp co cs cv <<< "$(_first_line "$SCAN_FILE")"
+  if [[ "$cp" == "$t" && "$cv" == "2" && "$co" =~ ^[0-9]+$ ]] && (( co <= size )); then
+    start=$co; st="$cs"
   else
     grep -m1 -qF '"type":"assistant"' "$t" 2>/dev/null || { printf 'N'; return 0; }   # 이 형식(줄마다 JSON 한 건)의 기록이 아니다
   fi
   if (( size > start )); then
+    for w in $st; do [[ "$w" == p:*:* ]] && { w="${w#p:}"; pend="${pend:+$pend }${w%%:*}"; }; done
     lastb="$(tail -c +"$size" "$t" 2>/dev/null | head -c 1 | od -An -tx1 2>/dev/null | tr -d ' \n')"
-    # 경계 줄은 표시 한 줄로, 이 명령 이름이 든 모델 줄은 그대로, 마지막 줄 길이는 끝에 — jq 가 차례대로 사건 줄로 바꾼다.
+    # 경계 줄은 표시 한 줄로, 가이드 파일 이름이 든 모델 줄과 그 호출의 결과 줄은 그대로, 마지막 줄 길이는 끝에 — jq 가 차례대로 사건 줄로 바꾼다.
     # 경계 표시는 JSON 키 그대로 찾는다 — 본문 글에 든 같은 글자는 따옴표가 이스케이프돼 맞지 않는다.
     out="$( { if (( start == 0 )); then head -c "$size" "$t"; else tail -c +"$((start + 1))" "$t" | head -c "$((size - start))"; fi; } 2>/dev/null \
-      | LC_ALL=C awk '{ len = length($0) }
-                      index($0, "\"subtype\":\"compact_boundary\"") { print "{\"scvB\":1}"; next }
-                      index($0, "model-prompting.sh") && index($0, "\"type\":\"assistant\"") { print }
-                      END { printf "{\"scvL\":%d}\n", len + 0 }' 2>/dev/null \
-      | jq -Rr 'fromjson? | if .scvB? == 1 then "B" elif .scvL? != null then "L\(.scvL)"
-                elif .type? == "assistant" then (.message.content[]? | select(.type? == "tool_use") | (.input.command? // empty) | strings
-                  | select(contains("model-prompting.sh")) | gsub("[\r\n]"; " ") | "M\u001f" + .)
+      | LC_ALL=C awk -v names="$names" -v pend="$pend" '
+          BEGIN { n = split(names, N, " "); m = split(pend, P0, " "); for (i = 1; i <= m; i++) P[P0[i]] = 1; np = m }
+          { len = length($0) }
+          index($0, "\"subtype\":\"compact_boundary\"") { print "{\"scvB\":1}"; for (k in P) delete P[k]; np = 0; next }
+          index($0, "\"type\":\"assistant\"") {
+            hit = 0; for (i = 1; i <= n; i++) if (index($0, N[i])) { hit = 1; break }
+            if (hit) {
+              print; s = $0
+              while (match(s, /"id":"[^"]+"/)) { P[substr(s, RSTART + 6, RLENGTH - 7)] = 1; np++; s = substr(s, RSTART + RLENGTH) }
+            }
+            next
+          }
+          np > 0 && index($0, "\"tool_use_id\":\"") { for (k in P) if (index($0, "\"tool_use_id\":\"" k "\"")) { print; delete P[k]; np--; break } }
+          END { printf "{\"scvL\":%d}\n", len + 0 }' 2>/dev/null \
+      | jq -Rr --arg names "$names" --arg q "'" '($names | split(" ")) as $N | fromjson? | if .scvB? == 1 then "B" elif .scvL? != null then "L\(.scvL)"
+                elif .type? == "assistant" then (.message.content[]? | select(.type? == "tool_use") | . as $t | ($t.input | tostring) as $in
+                  | [ $N[] | select(. as $n | $in | test("(^|[/ \"=" + $q + "])" + ($n | gsub("[.]"; "[.]")) + "($|[^A-Za-z0-9._-])")) ] as $hit
+                  | select(($hit | length) > 0 and (($t.id? // "") | type == "string" and length > 0))
+                  | "C\u001f\($t.id)\u001f\($hit | join("+"))")
+                elif .type? == "user" then (.message.content? | if type == "array" then .[] else empty end | select(.type? == "tool_result")
+                  | select((.tool_use_id? // "") | type == "string" and length > 0)
+                  | "O\u001f\(.tool_use_id)\u001f\(.content | if type == "array" then (map(.text? // "") | join("")) elif type == "string" then . else "" end | utf8bytelength)")
                 else empty end' 2>/dev/null)"
     len="$(printf '%s\n' "$out" | sed -n 's/^L\([0-9][0-9]*\)$/\1/p' | tail -n 1)"; [[ "$len" =~ ^[0-9]+$ ]] || len=0
     off=$size; [[ "$lastb" == "0a" ]] || off=$(( size - len ))
     (( off >= start )) || off=$start
-    set="$(scv_mp_guide_fold "$set" "$(printf '%s\n' "$out" | grep -v '^L[0-9]*$')")"
-    _put "$SCAN_FILE" "$(printf '%s\x1f%s\x1f%s' "$t" "$off" "$set")"
+    st="$(scv_mp_guide_fold "$st" "$(printf '%s\n' "$out" | grep -v '^L[0-9]*$')" "$sizes")"
+    _put "$SCAN_FILE" "$(printf '%s\x1f%s\x1f%s\x1f2' "$t" "$off" "$st")"
   fi
-  printf '%s' "$set"
+  printf '%s' "$st"
 }
 
 ID="$(scv_mp_normalize_id "$MODEL_RAW")"
@@ -356,21 +402,10 @@ _on() {  # 0.88.0+ — 다시 쓰기 · 등록 장치가 켜졌나: 스위치가
 _token_new() { local n; n="$(head -c 4 /dev/urandom 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')"; [[ "$n" =~ ^[0-9a-f]{8}$ ]] || n="$(printf '%04x%04x' "$RANDOM" "$RANDOM")"; printf '%s' "$n"; }
 _last_model() { local m; m="$(_first_line "$LAST_FILE")"; m="${m//[[:space:]]/}"; [[ "$m" == "none" ]] && m=""; printf '%s' "$m"; }
 
-# 가이드 판단 — 이 모델의 원문을 읽어야 하나(load · loaded · none). 도움말 스크립트(guide)와 등록(register)이 같이 쓴다.
-#   guide    : GUIDE 줄을 모두 내고, 종료 훅이 결과로 판정할 이번 턴 기록(.help-guide-turn)을 쓴다.
-#   register : 원문을 읽어야 할 때(load)만 같은 줄을 낸다 — 그 밖에는 등록 출력이 그대로다. 이번 턴 기록은 건드리지 않는다
-#              (읽지 않은 채 턴이 끝나면 다음 턴의 매 턴 훅이 같은 안내를 다시 싣는다).
-# 두 길 모두 마지막으로 본 모델(.help-guide-last)을 적는다 — 새 컨텍스트의 첫 턴에 매 턴 훅이 그 원문 경로를 싣는다.
-# @effect _guide_run
-# 이유: 가이드 폴더 · 읽음 기록 · 대화 기록을 읽고, 마지막으로 본 모델 · 이번 턴 기록 · effort 값 파일을 쓴다
-_guide_run() {
-  local mode="${1:-guide}" KEY="$KEY" MDATE="$MDATE" MISSING MPATH CPATH COMMON_ONLY RID HAVE DEC AGE REFRESH _h _r _e _tdec _detail _all _cmd _tl
-  # 0.89.0+ — 받은 effort 값(모델이 --effort 로 넘긴 것)을 이 세션 자리에 적어 둔다(값 낱말일 때만). 출력은 바뀌지 않는다.
-  if [[ -n "$EFFORT_ARG" ]]; then _e="$(scv_mp_effort_word "$EFFORT_ARG")"; [[ -n "$_e" ]] && _put "$EFFORT_ARG_FILE" "$_e"; fi
-  if [[ -z "$INDEX_FILE" && -z "${SCV_PROMPTING_GUIDES:-}" && -z "$ID" ]]; then
-    if [[ "$mode" == guide ]]; then echo "GUIDE: none"; fi
-    return 0
-  fi
+# @effect _guide_paths
+# 이유: 가이드 폴더에서 이 모델의 원문 · 공통 원문 · 발췌본이 있는지 본다
+_guide_paths() {  # 부르는 쪽의 MISSING · MPATH · CPATH 를 채운다 — 이 모델이 읽을 원문 경로(없으면 빈 값)와 빠진 파일 이름
+  local _h
   MISSING=""
   MPATH=""; CPATH=""
   if [[ -n "$ROW" && -z "$MFILE" ]]; then
@@ -392,6 +427,44 @@ _guide_run() {
     _h=0; [[ -f "$GUIDES_DIR/excerpt-$CFILE" && ! -L "$GUIDES_DIR/excerpt-$CFILE" ]] && _h=1
     CPATH="$GUIDES_DIR/$(scv_mp_read_name "$CFILE" "$_h")"
   fi
+}
+
+# @effect _guide_unread
+# 이유: 가이드 원문의 크기와 이 세션의 대화 기록을 읽는다(읽지 않은 것으로 나오면 0.5초 뒤 한 번 더 읽는다)
+_guide_unread() {  # → 대화 기록으로 보아 아직 모델에게 가지 않은 원문 경로들(줄마다 하나). 판단 못 함 · 다 읽음 · 가이드 없음이면 빈 값.
+  # 부르는 쪽이 _guide_paths 를 먼저 부른다(MPATH · CPATH). 결과 줄이 기록에 늦게 적히는 호스트를 위해 한 번 다시 본다.
+  local need st miss n p try
+  [[ "$SWITCH" == "on" && -z "$MISSING" && -n "$MPATH$CPATH" ]] || return 0
+  need="$(_guide_need "$MPATH" "$CPATH")"; [[ -n "$need" ]] || return 0
+  for try in 1 2; do
+    st="$(_guide_set "$(_first_line "$TRANS_FILE")")"
+    [[ "$st" == "N" ]] && return 0
+    miss="$(scv_mp_guide_missing "$st" "$need")"
+    [[ -n "$miss" ]] || return 0
+    (( try == 1 )) && sleep 0.5 2>/dev/null
+  done
+  for n in $miss; do
+    for p in "$MPATH" "$CPATH"; do [[ -n "$p" && "${p##*/}" == "$n" ]] && printf '%s\n' "$p"; done
+  done
+  return 0
+}
+
+# 가이드 판단 — 이 모델의 원문을 읽어야 하나(load · loaded · none). 도움말 스크립트(guide)와 등록(register)이 같이 쓴다.
+#   guide    : GUIDE 줄을 모두 내고, 종료 훅이 결과로 판정할 이번 턴 기록(.help-guide-turn)을 쓴다.
+#   register : 원문을 읽어야 할 때(load)만 같은 줄을 낸다 — 그 밖에는 등록 출력이 그대로다. 이번 턴 기록은 건드리지 않는다
+#              (읽지 않은 채 턴이 끝나면 다음 턴의 매 턴 훅이 같은 안내를 다시 싣는다).
+# 두 길 모두 마지막으로 본 모델(.help-guide-last)을 적는다 — 새 컨텍스트의 첫 턴에 매 턴 훅이 그 원문 경로를 싣는다.
+# @effect _guide_run
+# 이유: 가이드 폴더 · 읽음 기록 · 대화 기록을 읽고, 마지막으로 본 모델 · 이번 턴 기록 · effort 값 파일을 쓴다
+_guide_run() {
+  local mode="${1:-guide}" KEY="$KEY" MDATE="$MDATE" MISSING MPATH CPATH COMMON_ONLY RID HAVE DEC AGE REFRESH _h _r _e _tdec _detail _all _cmd _tl
+  # 0.89.0+ — 받은 effort 값(모델이 --effort 로 넘긴 것)을 이 세션 자리에 적어 둔다(값 낱말일 때만). 출력은 바뀌지 않는다.
+  if [[ -n "$EFFORT_ARG" ]]; then _e="$(scv_mp_effort_word "$EFFORT_ARG")"; [[ -n "$_e" ]] && _put "$EFFORT_ARG_FILE" "$_e"; fi
+  if [[ -z "$INDEX_FILE" && -z "${SCV_PROMPTING_GUIDES:-}" && -z "$ID" ]]; then
+    if [[ "$mode" == guide ]]; then echo "GUIDE: none"; fi
+    return 0
+  fi
+  _guide_paths
   # 0.88.0+ — 색인에 이 모델의 행이 없어도 공통 원문이 있으면 그것만 읽게 한다(요구 항목 표가 없어져, 가이드 없는 모델이
   # 다시 쓸 근거가 공통 원문뿐이다). 읽음 기록에는 "<id>@common" 으로 남긴다 — 나중에 이 모델의 행이 생기면 다시 읽게.
   COMMON_ONLY=0; RID="$ID"
@@ -400,10 +473,11 @@ _guide_run() {
   fi
   HAVE=0; [[ -n "$ROW" || "$COMMON_ONLY" == "1" ]] && HAVE=1
   DEC="$(scv_mp_decision "$HAVE" "$RECORD" "$NONCE" "$RID")"
-  # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다: 마지막 압축 경계 뒤에 이 모델의 읽음 표시 명령이 있으면 loaded.
+  # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다: 마지막 압축 경계 뒤에 이 모델의 원문이 모델에게 갔으면 loaded
+  # (0.111.0+ — 표시 명령이 아니라 읽은 증거: 원문 파일을 든 호출의 결과 글이 파일 크기의 90% 이상).
   # 재접속 · 이어받기 · 턴 수 · 규약 다시 읽기(지문이 바뀜)만으로는 다시 읽게 하지 않는다. 기록을 못 읽으면 위 판단 그대로.
   if [[ "$DEC" == "load" || "$DEC" == "loaded" ]]; then
-    _tdec="$(scv_mp_guide_decide "$(_guide_set "$(_first_line "$TRANS_FILE")")" "$ID")"
+    _tdec="$(scv_mp_guide_decide "$(_guide_set "$(_first_line "$TRANS_FILE")")" "$(_guide_need "$MPATH" "$CPATH")")"
     [[ -n "$_tdec" ]] && DEC="$_tdec"
   fi
   AGE="$(scv_mp_age_days "$MDATE" "$TODAY")"
@@ -445,10 +519,15 @@ case "$cmd" in
   mark)
     # 색인에 있는 모델만 기록한다 — 모르는 모델을 "읽음" 으로 적으면 나중에 색인이 생겨도 load 가 안 뜬다.
     # 0.88.0+ — 행이 없는 모델도 공통 원문이 있으면 "<id>@common" 으로 기록한다(행이 생기면 id 가 달라 다시 읽는다).
+    MISSING=""; MPATH=""; CPATH=""; _guide_paths   # 이 모델이 읽을 원문 경로 — 아래에서 행을 바꾸기 전에 정한다
     if [[ -z "$ROW" && "$SWITCH" == "on" && -n "$ID" && -n "$CFILE" && -f "$GUIDES_DIR/$CFILE" && ! -L "$GUIDES_DIR/$CFILE" ]]; then
       ID="$ID@common"; KEY="$(scv_mp_common_key "$INDEX")"; ROW="common"
     fi
     [[ -n "$ROW" ]] || { echo "GUIDE_MARK: skipped (no guide for this model)"; exit 0; }
+    # 0.111.0+ — 대화 기록으로 보아 원문이 모델에게 가지 않았으면 적지 않는다(읽었다는 말만으로는 읽음이 아니다).
+    # 기록을 읽을 수 없는 호스트는 지금처럼 적는다.
+    _un="$(_guide_unread)"
+    if [[ -n "$_un" ]]; then scv_mp_guide_refuse_lines mark "$_un"; exit 0; fi
     mkdir -p "$JOURNAL_DIR" 2>/dev/null || exit 0
     # 맥락 지문이 아직 없으면(새 세션 · 요약 · 비움 · 재개 뒤의 첫 읽음 표시) 여기서 만든다 — 0.109.0 까지는 도움말 규약을 읽었다는
     # 표시가 만들었다. 못 만들면 빈 지문으로 적힌다: 빈 지문은 증거가 아니라서 다음에 다시 읽게 된다(안전한 쪽).
@@ -492,19 +571,6 @@ case "$cmd" in
     _rn="${RECORD%%$'\x1f'*}"; _read=0; [[ -n "$_rn" && "$_rn" == "$NONCE" ]] && _read=1
     [[ -n "$SESSION_ARG" && "$SESSION_ARG" != "$STATE_SESSION" ]] && _read=0
     _lm="$(_last_model)"
-    # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다(마지막 압축 경계 뒤에 지난 모델의 읽음 표시 명령이 있나).
-    # 재접속 · 이어받기 · 세션 표식 초기화만으로는 다시 읽게 하지 않는다. 기록을 못 읽으면 위 판단 그대로.
-    if [[ -n "$_lm" ]]; then
-      _tr="$TRANSCRIPT_ARG"; [[ -n "$_tr" ]] || _tr="$(_first_line "$TRANS_FILE")"
-      case "$(scv_mp_guide_decide "$(_guide_set "$_tr")" "$(scv_mp_normalize_id "$_lm")")" in
-        loaded) _read=1 ;;
-        load) _read=0 ;;
-      esac
-    fi
-    _warned=0
-    for _wf in "$WARN_FILE" "$JOURNAL_DIR/.help-warn"; do   # v0.65.0+ — 매 턴 훅은 공용 자리에 남은 경고도 싣는다(그 훅 참조)
-      [[ -f "$_wf" && ! -L "$_wf" ]] && head -c 4096 "$_wf" 2>/dev/null | grep -q '^\[SCV 가이드\]' && _warned=1
-    done
     _rec=""; [[ -f "$LAST_FILE" && ! -L "$LAST_FILE" ]] && _rec="$(head -c 4096 "$LAST_FILE" 2>/dev/null)"
     # 0.78.0+ — 기록의 경로를 지금 설치본 자리로(그 자리에 같은 이름의 원문이 다 있을 때만).
     if [[ -n "$_rec" && -n "$GUIDES_DIR" && -d "$GUIDES_DIR" ]]; then
@@ -512,6 +578,22 @@ case "$cmd" in
       while IFS= read -r _gl; do [[ "$_gl" == "GUIDE_FILE: "* && ! -f "${_gl#GUIDE_FILE: }" ]] && _okr=0; done <<< "$_reb"
       (( _okr )) && _rec="$_reb"
     fi
+    # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다(0.111.0+: 마지막 압축 경계 뒤에 지난 모델의 원문이 모델에게 갔나 —
+    # 표시 명령이 아니라 읽은 증거). 재접속 · 이어받기 · 세션 표식 초기화만으로는 다시 읽게 하지 않는다. 기록을 못 읽으면 위 판단 그대로.
+    if [[ -n "$_lm" ]]; then
+      _tr="$TRANSCRIPT_ARG"; [[ -n "$_tr" ]] || _tr="$(_first_line "$TRANS_FILE")"
+      _gp=(); while IFS= read -r _gl; do [[ "$_gl" == "GUIDE_FILE: "* ]] && _gp+=("${_gl#GUIDE_FILE: }"); done <<< "$_rec"
+      case "$(scv_mp_guide_decide "$(_guide_set "$_tr")" "$(_guide_need ${_gp[@]+"${_gp[@]}"})")" in
+        loaded) _read=1 ;;
+        load) _read=0 ;;
+      esac
+    fi
+    # 가이드 경고가 이미 예약돼 있으면 그것이 같은 내용을 싣는다 — 머리글이 같아도 원문 줄을 싣지 않는 경고(다시 쓴 요청을 보이지
+    # 않음)는 예약으로 보지 않는다(0.111.0+: 그 경고가 가이드 안내를 가려 요약 뒤 한 턴이 안내 없이 돌았다).
+    _warned=0
+    for _wf in "$WARN_FILE" "$JOURNAL_DIR/.help-warn"; do   # v0.65.0+ — 매 턴 훅은 공용 자리에 남은 경고도 싣는다(그 훅 참조)
+      [[ -f "$_wf" && ! -L "$_wf" ]] && [[ "$(scv_mp_warn_carries_guide "$(head -c 4096 "$_wf" 2>/dev/null)")" == "1" ]] && _warned=1
+    done
     # v0.62.0+: 매 턴(모든 메시지) 새 표를 쓰고 다시 쓰기 · 등록 블록을 싣는다 — 가이드 색인이 있는 호스트에서만.
     if (( _haslist )) && _lean; then
       # 0.97.0+ 가벼운 루프(계획 lean-loop): 쓰기 거절(등록 전)을 풀 자리표시 등록을 둔다.
@@ -648,6 +730,15 @@ case "$cmd" in
         echo "REGISTER: incomplete — verify needs the expected time of the cheapest check (e.g. 'verify | - | 관련 시험 한 번 · 30초')"
         exit 0
       fi
+    fi
+    # 0.111.0+ — 대화 기록으로 보아 이 모델의 가이드 원문이 모델에게 가지 않았으면 등록하지 않는다: 가이드 없이 다시 쓴 요청을
+    # 받아 주면 그 턴은 가이드 없이 돈다. 마지막으로 본 모델은 적어 둔다(다음 턴 시작 글이 같은 안내를 싣게).
+    MISSING=""; MPATH=""; CPATH=""; _guide_paths
+    _un="$(_guide_unread)"
+    if [[ -n "$_un" ]]; then
+      _guide_run register >/dev/null 2>&1
+      scv_mp_guide_refuse_lines register "$_un"
+      exit 0
     fi
     _tok="$(_first_line "$TOKEN_FILE")"
     _red="$_sub"; [[ -f "$SCRIPT_DIR/journal-append.sh" ]] && _red="$(printf '%s' "$_sub" | bash "$SCRIPT_DIR/journal-append.sh" --redact-only 2>/dev/null || printf '%s' "$_sub")"
