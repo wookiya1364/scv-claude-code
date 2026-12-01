@@ -8,12 +8,15 @@
 # conversations/); the only things this hook writes are per-session marks in
 # the journal folder (the reset below, and one line that pairs this session
 # with the conversation record file it continues).
-# After a clear (`source` is `clear`) the active conversation is printed as its
-# last part only (12,000 characters, starting at a turn heading) plus one line
-# naming the full record file — a clear is meant to empty the context, and the
-# whole record would fill it again. The recap (active plans, recent decisions)
-# is left out after a clear as well: one line names the command that prints it.
-# Compact, resume and an unknown source keep the recap and the whole text.
+# The whole text this hook prints stays under 9,000 characters: the host app
+# shows the model only the first 2 KB of a hook text longer than 10,000
+# characters (measured 2026-12-01). The conversation record this session was
+# writing (the turn-end hook's file) is picked first; when it does not fit, its
+# last turn is printed at the top, then the last part that fits (starting at a
+# turn heading) and one line naming the full record file. After a clear
+# (`source` is `clear`) the recap (active plans, recent decisions) is left out:
+# one line names the command that prints it. Compact, resume and an unknown
+# source keep the recap.
 #
 # Contract (see docs/wrapper-integration.md §6 "Hook seam" in scv-core):
 #   - The host's session-start event pipes ONE JSON object to stdin. When it
@@ -121,9 +124,13 @@ except Exception:
   fi
 fi
 
+# 찍기 전에 모은다 — 앱은 이 훅이 싣는 글이 10,000자를 넘으면 앞 2KB 만 모델에게 보이고 나머지를 파일로 돌린다(2026-12-01 실제
+# 실행으로 확인: 10,000자는 그대로, 10,001자는 잘림, 글자 수 기준). 그래서 머리말 · 되찾기 · 대화 목록을 먼저 글로 모으고, 기록은
+# 남은 자리에만 싣는다. 전체 한도는 9,000자다(앱의 한도보다 1,000자 작게).
+_scv_limit=9000; _scv_last_max=1200; _scv_min_room=300
+
 # ---------- 1. 머리말 --------------------------------------------------------
-scv_resume_header "$SOURCE"
-printf '\n'
+_scv_head="$(scv_resume_header "$SOURCE")"
 
 # ---------- 2. 되찾기 — 기존 조립기 그대로 ---------------------------------------
 # recap.sh 는 진행 중 계획(제목·상태), 최근 결정 5건(색인 줄 + 펼치는 명령), 막힌 것,
@@ -132,27 +139,27 @@ printf '\n'
 # 훅 템플릿도 같다. 여기만 SCV_DIR 을 따르면 스위치는 한 폴더에서 읽고 내용은 다른
 # 폴더에서 싣는 어긋남이 생긴다 (적대 검증에서 재현).
 _scv_recap="$CORE_HOME/scripts/recap.sh"
+_scv_recap_txt=""
 if [[ "$SOURCE" == clear ]]; then
   # 비운 뒤에는 되찾기 묶음을 싣지 않는다(사용자 결정 2026-11-25) — 비우기는 컨텍스트를 가볍게 하려는 것이고,
   # 진행 중인 계획은 매 턴 글이 싣는다. 필요할 때 부를 명령 한 줄만 남긴다.
   if [[ -f "$_scv_recap" ]]; then
-    printf '%s\n\n' "[SCV resume] recap left out after a clear (active plans · recent decisions) — the per-turn text names the plans in progress; run it when you need it: SCV_DIR=scv bash ${_scv_recap}"
+    _scv_recap_txt="[SCV resume] recap left out after a clear (active plans · recent decisions) — the per-turn text names the plans in progress; run it when you need it: SCV_DIR=scv bash ${_scv_recap}"
   fi
 elif [[ -f "$_scv_recap" ]]; then
-  SCV_DIR=scv bash "$_scv_recap" 2>/dev/null || true
-  printf '\n'
+  _scv_recap_txt="$(SCV_DIR=scv bash "$_scv_recap" 2>/dev/null || true)"
 fi
 
-# ---------- 3. 활성 대화 — 가장 최근 것 하나는 전문, 나머지는 경로만 ------------------
+# ---------- 3. 대화 기록 — 방금까지 적던 것 하나는 글로, 나머지는 경로만 ------------------
 # 최상위 scv/conversations/*.md 만 본다 — archive/ 는 끝난 대화다. 심볼릭 링크는 따라가지
 # 않는다 (저장소 밖 파일을 실을 수 있다 — 설정 파일 읽기와 같은 규칙). 탭·개행이 든
 # 파일명은 건너뛴다 — 아래 줄 목록의 구분자라서.
-# 전문은 가림 필터를 거쳐서만 나간다. 필터가 없으면 경로만 싣고 본문은 싣지 않는다.
-# 비운 뒤(source 가 clear)에는 가림을 거친 글의 끝부분만 싣는다 — 가림이 먼저, 자르기가 나중이다.
+# 글은 가림 필터를 거쳐서만 나간다. 필터가 없으면 경로만 싣고 본문은 싣지 않는다. 가림이 먼저, 자르기가 나중이다.
 # 파일마다 프로세스를 띄우지 않는다 — status 는 awk 한 번, mtime 은 stat 한 번으로
 # 전부 읽는다 (파일 3천 개에서 21초 → 래퍼 제한 30초에 닿았다).
 _scv_conv_dir="scv/conversations"
 _scv_redact="$CORE_HOME/scripts/journal-append.sh"
+_scv_pick=""; _scv_pick_ok=0; _scv_lists=""; _scv_full=""; _scv_body=""; _scv_last=""; _scv_cut=0; _scv_legacy=0
 if [[ -d "$_scv_conv_dir" ]]; then
   _scv_files=()
   for _f in "$_scv_conv_dir"/*.md; do
@@ -202,52 +209,94 @@ if [[ -d "$_scv_conv_dir" ]]; then
   # 3일 넘게 손대지 않은 active 대화는 전문을 싣지 않고 경로만 알린다 — 끝났는데 표시가 남은 대화다(사용자 결정 2026-11-13).
   _scv_now="$(date +%s 2>/dev/null || echo 0)"; _scv_stale_secs=259200
   _scv_pick="$(scv_resume_pick "$_scv_lines" "$_scv_linked" "$_scv_now" "$_scv_stale_secs")"
-  # 비운 뒤인데 고른 것이 없으면 표시와 상관없이 가장 최근에 손댄 기록(같은 기준 안)을 싣는다 — 대시보드가 그 기록을
-  # 보고 비웠다. 일하던 대화가 계획으로 넘어가 표시가 바뀌면 위의 고르기에서 빠진다.
-  if [[ -z "$_scv_pick" && "$SOURCE" == clear ]] && declare -F scv_resume_pick_recent >/dev/null 2>&1; then
-    _scv_pick="$(scv_resume_pick_recent "$_scv_lines" "$_scv_now" "$_scv_stale_secs")"
+  # 비운 뒤에는 표시와 상관없이 가장 최근에 손댄 기록(같은 기준 안)도 후보다 — 대시보드가 그 기록을 보고 비웠다.
+  _scv_recent=""
+  if [[ "$SOURCE" == clear ]] && declare -F scv_resume_pick_recent >/dev/null 2>&1; then
+    _scv_recent="$(scv_resume_pick_recent "$_scv_lines" "$_scv_now" "$_scv_stale_secs")"
+    [[ -n "$_scv_pick" ]] || _scv_pick="$_scv_recent"
+  fi
+  # 방금까지 적던 기록부터 고른다(2026-12-01): 이 세션이 잇는 기록(턴 끝 훅의 세션-파일 표) → 비운 뒤라면 가장 최근에 손댄 기록 →
+  # 위에서 고른 것. 계획에 이어진 옛 대화가 앞에 서면 새 대화가 방금 한 일 대신 며칠 전 대화를 받는다(2026-12-01 실제 세션).
+  # 표의 값이 '@' 로 시작하면 아직 짝을 모른다는 표시다 — 그때는 다음 후보로 넘어간다.
+  _scv_mine=""
+  _scv_tab="${SCV_JOURNAL_DIR:-scv/journal}/.help-rec-sessions"
+  if [[ -n "${_scv_ssid:-}" && -f "$_scv_tab" && ! -L "$_scv_tab" ]]; then
+    _scv_mine="$(LC_ALL=C awk -F'\t' -v s="$_scv_ssid" '$1 == s && $2 != "" && substr($2, 1, 1) != "@" { f = $2 } END { if (f != "") print f }' "$_scv_tab" 2>/dev/null || true)"
+    if [[ -n "$_scv_mine" && "$_scv_mine" != */* ]]; then _scv_mine="$_scv_conv_dir/$_scv_mine"; else _scv_mine=""; fi
+  fi
+  if declare -F scv_resume_live_pick >/dev/null 2>&1; then
+    _scv_live="$(scv_resume_live_pick "$_scv_lines" "$_scv_mine" "$_scv_recent" "$_scv_pick" 2>/dev/null || true)"
+    [[ -n "$_scv_live" ]] && _scv_pick="$_scv_live"
   fi
   _scv_stale="$(scv_resume_stale "$_scv_lines" "$_scv_pick" "$_scv_now" "$_scv_stale_secs")"
   # 고른 경로가 정말 그 폴더의 일반 파일인지 한 번 더 — 줄 목록이 깨졌어도 엉뚱한
   # 파일을 싣지 않는다.
-  _scv_pick_ok=0
   [[ -n "$_scv_pick" && -f "$_scv_pick" && ! -L "$_scv_pick" && "$_scv_pick" == "$_scv_conv_dir"/*.md ]] && _scv_pick_ok=1
   _scv_others="$(scv_resume_other_active "$_scv_lines" "$_scv_pick" "$_scv_now" "$_scv_stale_secs")"
-  # 비운 뒤에는 기록 전체가 아니라 끝부분(12,000자, 턴 머리 줄에서 시작)을 싣는다 — 전체를 실으면 방금 비운 컨텍스트가
-  # 다시 찬다. 요약 · 재개 · 종류를 모르는 시작은 전과 같이 전체다. 가림 필터를 먼저 거친 글을 자른다(잘린 자리에 걸친
-  # 비밀값을 필터가 놓치지 않게). 자르지 못하면(함수 없음 · 빈 결과) 아래에서 전과 같이 전체를 찍는다.
-  _scv_tail_max=12000; _scv_body=""; _scv_cut=0
-  if (( _scv_pick_ok )) && [[ "$SOURCE" == clear && -f "$_scv_redact" ]] && declare -F scv_resume_tail >/dev/null 2>&1; then
-    _scv_full="$(bash "$_scv_redact" --redact-only < "$_scv_pick" 2>/dev/null || true)"
-    _scv_body="$(scv_resume_tail "$_scv_full" "$_scv_tail_max" 2>/dev/null || true)"
-    [[ -n "$_scv_body" && "$_scv_body" != "$_scv_full" ]] && _scv_cut=1
-  fi
-  if (( _scv_pick_ok )); then
-    if (( _scv_cut )); then
-      printf '%s\n' "[SCV resume] active conversation — ${_scv_pick} (most recent; its last part follows)"
-    else
-      printf '%s\n' "[SCV resume] active conversation — ${_scv_pick} (most recent; its full text follows)"
-    fi
-  fi
   if [[ -n "$_scv_others" ]]; then
-    printf '%s\n' "[SCV resume] other active conversations (path only):"
-    printf '%s\n' "$_scv_others" | sed 's/^/  · /'
+    _scv_lists+="[SCV resume] other active conversations (path only):"$'\n'"$(printf '%s\n' "$_scv_others" | sed 's/^/  · /')"$'\n'
   fi
   if [[ -n "$_scv_stale" ]]; then
-    printf '%s\n' "[SCV resume] conversations marked active but not touched for over 3 days (path only — likely finished):"
-    printf '%s\n' "$_scv_stale" | sed 's/^/  · /'
+    _scv_lists+="[SCV resume] conversations marked active but not touched for over 3 days (path only — likely finished):"$'\n'"$(printf '%s\n' "$_scv_stale" | sed 's/^/  · /')"$'\n'
   fi
+  # 기록은 남은 자리에만 싣는다. 가림 필터를 먼저 거친 글을 자른다(잘린 자리에 걸친 비밀값을 필터가 놓치지 않게).
+  # 다 들어가면 전체를, 넘치면 마지막 턴 한 덩어리를 맨 위에 두고 끝부분(턴 머리 줄에서 시작)을 싣는다. 시작의 종류와 상관없이
+  # 같다 — 요약 · 다시 열기 뒤에 전체를 싣던 것도 긴 기록에서는 앱이 잘라 앞 2KB 만 닿았다.
+  # 세는 함수나 자르는 함수가 없거나 실패하면 전과 같이 전체를 찍는다 — 훅은 세션을 막지 않는다.
   if (( _scv_pick_ok )) && [[ -f "$_scv_redact" ]]; then
-    if [[ -n "$_scv_body" ]]; then
-      if (( _scv_cut )); then
-        printf '%s\n' "[SCV resume] full record: ${_scv_pick} — only its last part follows (the context was cleared); read that file when you need an earlier turn."
+    _scv_full="$(bash "$_scv_redact" --redact-only < "$_scv_pick" 2>/dev/null || true)"
+    if [[ -n "$_scv_full" ]] && declare -F scv_resume_budget >/dev/null 2>&1 && declare -F scv_resume_tail >/dev/null 2>&1; then
+      _scv_line_full="[SCV resume] active conversation — ${_scv_pick} (most recent; its full text follows)"
+      _scv_line_part="[SCV resume] active conversation — ${_scv_pick} (most recent; its last part follows)"
+      _scv_line_last="[SCV resume] last turn of that conversation (${_scv_pick}) — what the user said, the rewritten request and the end of the answer. Start from here:"
+      _scv_line_place="[SCV resume] full record: ${_scv_pick} — only the part that fits follows (a longer text does not reach you); read that file when you need an earlier turn."
+      _scv_room="$(scv_resume_budget "$_scv_limit" "$_scv_head" "" "$_scv_recap_txt" "" "$_scv_line_full" "$_scv_lists" "" 2>/dev/null || true)"
+      case "$_scv_room" in ''|*[!0-9]*) _scv_room=0 ;; esac
+      if (( _scv_room >= _scv_min_room )); then
+        _scv_body="$(scv_resume_tail "$_scv_full" "$_scv_room" 2>/dev/null)" || _scv_legacy=1
+        [[ -n "$_scv_body" ]] || _scv_legacy=1
       fi
-      printf '%s\n' "$_scv_body"
+      if (( ! _scv_legacy )) && [[ "$_scv_body" != "$_scv_full" ]]; then
+        _scv_cut=1; _scv_body=""
+        if declare -F scv_resume_last_turn >/dev/null 2>&1; then
+          _scv_last="$(scv_resume_last_turn "$_scv_full" "$_scv_last_max" 2>/dev/null || true)"
+        fi
+        _scv_room="$(scv_resume_budget "$_scv_limit" "$_scv_head" "" "$_scv_line_last" "$_scv_last" "" "$_scv_recap_txt" "" "$_scv_line_part" "$_scv_lists" "$_scv_line_place" "" 2>/dev/null || true)"
+        case "$_scv_room" in ''|*[!0-9]*) _scv_room=0 ;; esac
+        if (( _scv_room >= _scv_min_room )); then
+          _scv_body="$(scv_resume_tail "$_scv_full" "$_scv_room" 2>/dev/null || true)"
+        fi
+      fi
     else
-      bash "$_scv_redact" --redact-only < "$_scv_pick" 2>/dev/null || true
+      _scv_legacy=1
     fi
-    printf '\n'
   fi
+fi
+
+# ---------- 찍기 ---------------------------------------------------------------
+printf '%s\n\n' "$_scv_head"
+if (( _scv_cut )) && [[ -n "$_scv_last" ]]; then
+  printf '%s\n%s\n\n' "$_scv_line_last" "$_scv_last"
+fi
+[[ -n "$_scv_recap_txt" ]] && printf '%s\n\n' "$_scv_recap_txt"
+if (( _scv_pick_ok )); then
+  if (( _scv_cut )); then
+    printf '%s\n' "[SCV resume] active conversation — ${_scv_pick} (most recent; its last part follows)"
+  else
+    printf '%s\n' "[SCV resume] active conversation — ${_scv_pick} (most recent; its full text follows)"
+  fi
+fi
+[[ -n "$_scv_lists" ]] && printf '%s' "$_scv_lists"
+if (( _scv_pick_ok )) && [[ -f "$_scv_redact" ]]; then
+  if (( _scv_legacy )); then
+    if [[ -n "$_scv_full" ]]; then printf '%s\n' "$_scv_full"; else bash "$_scv_redact" --redact-only < "$_scv_pick" 2>/dev/null || true; fi
+  elif (( _scv_cut )); then
+    printf '%s\n' "$_scv_line_place"
+    [[ -n "$_scv_body" ]] && printf '%s\n' "$_scv_body"
+  else
+    printf '%s\n' "$_scv_body"
+  fi
+  printf '\n'
 fi
 
 exit 0
