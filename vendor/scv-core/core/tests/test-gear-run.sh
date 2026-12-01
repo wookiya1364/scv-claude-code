@@ -539,5 +539,91 @@ if [[ -f "$GMD" ]]; then
   [[ $t54 == 1 ]] && ok "T54 기어 규약 — 빠진 값은 선택 도구로 안내(기본값이 첫 보기 · 준 값은 안 물음 · 사람 없으면 기본값)" || bad "T54 규약 글에 빠진 구절"
 else ok "T54 (규약 글 없음 — 건너뜀)"; fi
 
+# T55 ~ T63 — 기어 글의 confirm: none 한 줄: 그 기어만 밖으로 톱니 앞에서 멈추지 않는다
+# (계획 20261201-wookiya1364-gear-confirm-none-switch · TESTS.md T1 ~ T8)
+# @effect gear_md
+# 이유: 기어 글 파일을 주어진 맨 위 줄들과 본문으로 바꿔 쓴다 — 인자: 이름 · 맨 위 줄들 · (본문)
+gear_md() { mkdir -p "scv/gears/$1"; printf '%s\n\n%s\n' "$2" "${3:-# $1}" > "scv/gears/$1/GEAR.md"; }
+mkproj noconf
+tooth out-a outward text text ': > a.marker; tr a-z A-Z'
+tooth out-b outward text text ': > b.marker; sed "s/$/!/"'
+gear_md free $'flow: out-a | out-b\nin: text\nout: text\nconfirm: none\ndoes: 확인 없이 보낸다'
+gear_md asks $'flow: out-a | out-b\nin: text\nout: text\ndoes: 확인 받고 보낸다'
+bash "$G" index >/dev/null
+
+# T55 — 줄이 있는 기어: 멈추지 않고 끝까지, 건너뛴 확인마다 알림 한 줄
+o="$(printf 'hi\n' | bash "$G" run free 2>"$WORK/e55")"; rc=$?
+n="$(grep -c '^GEAR_NO_CONFIRM: ' "$WORK/e55")"
+[[ $rc == 0 && "$o" == 'HI!' && $n == 2 && -e a.marker && -e b.marker ]] && grep -q '^GEAR_NO_CONFIRM: 1/2 out-a — ' "$WORK/e55" \
+  && ok "T55 confirm: none 기어 → 멈춤 0번 · 종료 0 · 알림 2줄" || bad "T55 rc=$rc o=[$o] n=$n"
+rm -f a.marker b.marker
+
+# T56 — 줄이 없는 기어: 지금처럼 첫 밖으로 톱니 앞에서 멈춘다
+o="$(printf 'hi\n' | bash "$G" run asks 2>&1)"; rc=$?
+[[ $rc == 11 && "$o" == *'[기어 확인 '* && "$o" != *GEAR_NO_CONFIRM* && ! -e a.marker && ! -e b.marker ]] \
+  && ok "T56 줄 없는 기어 → 확인에서 멈춤(11) · 톱니는 돌지 않음" || bad "T56 rc=$rc a=$([[ -e a.marker ]] && echo y) [$o]"
+
+# T57 — 판단 단계는 스위치와 상관없이 멈추고, 이어 가면 뒤의 밖으로 톱니도 멈추지 않는다
+gear_md judge $'flow: out-a | @ | out-b\nin: text\nout: text\nconfirm: none\ndoes: 보내고 판단하고 보낸다' 'JUDGE-TEXT'
+o="$(printf 'hi\n' | bash "$G" run judge 2>/dev/null)"; r1=$?; tok="$(token_of "$o")"
+m=no; [[ -e b.marker ]] && m=yes
+o2="$(printf 'ok\n' | bash "$G" resume "$tok" 2>"$WORK/e57")"; r2=$?
+[[ $r1 == 10 && -e a.marker && $m == no && $r2 == 0 && "$o2" == 'ok!' && -e b.marker ]] && grep -q '^GEAR_NO_CONFIRM: 3/3 out-b — ' "$WORK/e57" \
+  && ok "T57 판단 단계에서 멈춤(10) → 이어 가면 끝 톱니가 확인 없이 돎(0)" || bad "T57 r1=$r1 m=$m r2=$r2 o2=[$o2]"
+rm -f a.marker b.marker
+
+# T58 — 값이 none 이 아니면 확인을 끄지 않고, 검사가 알린다
+gear_md bad1 $'flow: out-a\nin: text\nout: text\nconfirm: off\ndoes: 틀린 값 하나'
+gear_md bad2 $'flow: out-a\nin: text\nout: text\nconfirm: None\ndoes: 틀린 값 둘'
+bash "$G" index >/dev/null
+printf 'hi\n' | bash "$G" run bad1 >/dev/null 2>&1; r1=$?
+printf 'hi\n' | bash "$G" run bad2 >/dev/null 2>&1; r2=$?
+c="$(bash "$G" check 2>&1)"; r3=$?
+[[ $r1 == 11 && $r2 == 11 && ! -e a.marker && $r3 == 1 && "$(grep -c '^GEAR_CONFIRM_BAD: ' <<< "$c")" == 2 ]] \
+  && ok "T58 confirm 값이 none 이 아님 → 확인 그대로(11) · 검사 실패 2건" || bad "T58 r1=$r1 r2=$r2 r3=$r3 [$c]"
+rm -rf scv/gears/bad1 scv/gears/bad2
+
+# T59 — 안쪽 기어의 줄은 바깥으로 번지지 않는다. 바깥에 줄이 있으면 안쪽의 밖으로 톱니도 멈추지 않는다
+gear_md inner $'flow: out-a\nin: text\nout: text\nconfirm: none\ndoes: 안쪽'
+gear_md outer-ask $'flow: inner | out-b\nin: text\nout: text\ndoes: 바깥(줄 없음)'
+gear_md outer-free $'flow: inner | out-b\nin: text\nout: text\nconfirm: none\ndoes: 바깥(줄 있음)'
+bash "$G" index >/dev/null
+printf 'hi\n' | bash "$G" run outer-ask >/dev/null 2>&1; r1=$?
+m=no; [[ -e a.marker || -e b.marker ]] && m=yes
+o="$(printf 'hi\n' | bash "$G" run outer-free 2>/dev/null)"; r2=$?
+[[ $r1 == 11 && $m == no && $r2 == 0 && "$o" == 'HI!' ]] && ok "T59 안쪽 기어의 줄은 번지지 않음(11) · 바깥 기어의 줄은 안쪽까지(0)" || bad "T59 r1=$r1 m=$m r2=$r2 o=[$o]"
+rm -f a.marker b.marker
+
+# T60 — 톱니를 직접 돌리면 지금처럼 멈춘다
+printf 'hi\n' | bash "$G" run out-a >/dev/null 2>&1; rc=$?
+[[ $rc == 11 && ! -e a.marker ]] && ok "T60 밖으로 톱니를 직접 → 확인에서 멈춤(11)" || bad "T60 rc=$rc"
+
+# T61 — 목록 · 사전 · 검사에 보인다. 줄이 없는 기어의 사전 줄은 전과 글자까지 같다
+l="$(bash "$G" list)"; x="$(cat scv/gears/INDEX.tsv)"; c="$(bash "$G" check 2>&1)"; rc=$?
+[[ "$l" == *$'\n이름\t값\t인자\t하는 일\t확인\t흐름\n'* && "$l" == *$'\nfree\ttext → text\t-\t확인 없이 보낸다\t확인 없이\tout-a | out-b'* \
+   && "$l" == *$'\nasks\ttext → text\t-\t확인 받고 보낸다\t-\tout-a | out-b'* \
+   && $'\n'"$x"$'\n' == *$'\nfree\tgear\toutward\ttext\ttext\t확인 없이 보낸다\t\t\tconfirm=none\n'* \
+   && $'\n'"$x"$'\n' == *$'\nasks\tgear\toutward\ttext\ttext\t확인 받고 보낸다\t\n'* \
+   && $rc == 0 && "$(grep -c '^GEAR_NO_CONFIRM: free — 확인 없이 도는 기어: 밖으로 나가는 단계 2개' <<< "$c")" == 1 ]] \
+  && ok "T61 목록의 확인 칸 · 사전의 끝 칸(confirm=none) · 검사의 알림 줄(통과)" || bad "T61 rc=$rc [$l] [$x] [$c]"
+
+# T62 — 위험한 명령 검사는 스위치와 상관없이 돌기 전에 막는다
+mkproj noconf2
+tooth out-a outward text text ': > a.marker; cat'
+tooth risky effect text text $'rm -rf "$HOME/never-there"\ncat'
+gear_md g $'flow: risky | out-a\nin: text\nout: text\nconfirm: none\ndoes: 표시 없는 위험 명령'
+bash "$G" index >/dev/null
+e="$(printf 'hi\n' | bash "$G" run g 2>&1 >/dev/null)"; rc=$?
+[[ $rc == 1 && "$e" == *GEAR_ERROR* && ! -e a.marker ]] && ok "T62 표시 없는 위험 명령 → 스위치가 있어도 실행 전 거절(1)" || bad "T62 rc=$rc [$e]"
+
+# T63 — 기어 규약 글에 스위치 줄과 그 예외가 적혀 있다
+if [[ -f "$GMD" ]]; then
+  t63=1
+  for want in 'confirm: none' 'GEAR_NO_CONFIRM' 'only when the user asked'; do
+    grep -qF -- "$want" "$GMD" || { t63=0; echo "  없음: $want" >&2; }
+  done
+  [[ $t63 == 1 ]] && ok "T63 기어 규약 — confirm: none 줄 · 알림 줄 · 사용자가 요청한 때만 적는다" || bad "T63 규약 글에 빠진 구절"
+else ok "T63 (규약 글 없음 — 건너뜀)"; fi
+
 if [[ $fail -ne 0 ]]; then echo "test-gear-run: FAIL" >&2; exit 1; fi
 echo "test-gear-run: all passed"
