@@ -134,3 +134,4 @@ core/tests/test-gear-detect.sh	90
 core/tests/test-words.sh	75
 core/tests/test-resume-tail.sh	5
 core/tests/test-one-shot-loop.sh	25
+core/tests/test-resume-after-clear.sh	20
