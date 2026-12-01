@@ -1071,62 +1071,139 @@ scv_mp_gate_reason_sub() {
 }
 
 # @pure
-# 역할: 모델이 실행한 mark 명령 사건들로 읽은 모델 집합을 쌓는다(경계 "B" 는 집합을 비운다)
+# 역할: 한 호출의 결과 바이트를 그 호출이 든 가이드 파일들에 크기 비율로 나눈다
+# 종류: 세기
+# 예: 'g.md' 900 'g.md=1000 c.md=500' → 'g.md=900'
+# 예: 'g.md+c.md' 1500 'g.md=1000 c.md=500' → 'g.md=1000 c.md=500'
+# 예: 'x.md' 900 'g.md=1000' → ""
+# <이름들("+" 구분)> <결과 바이트> <크기 표("이름=바이트" 공백 구분)> → 이름마다 더할 바이트("이름=바이트" 공백 구분).
+# 크기 표에 없는 이름은 뺀다. 이름이 하나면 결과 바이트 전부를, 여럿이면 크기 비율로 나눈다(소수는 버린다).
+scv_mp_guide_credit() {
+  local names="${1:-}" bytes="${2:-0}" sizes="${3:-}" n s total=0 out="" known="" rest
+  [[ "$bytes" =~ ^[0-9]+$ ]] || return 0
+  rest="$names+"
+  while [[ -n "$rest" ]]; do
+    n="${rest%%+*}"; rest="${rest#*+}"
+    [[ -n "$n" && " $sizes " == *" $n="* ]] || continue
+    s="${sizes#*" $n="}"; [[ " $sizes" == " $n="* ]] && s="${sizes#"$n="}"; s="${s%% *}"
+    [[ "$s" =~ ^[0-9]+$ ]] && (( s > 0 )) || continue
+    known="${known:+$known }$n=$s"; total=$(( total + s ))
+  done
+  (( total > 0 )) || return 0
+  for n in $known; do
+    s="${n#*=}"; n="${n%%=*}"
+    if [[ "$known" == *" "* ]]; then out="${out:+$out }$n=$(( bytes * s / total ))"; else out="$n=$bytes"; fi
+  done
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 대화 기록의 사건 줄들을 접어 가이드 파일마다 모델에게 간 바이트를 쌓는다(경계 "B" 는 모두 비운다)
 # 종류: 꺼내기
-# 예: '' $'M\x1fbash model-prompting.sh mark --model Model-4' → $'model-4'
-# 예: 'm-1' $'B' → ""
-# <집합(공백 구분 모델 id)> <사건 줄들> → 새 집합. 사건 줄(효과부가 대화 기록에서 차례대로 뽑는다): "B" = 압축 경계 — 집합을
-# 비운다(경계 앞의 읽음은 그 뒤 컨텍스트에 없다). "M\x1f<명령>" = 모델이 실행한 셸 명령 중 model-prompting.sh 가 든 것 — 그중
-# "model-prompting.sh … mark --model <id>" 의 모델을 더한다. 명령을 안내한 출력(help 결과)은 효과부가 넘기지 않는다.
+# 예: '' $'C\x1ft1\x1fg.md\nO\x1ft1\x1f900' 'g.md=1000' → 'r:g.md:900'
+# 예: 'r:g.md:900' 'B' 'g.md=1000' → ""
+# 예: '' $'C\x1ft1\x1fg.md' 'g.md=1000' → 'p:t1:g.md'
+# <상태(공백 구분 낱말)> <사건 줄들> <크기 표> → 새 상태. 상태의 낱말: "r:<이름>:<쌓인 바이트>" = 그 파일을 든 호출들의 결과 글 크기,
+# "p:<호출 id>:<이름들>" = 결과를 아직 못 본 호출(다음 훑기가 이어받는다). 사건 줄(효과부가 대화 기록에서 차례대로 뽑는다):
+# "B" = 요약 경계 — 상태를 비운다(경계 앞의 읽기는 그 뒤 컨텍스트에 없다). "C\x1f<id>\x1f<이름들>" = 가이드 파일을 이름으로 든
+# 도구 호출. "O\x1f<id>\x1f<바이트>" = 그 호출의 결과 글 크기 — 기다리던 호출이면 나눠 쌓는다. 모르는 줄 · 모르는 id 는 버린다.
 scv_mp_guide_fold() {
-  local set="${1:-}" ev="${2:-}" line cmd rest sub m id before w us=$'\x1f'
+  local st="${1:-}" ev="${2:-}" sizes="${3:-}" line kind id val us=$'\x1f' w new names add a n cur
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" == "B" ]]; then set=""; continue; fi
-    [[ "$line" == "M$us"* ]] || continue
-    cmd="${line#M"$us"}"
-    while [[ "$cmd" == *model-prompting.sh* ]]; do
-      before="${cmd%%model-prompting.sh*}"; rest="${cmd#*model-prompting.sh}"; cmd="$rest"
-      # 스크립트를 실행한 명령이어야 한다: 경로 앞의 낱말이 bash · sh 다(경로를 글로 담은 grep · echo 는 읽음이 아니다).
-      while [[ -n "$before" && "${before: -1}" != " " && "${before: -1}" != '"' && "${before: -1}" != "'" ]]; do before="${before%?}"; done
-      before="${before%\"}"; before="${before%\'}"; before="${before%"${before##*[![:space:]]}"}"
-      w="${before##*[[:space:]]}"
-      [[ "$w" == "bash" || "$w" == "sh" ]] || continue
-      rest="${rest#\"}"; rest="${rest#\'}"; rest="${rest#"${rest%%[![:space:]]*}"}"
-      sub="${rest%%[[:space:]]*}"
-      [[ "$sub" == "mark" && "$rest" == *--model* ]] || continue
-      m="${rest#*--model}"; m="${m#=}"; m="${m#"${m%%[![:space:]]*}"}"
-      m="${m#\"}"; m="${m#\'}"; m="${m%%[\"\'[:space:]]*}"
-      id="$(scv_mp_normalize_id "$m")"
-      [[ -n "$id" && " $set " != *" $id "* ]] && set="${set:+$set }$id"
+    if [[ "$line" == "B" ]]; then st=""; continue; fi
+    kind="${line%%"$us"*}"; [[ "$kind" == "C" || "$kind" == "O" ]] || continue
+    id="${line#*"$us"}"; val="${id#*"$us"}"; id="${id%%"$us"*}"
+    [[ -n "$id" && -n "$val" && "$id$val" != *[[:space:]:\*\?\[]* ]] || continue
+    if [[ "$kind" == "C" ]]; then
+      [[ " $st " == *" p:$id:"* ]] || st="${st:+$st }p:$id:$val"
+      continue
+    fi
+    names=""; new=""
+    for w in $st; do
+      if [[ "$w" == "p:$id:"* ]]; then names="${w#p:"$id":}"; else new="${new:+$new }$w"; fi
+    done
+    [[ -n "$names" ]] || continue
+    st="$new"; add="$(scv_mp_guide_credit "$names" "$val" "$sizes")"
+    for a in $add; do
+      n="${a%%=*}"; a="${a#*=}"; cur=0; new=""
+      for w in $st; do
+        if [[ "$w" == "r:$n:"* ]]; then cur="${w##*:}"; [[ "$cur" =~ ^[0-9]+$ ]] || cur=0; else new="${new:+$new }$w"; fi
+      done
+      st="${new:+$new }r:$n:$(( cur + a ))"
     done
   done <<< "$ev"
-  printf '%s' "$set"
+  printf '%s' "$st"
 }
 
 # @pure
-# 역할: 읽은 모델 집합에 이 모델이 있으면 loaded, 없으면 load 로 정한다
+# 역할: 필요한 가이드 파일 중 모델에게 간 글이 크기의 90% 에 못 미친 것의 이름을 고른다
+# 종류: 꺼내기
+# 예: 'r:g.md:900' 'g.md=1000 c.md=500' → 'c.md'
+# 예: 'r:g.md:899' 'g.md=1000' → 'g.md'
+# 예: 'r:g.md:900 r:c.md:450' 'g.md=1000 c.md=500' → ""
+# <상태> <필요한 파일의 크기 표> → 덜 읽은 이름들(공백 구분, 표의 차례). 크기를 모르는 파일(0 · 숫자 아님)은 따지지 않는다.
+scv_mp_guide_missing() {
+  local st="${1:-}" need="${2:-}" e n s w got out=""
+  for e in $need; do
+    n="${e%%=*}"; s="${e#*=}"
+    [[ -n "$n" && "$s" =~ ^[0-9]+$ ]] && (( s > 0 )) || continue
+    got=0
+    for w in $st; do [[ "$w" == "r:$n:"* ]] && { got="${w##*:}"; [[ "$got" =~ ^[0-9]+$ ]] || got=0; }; done
+    (( got * 100 >= s * 90 )) || out="${out:+$out }$n"
+  done
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 필요한 가이드 파일을 모두 읽었으면 loaded, 덜 읽은 것이 있으면 load 로 정한다
 # 종류: 판정/gate
-# 예: "m-1 m-2" m-1 → "loaded"
-# 예: "m-1" m-2 → "load"
-# 예: N m-1 → ""
-# <집합 또는 "N"(판단 못 함)> <정규화 모델 id> → loaded(이 모델을 마지막 압축 경계 뒤에 읽음) | load | 빈 값(판단 못 함 — 이 기능
-# 전의 판단으로 간다).
+# 예: 'r:g.md:950' 'g.md=1000' → "loaded"
+# 예: '' 'g.md=1000' → "load"
+# 예: N 'g.md=1000' → ""
+# <상태 또는 "N"(판단 못 함)> <필요한 파일의 크기 표> → loaded(마지막 요약 경계 뒤에 필요한 글이 모델에게 갔다) | load | 빈 값
+# (판단 못 함 · 따질 파일 없음 — 이 기능 전의 판단으로 간다).
 scv_mp_guide_decide() {
-  local set="${1:-}" id="${2:-}"
-  [[ -n "$id" && "$set" != "N" ]] || return 0
-  if [[ " $set " == *" $id "* ]]; then printf 'loaded'; else printf 'load'; fi
+  local st="${1:-}" need="${2:-}"
+  [[ "$st" != "N" && "$need" == *=[0-9]* ]] || return 0
+  if [[ -z "$(scv_mp_guide_missing "$st" "$need")" ]]; then printf 'loaded'; else printf 'load'; fi
 }
 
 # @pure
-# 역할: 사건 줄들을 접어 이 모델 원문을 읽었는지(loaded · load) 한 번에 정한다
+# 역할: 가이드를 읽지 않은 표시 · 등록을 거절하는 글을 만든다 — 마지막 한 줄에 읽을 파일과 다음 할 일을 담는다
+# 종류: 조립
+# 예: mark /g/a.md → $'GUIDE_MARK: refused — no record that the guide text reached you in this context (not read yet, cut short, or its output thrown away)\nNEXT: read in full (already printed in full by this same tool call? then read nothing more), then run this mark command again in a later tool call: /g/a.md'
+# 예: register "" → ""
+# <mark | register> <덜 읽은 파일 경로들(줄마다 하나)> → 거절 글(경로가 없으면 빈 값). 결과를 마지막 한 줄만 보는 모델이
+# 있어, 마지막 줄 하나만으로 무엇을 읽고 무엇을 다시 할지 알 수 있게 한다. 읽기와 표시 · 등록을 한 호출에 넣으면 그 호출의
+# 결과가 아직 기록에 없어 거절된다 — 그때는 다시 읽지 말고 다음 호출에서 다시 하라고 같은 줄에 적는다.
+scv_mp_guide_refuse_lines() {
+  local kind="${1:-mark}" paths="${2:-}" p flat=""
+  while IFS= read -r p || [[ -n "$p" ]]; do [[ "$p" == *[![:space:]]* ]] && flat="${flat:+$flat }$p"; done <<< "$paths"
+  [[ -n "$flat" ]] || return 0
+  if [[ "$kind" == "register" ]]; then
+    printf '%s\n' "REGISTER: refused — read this model's prompting guide first; no record that its text reached you in this context (not read yet, cut short, or its output thrown away)"
+    while IFS= read -r p || [[ -n "$p" ]]; do [[ "$p" == *[![:space:]]* ]] && printf 'GUIDE_FILE: %s\n' "$p"; done <<< "$paths"
+    printf '%s\n' "NEXT: read in full (already printed in full by this same tool call? then read nothing more), then register again with the same stdin in a later tool call: $flat"
+  else
+    printf '%s\n' "GUIDE_MARK: refused — no record that the guide text reached you in this context (not read yet, cut short, or its output thrown away)"
+    printf '%s\n' "NEXT: read in full (already printed in full by this same tool call? then read nothing more), then run this mark command again in a later tool call: $flat"
+  fi
+}
+
+# @pure
+# 역할: 예약된 경고 글이 가이드 파일 줄을 싣고 있는지 1|0 으로 정한다
 # 종류: 판정/gate
-# 예: $'M\x1fbash model-prompting.sh mark --model m-1' m-1 → "loaded"
-# 예: N m-1 → ""
-# <사건 줄들 또는 "N"> <정규화 모델 id> → loaded | load | 빈 값. 한 번에 다 본 기록용(접기 + 판정).
-scv_mp_guide_from_events() {
-  local ev="${1:-}" id="${2:-}"
-  [[ "$ev" == "N" ]] && return 0
-  scv_mp_guide_decide "$(scv_mp_guide_fold "" "$ev")" "$id"
+# 예: $'[SCV 가이드] 직전 턴에 …\n  GUIDE_FILE: /g/a.md' → "1"
+# 예: '[SCV 가이드] 직전 턴: 다시 쓴 요청을 답에 보이지 않았다' → "0"
+# <경고 글> → 1 | 0. 머리글이 같아도 내용이 다른 경고(다시 쓴 요청을 보이지 않음)는 가이드 안내를 대신하지 못한다 —
+# 읽을 파일(GUIDE_FILE) 이나 경로를 받는 명령(GUIDE_CMD) 줄이 실제로 있을 때만 "이미 실린다"로 본다.
+scv_mp_warn_carries_guide() {
+  local text="${1:-}" line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ "$line" == "GUIDE_FILE: "* || "$line" == "GUIDE_CMD: "* ]] && { printf '1'; return 0; }
+  done <<< "$text"
+  printf '0'
 }
 
 # @pure

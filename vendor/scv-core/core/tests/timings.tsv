@@ -34,6 +34,7 @@ core/tests/test-graft-adapter.sh	6
 core/tests/test-graph.sh	8
 core/tests/test-guard.sh	22
 core/tests/test-guidance.sh	2
+core/tests/test-guide-read-proof.sh	8
 core/tests/test-handoff-adopt.sh	1
 core/tests/test-handoff-lifecycle.sh	1
 core/tests/test-handoff-notify.sh	1
