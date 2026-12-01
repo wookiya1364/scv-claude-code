@@ -396,7 +396,37 @@ scv_gear_pure_scan() {
 }
 
 # @pure
-# 역할: 단계 하나를 어떻게 다룰지 정한다 — 톱니는 직접(direct), 기어의 글은 모델에게 넘김(handoff), 밖으로 표시 톱니는 확인 전에는 멈춤(confirm)
+# 역할: 기어 글의 맨 위 confirm 칸을 읽어 확인 스위치를 낸다 — 값이 글자까지 none 이면 off, 다른 값이면 bad, 줄이 없으면 빈 값
+# 종류: 판정/gear
+# 예: $'flow: a | b\nconfirm: none\ndoes: x' → "off"
+# 예: $'flow: a | b\nconfirm:   none  ' → "off"
+# 예: $'flow: a | b\nconfirm: None' → "bad"
+# 예: $'flow: a | b\nconfirm: off' → "bad"
+# 예: $'flow: a | b\nconfirm:' → "bad"
+# 예: $'flow: a | b\ndoes: x' → ""
+# 예: $'flow: a\n\nconfirm: none' → ""
+scv_gear_confirm_switch() {
+  local text="${1:-}" line v
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[abcdefghijklmnopqrstuvwxyz]+: || "$line" == 예:* ]] || return 0
+    [[ "$line" == confirm:* ]] || continue
+    v="${line#confirm:}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+    if [[ "$v" == none ]]; then printf 'off'; else printf 'bad'; fi
+    return 0
+  done <<< "$text"
+  return 0
+}
+
+# @pure
+# 역할: 확인을 건너뛴 밖으로 톱니의 알림 한 줄을 만든다 — 단계 · 톱니 이름 · 하는 일 · 건너뛴 까닭
+# 종류: 조립/gear
+# 예: "2/4" "send" "밖으로 보낸다" → "GEAR_NO_CONFIRM: 2/4 send — 밖으로 보낸다 · 확인 없이 실행(기어 글의 confirm: none)"
+scv_gear_skip_line() {
+  printf 'GEAR_NO_CONFIRM: %s %s — %s · 확인 없이 실행(기어 글의 confirm: none)' "${1:-}" "${2:-}" "${3:-}"
+}
+
+# @pure
+# 역할: 단계 하나를 어떻게 다룰지 정한다 — 톱니는 직접(direct), 기어의 글은 모델에게 넘김(handoff), 밖으로 표시 톱니는 확인 전에는 멈춤(confirm) — 기어의 확인 스위치가 off 이면 멈추지 않는다
 # 종류: 판정/gear
 # 예: tooth pure "" → "direct"
 # 예: text - "" → "handoff"
@@ -404,15 +434,19 @@ scv_gear_pure_scan() {
 # 예: tooth outward yes → "direct"
 # 예: tooth "outward (push)" "" → "error"
 # 예: tooth "?" "" → "error"
+# 예: tooth outward "" off → "direct"
+# 예: tooth outward "" bad → "confirm"
+# 예: text - "" off → "handoff"
+# 예: tooth "?" "" off → "error"
 scv_gear_step_mode() {
-  local kind="${1:-}" mark="${2:-}" confirmed="${3:-}"
+  local kind="${1:-}" mark="${2:-}" confirmed="${3:-}" switch="${4:-}"
   case "$kind" in
     text) printf 'handoff' ;;
     tooth)
       # 아는 표시일 때만 돌린다 — 잘못 적힌 표시가 "밖으로가 아님"으로 읽혀 그냥 도는 일이 없게
       case "$mark" in
         pure|effect) printf 'direct' ;;
-        outward) if [[ "$confirmed" == yes ]]; then printf 'direct'; else printf 'confirm'; fi ;;
+        outward) if [[ "$confirmed" == yes || "$switch" == off ]]; then printf 'direct'; else printf 'confirm'; fi ;;
         *) printf 'error' ;;
       esac ;;
     *) printf 'error' ;;
@@ -653,9 +687,10 @@ scv_gear_example_mode() {
 }
 
 # @deterministic
-# 역할: 사전 글에서 목록에 낼 줄들을 만든다 — 톱니는 이름 · 표시 · 값 · 인자 · 하는 일, 기어는 이름 · 값 · 인자 · 하는 일(인자가 없으면 -)
+# 역할: 사전 글에서 목록에 낼 줄들을 만든다 — 톱니는 이름 · 표시 · 값 · 인자 · 하는 일, 기어는 이름 · 값 · 인자 · 하는 일 · 확인(인자가 없으면 -, 확인 스위치를 켠 기어는 "확인 없이" 아니면 -)
 # 종류: 조립/gear
-# 예: $'g\tgear\t-\tlines\tlines\t앞 줄\t\tcount=3\nup\ttooth\tpure\ttext\ttext\t대문자\t' "gear" → $'g\tlines → lines\tcount=3\t앞 줄'
+# 예: $'g\tgear\t-\tlines\tlines\t앞 줄\t\tcount=3\nup\ttooth\tpure\ttext\ttext\t대문자\t' "gear" → $'g\tlines → lines\tcount=3\t앞 줄\t-'
+# 예: $'d\tgear\toutward\t*\t*\t배포\t\t\tconfirm=none' "gear" → $'d\t* → *\t-\t배포\t확인 없이'
 # 예: $'g\tgear\t-\tlines\tlines\t앞 줄\t\tcount=3\nup\ttooth\tpure\ttext\ttext\t대문자\t' "tooth" → $'up\tpure\ttext → text\t-\t대문자'
 # 예: "" "gear" → ""
 scv_gear_list_rows() {
@@ -664,7 +699,7 @@ scv_gear_list_rows() {
     $2 != k { next }
     { a = ($8 == "" ? "-" : $8) }
     k == "tooth" { printf "%s%s\t%s\t%s → %s\t%s\t%s", (c++ ? "\n" : ""), $1, $3, $4, $5, a, $6; next }
-    { printf "%s%s\t%s → %s\t%s\t%s", (c++ ? "\n" : ""), $1, $4, $5, a, $6 }'
+    { printf "%s%s\t%s → %s\t%s\t%s\t%s", (c++ ? "\n" : ""), $1, $4, $5, a, $6, ($9 == "confirm=none" ? "확인 없이" : "-") }'
 }
 
 # @pure
