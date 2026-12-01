@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # test-resume-tail.sh — 비운 뒤에는 기록의 끝부분만 싣는다.
 #
-# 대화를 비운(clear) 직후 세션 시작 훅은 진행 중 대화 기록을 전체가 아니라 끝부분(12,000자, 턴 머리 줄에서 시작)으로
-# 싣고, 전체 기록 파일의 자리를 한 줄로 알린다. 요약 · 재개 · 종류를 모르는 시작은 전과 같이 전체를 싣는다.
+# 세션 시작 훅은 긴 대화 기록을 전체가 아니라 끝부분(턴 머리 줄에서 시작)으로 싣고, 전체 기록 파일의 자리를 한 줄로
+# 알린다. 실리는 글 전체는 9,000자 이하다(앱이 10,000자를 넘는 훅 글을 자른다 — 그 시험은 test-resume-after-clear.sh).
 # 두 가지를 본다: 끝부분을 자르는 함수(scv_resume_tail)가 글자 수로 — 바이트가 아니라 — 자르는가 /
-# 훅이 비운 뒤에만 그 함수를 쓰고, 자르지 못하면 전체를 싣는가.
+# 훅이 그 함수로 끝부분을 싣고, 자르지 못하면 전체를 싣는가. 아래 MAX 는 함수 시험에 쓰는 글자 수다.
 #
 # Covers TESTS.md T1–T5 of 20261125-wookiya1364-clear-lighten (T6–T10 은 대시보드 · 실제 앱).
 #
@@ -169,15 +169,21 @@ run_hook "$P" '{"source":"clear"}' "$BROKEN"; O="$OUT"
 [[ "$RC" == "0" && "$O" == *"FIRST-TURN-MARK"* && "$O" == *"LAST-TURN-MARK"* && "$(count "$O" "$PLACE")" == "0" && "$O" != *"abc123secret"* ]] \
   && ok "T4 자르기가 실패하면 전체를 찍는다 (종료 코드 0 · 가림 그대로)" || fail "T4 자르기 실패 때: rc=$RC 첫 턴 $(count "$O" FIRST-TURN-MARK)번"
 
-# ---------- T5 요약 · 재개 뒤에는 지금처럼 전체를 찍는다 ----------
+# ---------- T5 요약 · 재개 뒤에도 긴 기록은 한도 안에서 싣고, 짧은 기록은 전체를 싣는다 ----------
+# 전에는 요약 · 재개 뒤에 전체를 실었다. 앱이 10,000자를 넘는 훅 글을 앞 2KB 만 보이므로(2026-12-01 측정) 긴 기록의 전체는
+# 모델에게 닿지 않았다 — 이제 시작의 종류와 상관없이 실리는 글 전체가 한도(9,000자) 이하다. 되찾기 묶음은 전과 같이 실린다.
+LIMIT=9000
 for s in compact resume; do
-  run_hook "$P" "{\"source\":\"$s\"}"; O="$OUT"
-  [[ "$RC" == "0" && "$O" == *"FIRST-TURN-MARK"* && "$O" == *"LAST-TURN-MARK"* ]] && ok "T5 source=$s → 첫 턴과 마지막 턴이 모두 있다" || fail "T5 source=$s: rc=$RC 첫 턴 $(count "$O" FIRST-TURN-MARK)번 · 마지막 턴 $(count "$O" LAST-TURN-MARK)번"
-  [[ "$(count "$O" "$PLACE")" == "0" && "$O" == *"its full text follows"* && "$O" != *"abc123secret"* ]] && ok "T5 source=$s → 자리 줄 없이 전체라고 적는다 (가림 그대로)" || fail "T5 source=$s 에 자리 줄이 있거나 머리 줄이 다르다"
+  run_hook "$P" "{\"source\":\"$s\"}"; O="$OUT"; n="$(nchars "$O")"
+  [[ "$RC" == "0" && "$O" != *"FIRST-TURN-MARK"* && "$O" == *"LAST-TURN-MARK"* ]] && ok "T5 source=$s → 긴 기록은 마지막 턴 쪽만 있다" || fail "T5 source=$s: rc=$RC 첫 턴 $(count "$O" FIRST-TURN-MARK)번 · 마지막 턴 $(count "$O" LAST-TURN-MARK)번"
+  (( n > 0 && n <= LIMIT )) && ok "T5 source=$s → 실린 글 전체 ${n}자 — 한도 ${LIMIT}자 이하" || fail "T5 source=$s: 실린 글 ${n}자"
+  [[ "$(count "$O" "${PLACE}scv/conversations/$CONV")" == "1" && "$O" == *"its last part follows"* && "$O" != *"abc123secret"* ]] && ok "T5 source=$s → 자리 줄이 한 번 있고 끝부분이라고 적는다 (가림 그대로)" || fail "T5 source=$s: 자리 줄 $(count "$O" "$PLACE")번"
   [[ "$O" == *"Recap — "* && "$(count "$O" "recap left out after a clear")" == "0" ]] && ok "T5 source=$s → 되찾기 묶음이 전과 같이 실린다" || fail "T5 source=$s: 묶음 머리 $(count "$O" "Recap — ")번 · 안내 줄 $(count "$O" "recap left out after a clear")번"
+  run_hook "$P2" "{\"source\":\"$s\"}"; O="$OUT"
+  [[ "$RC" == "0" && "$O" == *"FIRST-TURN-MARK"* && "$O" == *"LAST-TURN-MARK"* && "$(count "$O" "$PLACE")" == "0" && "$O" == *"its full text follows"* ]] && ok "T5 source=$s → 짧은 기록은 전체 — 자리 줄 없음" || fail "T5 source=$s 짧은 기록: rc=$RC 자리 줄 $(count "$O" "$PLACE")번"
 done
-run_hook "$P" '{}'; O="$OUT"
-[[ "$RC" == "0" && "$O" == *"FIRST-TURN-MARK"* && "$O" == *"LAST-TURN-MARK"* && "$(count "$O" "$PLACE")" == "0" ]] && ok "T5 source 가 없어도 전체를 찍는다" || fail "T5 source 없음: rc=$RC"
+run_hook "$P" '{}'; O="$OUT"; n="$(nchars "$O")"
+[[ "$RC" == "0" && "$O" == *"LAST-TURN-MARK"* ]] && (( n <= LIMIT )) && ok "T5 source 가 없어도 한도 안에서 싣는다 (${n}자)" || fail "T5 source 없음: rc=$RC ${n}자"
 
 # ---------- T13 비운 뒤, 진행 중 표시의 대화가 없으면 가장 최근에 손댄 기록을 싣는다 ----------
 # 일하던 대화가 계획으로 넘어가면 표시가 promoted 로 바뀐다. 대시보드는 그 기록을 보고 비우므로, 훅도 그 끝부분을 싣는다.
