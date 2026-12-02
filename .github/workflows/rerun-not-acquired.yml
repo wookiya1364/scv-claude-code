@@ -14,7 +14,7 @@ name: Re-run jobs no runner picked up
 # Intel pool was measured and rejected: 2.3x slower, and two wall-clock tests failed there.
 #
 # workflow_run fires from the default branch's copy of this file, so it takes effect once
-# it reaches main. promote.yml's await-mergeable applies the same rule to promotion PRs (synced with scv-core).
+# it reaches main. The Core sync's wait for its own pull request (Core's pr-await-merge.sh) applies the same rule.
 
 on:
   workflow_run:

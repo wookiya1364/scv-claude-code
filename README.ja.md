@@ -234,7 +234,6 @@ bash "$CORE/scripts/metrics.sh"                                 # プロセス�
 | `/scv:workspace` · `/scv:handoff` | マルチレポ: アンブレラ構成 · 他リポジトリ作業の宣言 |
 | `/scv:update` · `/scv:set-models` · `/scv:install-deps` | プラグイン・モッド更新 · モデルポリシー · CLI 依存 |
 | `/scv:mods` · `/scv:mods-install` · `/scv:mods-remove` | SCV モッド更新 + 一覧 · 一つインストール · 一つ削除 |
-| `/scv:channel` | SCV 開発·ステージング·本番の切替 — リリース前に新作業を確認 |
 | `/scv:ask-mode` | 最初と最後だけ尋ねる ↔ 毎回尋ねる |
 | `/scv:catalog-source` | コードにコメントを置かず純粋関数辞書を原本に |
 | `/scv:gear` | ギアの実行・作成 — `scv/gears/` の再利用できる作業単位 |
@@ -316,8 +315,8 @@ README の GIF 制作用で、プラグイン利用者には不要です。
 - 終了フックが答えの形とそのターンの登録を検査します。
 - ジャーナルフックは書き込み前のリダクションを経て会話を記録します。
 
-部品のつながり — Core はホストごとのプラグインにベンダリングされ、チャンネルが
-インストールするビルドを選び、モッドは別のマーケットプレイスから来ます:
+部品のつながり — Core はホストごとのプラグインにベンダリングされ、プラグインの
+最新リリースをインストールし、モッドは別のマーケットプレイスから来ます:
 
 ```mermaid
 %%{init: {'theme':'base', 'themeVariables': {'primaryColor':'#1e1e1e','primaryTextColor':'#fff','primaryBorderColor':'#9096a8','lineColor':'#e7e9f0','secondaryColor':'#2d2d2d','tertiaryColor':'#1e1e1e','background':'#171922','edgeLabelBackground':'#171922'}}}%%
@@ -327,13 +326,7 @@ flowchart TB
   Codex["Codex プラグイン<br>(scv-codex)"]
   Core -->|"ベンダリング、バージョン固定"| Claude
   Core -->|"ベンダリング、バージョン固定"| Codex
-  subgraph Channels["リリースチャンネル — /scv:channel で差し替え"]
-    Dev["dev<br>ブランチ channel/dev<br>ラッパー develop + Core develop"]
-    Stage["stage<br>ブランチ channel/stage<br>ラッパー stage + Core stage"]
-    Prod["prod<br>最新リリース (既定)"]
-  end
-  Claude --> Channels
-  Channels -->|"一度にインストールするチャンネルは一つ"| You["自分の Claude Code"]
+  Claude -->|"最新リリース<br>/scv:update"| You["自分の Claude Code"]
   Mods["SCV モッドマーケットプレイス (scv-mods)<br>例: scv-dashboard — SCV ペイン"]
   Mods -->|"/scv:mods-install"| You
 
@@ -345,8 +338,9 @@ flowchart TB
 
 ## コントリビューション
 
-PR 前に `tests/run-dry.sh`。ブランチフローは `develop → stage → main`;
-リリースは `gh workflow run promote.yml` — [docs/RELEASING.md](docs/RELEASING.md)
+PR 前に `tests/run-dry.sh`。作業ブランチは `main` へ直接マージします。マージしても
+リリースは出ません — リリースは Core の同期と一緒に、または
+`gh workflow run release.yml` で出ます。[docs/RELEASING.md](docs/RELEASING.md)
 参照。履歴は [releases](https://github.com/wookiya1364/scv-claude-code/releases) に。
 
 ---

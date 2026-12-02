@@ -1,9 +1,9 @@
 name: branch-flow
 
-# PR 타겟이 보호 브랜치(main/stage/develop)일 때 소스 브랜치 규칙을 강제 (.github/BRANCHING.md)
+# PR 타겟이 보호 브랜치(main)일 때 소스 브랜치 규칙을 강제 (.github/BRANCHING.md)
 on:
   pull_request:
-    branches: [main, stage, develop]
+    branches: [main]
 
 permissions:
   contents: read

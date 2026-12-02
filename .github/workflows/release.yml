@@ -1,0 +1,69 @@
+name: Release the Claude wrapper
+
+# THE RELEASE BUTTON.
+#
+# Merging into main releases nothing. A wrapper release goes out through one of two doors:
+#
+#   1. the Core sync run (core-sync.yml) — it opens the pull request that carries a new Core,
+#      the wrapper version and the release notes, merges it when its checks pass, and
+#      publishes the release in that same run; no person is involved;
+#   2. this workflow — a person starts it. It is for a release the sync run could not finish
+#      (a check failed, someone fixed it and merged by hand) and for a wrapper-only release.
+#
+# It reads VERSION on main and releases only when that version has no tag yet. A version that
+# is already released ends the run with a notice: nothing is tagged or published. To release
+# again, change VERSION on main first (scripts/set-wrapper-version.sh, through a pull request).
+#
+#   gh workflow run release.yml                                  # or the Actions tab
+#   gh workflow run release.yml -f notes_file=docs/releases/<version>.md
+#
+# Without notes_file the notes are docs/releases/<VERSION>.md when that file exists, and are
+# generated from the commits when it does not.
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes_file:
+        description: "Release notes path (blank = docs/releases/<VERSION>.md, else generated)"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+# One release at a time. A second press waits for the first, then finds the tag and stops.
+concurrency:
+  group: wrapper-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag main and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ secrets.SCV_CORE_SYNC_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SCV_CORE_SYNC_TOKEN || github.token }}
+
+      - name: Refuse any ref but main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases go out from main only — this run was started from ${GITHUB_REF}."
+            exit 1
+          fi
+
+      # The decision is Core's pure step (release-tag-plan.sh): VERSION and the existing tags in,
+      # the tag to create or a refusal out. The script below reads the two facts, asks, and acts.
+      - name: Tag and publish the wrapper release
+        env:
+          # Through env, never spliced into the script body: `${{ }}` inside `run:` is
+          # substituted before bash sees it, so a crafted input would execute as shell.
+          NOTES_FILE: ${{ inputs.notes_file }}
+        run: |
+          set -euo pipefail
+          # An empty --notes-file means "not given".
+          bash .github/scripts/publish-wrapper-release.sh --notes-file "${NOTES_FILE:-}"

@@ -2,6 +2,30 @@
 
 All notable changes to SCV Core are documented here.
 
+## [0.114.0] - 2026-12-02
+
+### Changed
+- 작업 가지(feat · fix · docs · chore · refactor · test)는 main 으로 바로 들어온다. develop · stage 가지와 승격 PR(develop → stage → main)은 쓰지 않는다. 전에는 릴리스 한 번에 저장소마다 PR 이 세 번씩 돌았다.
+- 릴리스는 main 에 합치는 것으로는 나가지 않고, 릴리스 버튼(`release.yml` 수동 실행)을 눌렀을 때만 나간다. 버튼은 main 의 판 번호를 읽어 그 번호의 태그가 없을 때만 검사 → 태그 → 릴리스 글과 파일 → 래퍼 알림을 한 실행 안에서 한다.
+- 태그는 검사가 끝난 뒤에 만든다. 전에는 태그와 릴리스 글이 먼저 나가서, 검사가 실패하면 파일 없는 릴리스가 남았다(0.113.1 에서 한 번 있었다).
+- PR 검사 · 무거운 검사 · 계획 검사 · 벤더 검사는 main 으로 가는 PR 에서 돈다. 계획 검사와 벤더 검사의 "main · stage 로 가는 PR 은 봐준다"는 예외는 없다. 봇의 싣기 가지와 제목 표시(`[no-plan: 이유]`)는 전과 같다.
+- 본체 릴리스가 나가면 래퍼의 싣기 PR 이 래퍼 판 번호와 릴리스 글까지 싣고, 검사가 통과하면 스스로 합쳐져 래퍼 릴리스까지 간다(래퍼 쪽 고침이 들어간 다음 릴리스부터).
+
+### Removed
+- 개발 · 스테이지 채널과 `/scv:channel` 명령(명령 24개 → 23개). 채널을 보던 설치본은 다음 업데이트 때 정식 판으로 돌아온다.
+- 승격 실행(`promote.yml`)과 채널 알림 실행(`channel-dispatch.yml`).
+
+### Added
+- 순수 함수 `branch_flow_verdict`(가지 규칙) · `release_tag_plan`(버튼이 낼 태그) · `wrapper_version_of` · `wrapper_notes_of`(래퍼 판 번호와 릴리스 글).
+- 스크립트 `release-tag-plan.sh` · `wrapper-release.sh` · `pr-await-merge.sh`.
+- 시험 `core/tests/test-release-direct-main.sh`(77개).
+
+### 알아 둘 것
+- 사용자 프로젝트의 PR 대상 설정(`SCV_PR_BASE`)과 가지 규칙 틀은 그대로다. 바뀐 것은 SCV 저장소들 자신의 흐름이다.
+- 이미 태그가 있는 번호로 버튼을 누르면 아무것도 하지 않고 알림 한 줄로 끝난다. 다시 내려면 main 의 판 번호를 먼저 올린다.
+- 이번 판은 새 흐름으로 낸 첫 릴리스다. 래퍼 둘은 이번 한 번만 손으로 싣는다 — 래퍼의 가지 규칙이 본체 사본에서 따라오기 때문이다.
+- 구조 그림(architecture.gif)에서 채널을 뺐다.
+
 ## [0.113.1] - 2026-12-02
 
 ### Fixed

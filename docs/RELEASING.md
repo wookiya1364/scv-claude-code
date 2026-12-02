@@ -1,46 +1,104 @@
 # Releasing the Claude wrapper
 
-Do not promote or tag by hand — the promote workflow is what keeps every release
-identical.
+Do not tag by hand. A release goes out through one of two doors, and both end
+in the same script (`.github/scripts/publish-wrapper-release.sh`):
 
-A release is two changes, not one. The Core pin moves in the sync bot's pull
-request; the wrapper version moves in yours. Folding both into a single branch is
-what went wrong in 0.25.0 and 0.26.0, and a merge-time gate now refuses it.
+1. **The Core sync** — a Core release becomes a wrapper release with no person
+   in between.
+2. **The release button** — `gh workflow run release.yml`, for a release the
+   sync could not finish and for a wrapper-only release.
 
-## 1. Merge the Core sync pull request first
+Merging into `main` releases nothing. No workflow releases on push.
 
-A new Core pin arrives as an automatic `chore/core-v<version>` pull request from
-`core-sync.yml`. Merge that one on its own, before you touch the version.
+## 1. The Core sync releases by itself
 
-`vendor/scv-core/**`, `core.lock`, and `TEMPLATE_VERSION` belong to it.
-`scripts/set-wrapper-version.sh` never touches them, and neither should you.
+When scv-core publishes `vX.Y.Z` it notifies this repository
+(`scv-core-released`). `core-sync.yml` — which also runs once a day, and can be
+started by hand — then does all of this in one run:
 
-**Do not vendor Core by hand.** It is tempting during a release, because the
-version bump is already open in front of you and copying the tree into that same
-branch looks like it saves a round trip. It does not save anything. The bot's
-pull request then arrives already satisfied and gets closed as redundant — that
-is what happened to #112 in the 0.26.0 release — and the two paths are not
-equivalent. The bot resolves the published release artifact and records both the
-canonical and the materialized hashes in `core.lock`. A hand copy records
-whatever the working tree held at the time. Afterwards nothing distinguishes
-them.
+1. syncs the published Core release (`scripts/sync-core.sh --version X.Y.Z`);
+2. sets the wrapper version and writes `docs/releases/<version>.md`
+   (`.github/scripts/prepare-wrapper-release.sh`);
+3. validates, and opens one pull request `chore/core-vX.Y.Z → main` that
+   carries the Core pin, the version files and the notes;
+4. waits for that pull request's checks and merges it (Core's
+   `pr-await-merge.sh`, up to 30 minutes while checks run);
+5. tags the merge commit and publishes the GitHub release.
 
-`check-vendor-provenance.sh` enforces this at merge time; `branch-flow.yml` runs
-it as the "Vendor gate" step. It denies any pull request that rewrites
-`vendor/scv-core/` unless the branch is the bot's `chore/core-*`, the pull
-request is part of the release chain (into `stage` or `main`), or the title
-carries `[manual-vendor: <reason>]` — the same shape as `[no-plan: <reason>]`.
+The wrapper version is Core's own number, and the notes are Core's release
+notes under the line "Core X.Y.Z 을 싣습니다." — an empty Core note gives that
+line only. Both are decided by pure steps of the Core that was just synced
+(`wrapper-release.sh version` · `wrapper-release.sh notes`). Notes can be
+edited on the release page afterwards. To ship your own notes instead, put
+`docs/releases/<version>.md` on `main` before Core is released; the sync keeps
+a file that is already there.
 
-Hand-vendoring stays available, because a Core contract change can genuinely
-outrun the bot. It just has to be declared, with a reason.
+Only this run's own pull request is released without a person. Any other pull
+request merged into `main` releases nothing.
 
-## 2. Bump the wrapper version
+**Do not vendor Core by hand.** The sync resolves the published release
+artifact and records both the canonical and the materialized hashes in
+`core.lock`; a hand copy records whatever the working tree held at the time.
+`check-vendor-provenance.sh` enforces this at merge time (`branch-flow.yml`
+runs it as the "Vendor gate" step): it denies any pull request that rewrites
+`vendor/scv-core/` unless the branch is the bot's `chore/core-*` or the title
+carries `[manual-vendor: <reason>]`.
 
-`<version>` below is whatever you are releasing — `0.28.0`, `1.0.0`,
+### When the sync run fails
+
+The run ends failed — it never ends green without a release — and its pull
+request stays open. Read which step failed.
+
+**"Sync immutable release" or "Validate before proposing"** — the new Core
+needs a change on the wrapper's side (a new action, a changed adapter
+contract). No pull request was opened. Push the fix to the bot's branch name,
+`chore/core-vX.Y.Z` (the fix first, then `scripts/sync-core.sh --version X.Y.Z`
+and `bash .github/scripts/prepare-wrapper-release.sh X.Y.Z --core-notes-file
+<Core's notes>`), open the pull request into `main` with the bot's title, merge
+it, and press the release button. Checking the wrapper against a Core change
+before Core is released avoids this.
+
+**"Wait for the checks and merge"** — a check went red, the branch conflicts,
+or the pull request did not become mergeable in time. Two ways on:
+
+- the failure was not real (a runner that never started, a timing test):
+  re-run the failed check, then re-run the sync run — it finds its pull request
+  again, waits, merges and releases;
+- the failure was real: push the fix to the pull request's branch, merge it,
+  and press the release button. (Once a person has committed on that branch,
+  the sync leaves it alone.)
+
+**"Tag and publish the wrapper release"** — the pull request is merged, so
+`main` holds the new version. Press the release button. When the tag was
+pushed but the page was not created, the button creates the page only.
+
+## 2. The release button
+
+```bash
+gh workflow run release.yml                       # or the Actions tab
+gh workflow run release.yml \
+  -f notes_file=docs/releases/<version>.md        # hand-written notes
+```
+
+It reads `VERSION` on `main` and releases it only when that version has no tag
+yet (Core's pure step `release-tag-plan.sh`). A version that is already
+released ends the run with a notice — nothing is tagged or published. It takes
+no version argument, so there is nothing to keep in sync by hand, and it
+refuses to run from any ref other than `main`.
+
+Without `notes_file` the notes are `docs/releases/<VERSION>.md` when that file
+exists, and are generated from the commits when it does not. A `notes_file`
+that does not exist stops the run before anything is tagged.
+
+`workflow_dispatch` is its only trigger: starting it is the human gate.
+
+### A wrapper-only release
+
+`<version>` below is whatever you are releasing — `0.28.1`, `1.0.0`,
 `1.0.0-rc.1`. Nothing here is fixed to a particular number.
 
 ```bash
-VERSION=<version>       # e.g. VERSION=0.28.0
+VERSION=<version>       # e.g. VERSION=0.28.1
 
 # Bump the wrapper version. This touches every place that records it at once:
 # VERSION, .claude-plugin/plugin.json, .claude-plugin/marketplace.json.
@@ -48,15 +106,15 @@ VERSION=<version>       # e.g. VERSION=0.28.0
 bash scripts/set-wrapper-version.sh "$VERSION"
 ```
 
-Write `docs/releases/$VERSION.md`, then open a pull request into `develop` and
-merge it. Two things about that pull request:
+Write `docs/releases/$VERSION.md`, open a pull request into `main`, merge it,
+then press the release button. Two things about that pull request:
 
-- **The branch has to be `chore/…`.** `check-branch-flow.sh` accepts only
-  `feat/`, `fix/`, `docs/`, `chore/`, `refactor/` and `test/` into `develop`.
+- **The branch has to be a work branch.** `check-branch-flow.sh` accepts only
+  `feat/`, `fix/`, `docs/`, `chore/`, `refactor/` and `test/` into `main`.
   Releases use `chore/release-<version>`.
 - **The title has to carry `[no-plan: <reason>]`.** See below.
 
-## The release pull request needs `[no-plan: <reason>]`
+## A pull request that changes code needs `[no-plan: <reason>]`
 
 The provenance gate — `check-provenance.sh`, run by `branch-flow.yml` — demands
 that a pull request changing code add an archived plan under
@@ -66,85 +124,40 @@ that a pull request changing code add an archived plan under
 `.claude-plugin/*.json` files do not. And this repository has no `scv/`
 workspace to hold a plan — the plan a wrapper release ships lives in scv-core.
 
-So declare it in the title. The last two releases used these — each one a single
-line, wrapped here to fit:
+So declare it in the title — one line, wrapped here to fit:
 
 ```text
-chore: release 0.26.0 — Core 0.26.0, deck redesign
+chore: release 0.28.1 — <what it ships>
   [no-plan: wrapper release chore; the plan is archived in scv-core]
-
-chore: release 0.27.0 — Core 0.27.0, promote wait and vendor gate
-  [no-plan: a release commit bumps VERSION and adds release notes;
-   the plan it ships is archived in scv-core]
 ```
 
 The bracket has to hold text. An empty `[no-plan]` is refused on purpose — the
 reason is the entire point of the marker.
 
-The promote workflow's own pull requests need no marker: anything based on
-`stage` or `main` is exempt as part of the release chain.
-
-## 3. Promote, tag, and publish
-
-```bash
-gh workflow run promote.yml -f notes_file="docs/releases/$VERSION.md"
-```
-
-That opens `develop → stage` and `stage → main` as pull requests, waits until
-GitHub itself calls each one mergeable, merges them, tags `main` from `VERSION`,
-and publishes the GitHub release.
+The sync's own pull request needs no marker: the bot's `chore/core-*` branch is
+exempt. No target branch is exempt — a pull request into `main` is checked like
+any other.
 
 ## Why not by hand
-
-The workflow never pushes to a permanent branch — the branch ruleset requires a
-pull request for `develop`, `stage`, and `main`, so it opens them and merges.
-`workflow_dispatch` is its only trigger, which means starting it is the human
-gate: nothing promotes on a schedule or on push.
-
-A red check stops the chain and leaves that pull request open. A failed
-promotion is a pull request you can read, not a half-finished merge.
 
 Versions used to live in a handful of files and get edited one at a time. A
 release that updated only some of them shipped a plugin whose manifest disagreed
 with its own `VERSION`. `set-wrapper-version.sh` removes that class of mistake —
 and it fails loudly rather than skipping a file it cannot find.
 
-## The one thing that needs two runs
+A tag made by hand skips the one decision the scripts make every time: a
+version that already has a tag is never released twice.
 
-`workflow_dispatch` always executes the copy of the workflow file on the default
-branch. So when the change you are promoting **edits `promote.yml` itself**, the
-first run still uses the old file: it promotes your fix to `main` and may fail on
-whatever the fix addresses. Run it a second time and the corrected file executes.
+## A change to the release workflows themselves
 
-This applies only to changes that touch the workflow file. Every other release is
-one run. The 0.27.0 promote wait is the current example — it shipped in 0.27.0
-and takes effect for the first time on the release after it.
+`workflow_dispatch`, `schedule` and `repository_dispatch` always execute the
+copy of the workflow file on the default branch. A pull request that edits
+`core-sync.yml` or `release.yml` therefore takes effect only after it is merged
+into `main` — the run that merges it still uses the old file.
 
-## Options
+## How the sync run waits
 
-```bash
-gh workflow run promote.yml                       # promote, tag, release
-gh workflow run promote.yml -f release=false      # promote only, no tag
-gh workflow run promote.yml \
-  -f notes_file=docs/releases/<version>.md        # hand-written notes
-```
-
-The tag always comes from whatever `VERSION` holds on `main` — the workflow takes
-no version argument, so there is nothing to keep in sync by hand.
-
-Without `notes_file` the release notes are generated from the commits.
-
-## When it fails
-
-Read which step failed.
-
-**"Promote develop to stage, then stage to main"** — a check went red on one of
-the two pull requests, the branch conflicts with its base, or the pull request
-never became mergeable within fifteen minutes. Either way it is still open and
-nothing is left half-promoted; fix the branch and run the workflow again. It
-reuses the open pull request rather than opening a second one.
-
-The step waits on GitHub's own `mergeStateStatus`, not on a count of checks.
+It waits on GitHub's own `mergeStateStatus`, not on a count of checks.
 Counting was wrong: `Contract (${{ matrix.os }})` is a matrix job, and when a
 path filter skips it, it is reported under that unexpanded name before the real
 jobs exist. The count reached one immediately, the wait ended, and the merge was
@@ -152,11 +165,5 @@ rejected because the required checks had not started — two hand-merges in the
 0.26.0 release. Three facts now have to hold at once: nothing failed, nothing is
 still running, and GitHub no longer calls the pull request `BLOCKED`. Requiring
 `CLEAN` alone would deadlock on that same placeholder, which holds the rollup at
-`UNSTABLE` forever.
-
-**The workflow ran the old logic** — see "The one thing that needs two runs"
-above.
-
-**"Tag main and publish the release"** — promotion already succeeded, so `main`
-carries the new `VERSION` and only the tag is missing. Fix the cause and run
-again; the promotion steps will find nothing to do and skip straight to tagging.
+`UNSTABLE` forever. The wait lives in Core (`pr-await-merge.sh`) and is replayed
+there against recorded pull-request states.

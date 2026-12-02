@@ -9,24 +9,30 @@
 scv-core vX.Y.Z release
         │
         ▼
-scheduled/manual core-sync workflow
+core-sync workflow (Core's release notice, the daily poll, or a manual start)
         │  verify release SHA-256
         │  materialize adapter/claude-code.env
+        │  set the wrapper version, write the release notes
         ▼
-chore/core-vX.Y.Z → develop PR
+chore/core-vX.Y.Z → main PR
         │  core lock + adapter + regression checks
         ▼
-develop → stage → main
+merged by the same run → tag → wrapper release
 ```
+
+Merging into `main` releases nothing by itself. Only the sync run's own pull
+request is released without a person; every other release starts from the
+release button (`release.yml`). See [Releasing](../RELEASING.md).
 
 The wrapper vendors an immutable payload rather than resolving `main` or
 downloading code when a command runs. `core.lock` records both the original
 source payload digest and the Claude-materialized payload digest.
 
-Wrapper and Core versions advance independently. Root `VERSION`,
-`.claude-plugin/plugin.json`, and the `scv` marketplace entry are one
-adapter-release unit and must agree with each other; Core sync never rewrites
-them. The vendored `VERSION` and `core.lock` identify the independent Core pin.
+Root `VERSION`, `.claude-plugin/plugin.json`, and the `scv` marketplace entry
+are one adapter-release unit and must agree with each other. The sync run sets
+them to the Core version it carries (`scripts/set-wrapper-version.sh`); a
+wrapper-only release sets its own number by hand. The vendored `VERSION` and
+`core.lock` identify the Core pin.
 `TEMPLATE_VERSION` follows Core because it tracks the schema stamped into
 hydrated project state. The wrapper and the Core pin recorded in `core.lock`
 can therefore advance on different release schedules.
@@ -146,11 +152,10 @@ Normal pull requests run the same fast contract, shell, state-adapter, and
 shared regression smoke on Ubuntu and macOS. Each automatic job has a hard
 six-minute execution limit — macOS runs this suite at roughly twice Ubuntu's
 pace, so the cap has to clear the slower lane with room to spare or a clock
-starts looking like a regression. When updater or atomic-swap paths change on the
-entry PR into `develop`, Ubuntu additionally runs one representative
-source-mode dry-run and late live-swap rollback smoke. Promotion PRs from
-`develop` to `stage` and `stage` to `main` remain smoke-only, and merge pushes
-do not repeat checks that already passed on the PR.
+starts looking like a regression. When updater or atomic-swap paths change in a
+pull request into `main`, Ubuntu additionally runs one representative
+source-mode dry-run and late live-swap rollback smoke. Merge pushes do not
+repeat checks that already passed on the PR.
 
 The 2,000-line adversarial sync suite is deliberately not a GitHub Actions
 job. It creates dozens of full wrapper fixtures and exercises every
@@ -164,5 +169,6 @@ bash tests/test-sync-core-atomicity.sh
 Ubuntu and macOS fast checks remain because they cover GNU/BSD and filesystem
 differences in parallel. The Windows model-policy job covers Git Bash and
 CRLF behavior. Concurrency cancels stale runs when a PR head changes, and
-every workflow job is bounded by `timeout-minutes: 2`, except `promote.yml`,
-which is 45 because it waits on the release chain's checks.
+every workflow job is bounded by `timeout-minutes: 6` (the macOS contract lane:
+10), except `core-sync.yml`, which is 120 because it waits for the Core release
+files and then for its own pull request's checks.

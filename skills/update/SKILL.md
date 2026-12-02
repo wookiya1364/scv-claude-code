@@ -49,14 +49,24 @@ Five diagnostic lines, in both runs:
 
 Then, for an update:
 
-- `CHANNEL:` — `prod`, or `dev` / `stage` / `other:<branch>`
+- `FOLLOWS:` — `release`, or the branch the install follows (`channel/dev`, `channel/stage`, or a branch someone pinned)
 - `STEP: <claude plugin arguments> ok|fail` — one per command the engine ran; `DETAIL:` lines carry a failed command's own error text
 - `RESULT: scv …` — one line per install scope (`[user]`, `[project]`): `updated <old> -> <new>`,
   `up-to-date <version>`, `unchanged <version>` (a newer tag exists but the marketplace does not serve it yet),
-  `failed <step>`, `skipped channel <name>`, or `not-installed`
+  `failed <step>`, `skipped pinned <branch>`, or `not-installed`
 - the mods part, as `/scv:mods` prints it: `MODS_MARKETPLACE:`, its own `STEP:` lines, one `RESULT:` per mod
   (per scope when a mod is installed in more than one), or `RESULT: none` when no mod is installed
 - `NEXT:` — one line per thing left to do
+
+## An install that followed a channel
+
+The dev and stage channels are gone. An install that still follows a channel branch (`FOLLOWS: channel/dev`
+or `channel/stage`) is not skipped: the engine returns it to the official release — it removes the
+marketplace, adds it again without a branch, and installs the plugin again in each scope it was in. The
+`RESULT:` line reads like any update (`updated <channel version> -> <release version>`). Say in one sentence
+that the install was on a channel that no longer exists and is now on the official release.
+
+When that stops half-way, the `NEXT:` line lists the commands that are left, in order. Relay it as it is.
 
 ## Report
 
@@ -83,6 +93,6 @@ and the interactive path for pre-2.x projects, which the automatic refresh delib
 
 - Modify project files, or run the template sync from here.
 - Edit Claude Code's plugin folders or list files by hand — plugins change only through the `claude plugin` command line, which the engine calls.
-- Switch channels: a dev or stage install is skipped on purpose — point the user to `/scv:channel`.
+- Move an install that someone pinned to a branch of their own (`skipped pinned <branch>`) — relay the `NEXT:` line, which holds the commands that return it to the official release.
 - Install or remove a mod here — `/scv:mods-install` and `/scv:mods-remove` do that.
 - Fall back silently when `LATEST_VERSION:` is unavailable — surface the reason from the engine's output.
