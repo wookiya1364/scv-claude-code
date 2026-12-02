@@ -128,6 +128,7 @@ core/tests/test-choice-block.sh	16
 core/tests/test-gear-turn.sh	30
 core/tests/test-principle-once.sh	12
 core/tests/test-evidence-card.sh	4
+core/tests/test-guard-clear-receipt.sh	7
 core/tests/test-guard-wait.sh	10
 core/tests/test-retired-coach.sh	6
 core/tests/test-gear-detect.sh	90
