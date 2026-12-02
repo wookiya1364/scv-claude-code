@@ -2,7 +2,7 @@ name: SCV Core contract
 
 on:
   push:
-    branches: [main, stage, develop]
+    branches: [main]
     paths:
       - 'README.md'
       - 'README.ko.md'
@@ -14,7 +14,7 @@ on:
       - 'skills/**'
       - 'protocols/**'
   pull_request:
-    branches: [main, stage, develop]
+    branches: [main]
     paths:
       - 'README.md'
       - 'README.ko.md'
@@ -95,12 +95,13 @@ jobs:
 
       - name: Shell syntax
         run: |
-          find scripts tests adapter -type f -name '*.sh' -print0 |
+          find scripts tests adapter .github/scripts -type f -name '*.sh' -print0 |
             xargs -0 -n1 bash -n
 
       - name: Cross-platform smoke
         run: |
           bash .github/scripts/test-ci-fast-lanes.sh
+          bash .github/scripts/test-release-flow.sh
           bash .github/scripts/test-prompting-guides.sh
           bash tests/test-apply-model-policy.sh
           bash tests/test-show-real-judge.sh
@@ -115,7 +116,7 @@ jobs:
           bash tests/run-dry.sh
 
       - name: Detect updater changes
-        if: runner.os == 'Linux' && github.base_ref == 'develop'
+        if: runner.os == 'Linux' && github.base_ref == 'main'
         id: updater
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -135,6 +136,6 @@ jobs:
       - name: Fast atomic updater smoke
         if: >-
           runner.os == 'Linux' &&
-          github.base_ref == 'develop' &&
+          github.base_ref == 'main' &&
           steps.updater.outputs.required == 'yes'
         run: bash .github/scripts/test-sync-core-smoke.sh

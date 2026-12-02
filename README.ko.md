@@ -333,8 +333,9 @@ flowchart TB
 
 ## 기여
 
-PR 전에 `tests/run-dry.sh`. 브랜치 흐름 `develop → stage → main`; 릴리스는
-`gh workflow run promote.yml` — [docs/RELEASING.md](docs/RELEASING.md) 참조.
+PR 전에 `tests/run-dry.sh`. 작업 브랜치는 `main` 으로 바로 합칩니다. 합쳐도
+릴리스는 나가지 않습니다 — 릴리스는 Core 싣기와 함께, 또는
+`gh workflow run release.yml` 로 나갑니다. [docs/RELEASING.md](docs/RELEASING.md) 참조.
 변경 이력은 [releases](https://github.com/wookiya1364/scv-claude-code/releases)에.
 
 ---

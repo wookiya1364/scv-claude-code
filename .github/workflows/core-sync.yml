@@ -1,4 +1,18 @@
-name: Propose SCV Core update
+name: Sync SCV Core and release
+
+# A new Core release ends as a wrapper release, with no person in between:
+#
+#   Core's release notice (or the daily poll, or a manual start)
+#     → sync that Core release → set the wrapper version and write the release notes
+#     → validate → one pull request into main that carries all of it
+#     → wait for that pull request's checks → merge it → tag → publish the wrapper release.
+#
+# This run's own pull request is the only thing that releases by itself. No other merge into
+# main releases anything, and nothing here starts on push.
+#
+# When a check fails, the run ends failed and the pull request stays open. A person fixes it,
+# merges it, and starts the release button (release.yml) — or re-runs the failed check and then
+# this run, which picks its pull request up again.
 
 on:
   schedule:
@@ -23,14 +37,15 @@ permissions:
 jobs:
   propose:
     runs-on: ubuntu-latest
-    # 코어 릴리스 파일을 최대 45분 기다린다(scripts/sync-core.sh download) — 그 위에 여유 15분.
-    timeout-minutes: 60
+    # 코어 릴리스 파일을 최대 45분 기다리고(scripts/sync-core.sh download), 싣기 PR 의 검사를 최대 30분 기다린다
+    # (pr-await-merge.sh) — 그 위에 싣기 · 확인 · 릴리스의 여유.
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ secrets.SCV_CORE_SYNC_TOKEN || github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: develop
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.SCV_CORE_SYNC_TOKEN || github.token }}
 
@@ -62,17 +77,48 @@ jobs:
             echo "changed=yes" >> "$GITHUB_OUTPUT"
           fi
 
+      # Nothing to sync does not mean nothing is waiting. This run releases only its own pull
+      # request, so a version that reached main another way (a sync pull request merged by hand,
+      # a wrapper-only version) is released by the release button — say so instead of ending
+      # quietly. Read-only: it tags nothing.
+      - name: Say when main holds a version that is not released
+        if: steps.pin.outputs.changed == 'no'
+        run: |
+          plan="$(bash vendor/scv-core/core/scripts/release-tag-plan.sh 2>/dev/null)" && \
+            echo "::warning::main is already on this Core, and ${plan#tag } is on main but not released. Start the release button: gh workflow run release.yml"
+          exit 0
+
       - name: Sync immutable release
         if: steps.pin.outputs.changed == 'yes'
         env:
           TARGET_VERSION: ${{ steps.version.outputs.version }}
         run: ./scripts/sync-core.sh --version "$TARGET_VERSION"
 
+      # The wrapper's own release rides in the same pull request: its version (this wrapper uses
+      # Core's number) and its notes (made from Core's notes — an empty Core note gives the one
+      # sentence only). Both are decided by the Core that was just synced.
+      - name: Set the wrapper version and release notes
+        if: steps.pin.outputs.changed == 'yes'
+        id: wrapper
+        env:
+          TARGET_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Not being able to read Core's notes is a failure, not an empty note.
+          gh release view "v${TARGET_VERSION}" --repo wookiya1364/scv-core \
+            --json body --jq '.body // ""' > "$RUNNER_TEMP/core-notes.md"
+          bash .github/scripts/prepare-wrapper-release.sh "$TARGET_VERSION" \
+            --core-notes-file "$RUNNER_TEMP/core-notes.md" | tee "$RUNNER_TEMP/prepare.out"
+          wrapper_version="$(sed -n 's/^WRAPPER_VERSION: //p' "$RUNNER_TEMP/prepare.out")"
+          [[ -n "$wrapper_version" ]]
+          echo "version=$wrapper_version" >> "$GITHUB_OUTPUT"
+
       - name: Validate before proposing
         if: steps.pin.outputs.changed == 'yes'
         run: |
           bash tests/test-core-contract.sh
           bash .github/scripts/test-ci-fast-lanes.sh
+          bash .github/scripts/test-release-flow.sh
           bash tests/test-apply-model-policy.sh
           bash tests/test-help-workspace.sh
           bash tests/test-workspace.sh
@@ -80,7 +126,7 @@ jobs:
           bash tests/test-autosync.sh
           bash tests/test-sync-dirty.sh
           bash tests/run-dry.sh
-          find scripts tests adapter -type f -name '*.sh' -print0 |
+          find scripts tests adapter .github/scripts -type f -name '*.sh' -print0 |
             xargs -0 -n1 bash -n
           git diff --check
 
@@ -89,6 +135,7 @@ jobs:
         id: branch
         env:
           TARGET_VERSION: ${{ steps.version.outputs.version }}
+          WRAPPER_VERSION: ${{ steps.wrapper.outputs.version }}
         run: |
           branch="chore/core-v${TARGET_VERSION}"
           BOT_EMAIL="scv-core-sync[bot]@users.noreply.github.com"
@@ -100,9 +147,9 @@ jobs:
           remote_sha=$(git ls-remote --heads origin "$branch" | cut -f1)
 
           # Ask about the PR on every path, not only when the tree differs.
-          open_pr=$(gh pr list --base develop --head "$branch" --state open \
-            --json url --jq '.[0].url // ""')
-          declined_pr=$(gh pr list --base develop --head "$branch" --state closed \
+          open_pr=$(gh pr list --base main --head "$branch" --state open \
+            --json number --jq '.[0].number // ""')
+          declined_pr=$(gh pr list --base main --head "$branch" --state closed \
             --json url,state --jq '[.[] | select(.state == "CLOSED")] | .[0].url // ""')
 
           # A closed (not merged) PR is a maintainer declining this upgrade, and the
@@ -121,6 +168,7 @@ jobs:
           if [[ -n "$declined_pr" && -z "$open_pr" && -n "$remote_sha" ]]; then
             echo "::warning::${TARGET_VERSION} was declined ($declined_pr) and $branch still exists, so it will not be re-proposed. Delete the branch to propose it again."
             echo "existing=yes" >> "$GITHUB_OUTPUT"
+            echo "land=no" >> "$GITHUB_OUTPUT"
             echo "branch=$branch" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -131,9 +179,12 @@ jobs:
           git add \
             vendor/scv-core core.lock TEMPLATE_VERSION host-profile.env \
             scripts template assets protocols skills tests \
-            ralph-template-scv.md
+            ralph-template-scv.md \
+            VERSION .claude-plugin/plugin.json .claude-plugin/marketplace.json \
+            "docs/releases/${WRAPPER_VERSION}.md"
           git diff --cached --check
-          git commit -m "chore(core): sync scv-core v${TARGET_VERSION}"
+          git commit -m "chore(core): sync scv-core v${TARGET_VERSION}" \
+            -m "Wrapper release ${WRAPPER_VERSION}: version files and docs/releases/${WRAPPER_VERSION}.md."
 
           # There is deliberately NO "refuse to delete files outside the vendored
           # payload" guard here. This wrapper materialises core into template/,
@@ -149,6 +200,7 @@ jobs:
               exit 1
             fi
             echo "existing=no" >> "$GITHUB_OUTPUT"
+            echo "land=yes" >> "$GITHUB_OUTPUT"
             echo "branch=$branch" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -156,7 +208,7 @@ jobs:
           git fetch --quiet origin "refs/heads/$branch:refs/remotes/origin/$branch"
 
           if ! git diff --quiet "origin/$branch" HEAD; then
-            # The remote branch was cut from an older develop; rebuild it on the
+            # The remote branch was cut from an older main; rebuild it on the
             # current one — unless someone else has been working there.
             #
             # %ce, not %ae. Git carries the original AUTHOR through amend, rebase
@@ -174,39 +226,49 @@ jobs:
               # below attests to checksum, contract and regression checks. Those
               # ran against the local commit just discarded. Opening a PR that
               # claims them for someone else's half-finished tree is how an
-              # unverified payload gets merged on trust.
-              echo "::warning::$branch was last committed by $tip_committer, not this job — leaving it alone and opening no PR for it. Resolve it by hand, or delete the branch to let the sync rebuild it."
+              # unverified payload gets merged on trust. For the same reason this
+              # run does not merge or release it: that branch is in a person's
+              # hands, and the release button finishes it.
+              echo "::warning::$branch was last committed by $tip_committer, not this job — leaving it alone: no PR is opened, merged or released by this run. Merge it by hand and start the release button, or delete the branch to let the sync rebuild it."
               echo "existing=yes" >> "$GITHUB_OUTPUT"
+              echo "land=no" >> "$GITHUB_OUTPUT"
               echo "branch=$branch" >> "$GITHUB_OUTPUT"
               exit 0
             elif ! git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "$branch"; then
               echo "::error::Could not refresh $branch — the remote moved after this run read it. Re-run the workflow." >&2
               exit 1
             else
-              echo "::notice::Refreshed $branch onto current develop."
+              echo "::notice::Refreshed $branch onto current main."
             fi
           fi
 
+          # From here the remote branch holds exactly the tree this run validated — either this
+          # run just pushed it, or an earlier run did and nothing differs. So this run may land
+          # it: that is what lets a re-run pick up after a check that failed for no real reason.
           # Whether or not the tree moved, a branch with no open PR needs one.
           if [[ -n "$open_pr" ]]; then
-            echo "Existing core update PR: $open_pr"
+            echo "Existing core update PR: #$open_pr"
             echo "existing=yes" >> "$GITHUB_OUTPUT"
+            echo "number=$open_pr" >> "$GITHUB_OUTPUT"
           else
             echo "existing=no" >> "$GITHUB_OUTPUT"
           fi
+          echo "land=yes" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
-      - name: Open develop PR
+      - name: Open main PR
         if: steps.pin.outputs.changed == 'yes' && steps.branch.outputs.existing == 'no'
+        id: open
         env:
           TARGET_VERSION: ${{ steps.version.outputs.version }}
+          WRAPPER_VERSION: ${{ steps.wrapper.outputs.version }}
           BRANCH_NAME: ${{ steps.branch.outputs.branch }}
         run: |
           if ! output=$(gh pr create \
-              --base develop \
+              --base main \
               --head "$BRANCH_NAME" \
               --title "chore(core): sync scv-core v${TARGET_VERSION}" \
-              --body "Pins and materializes scv-core v${TARGET_VERSION}.
+              --body "Pins and materializes scv-core v${TARGET_VERSION}, and carries the wrapper release ${WRAPPER_VERSION}: the version files and docs/releases/${WRAPPER_VERSION}.md.
 
           Validation completed before this PR was created:
           - core artifact checksum and lock
@@ -219,7 +281,11 @@ jobs:
           updater or atomic-swap files changed. The complete adversarial suite
           remains an explicit local maintainer preflight.
 
-          This PR was opened by the scheduled/manual core sync workflow.
+          This PR was opened by the scheduled/manual core sync workflow. When its
+          checks pass, that same run merges it, tags v${WRAPPER_VERSION} and
+          publishes the release. When a check fails, the run ends failed and this
+          PR stays open: fix it, merge it, then start the release workflow
+          (gh workflow run release.yml).
 
           **Do not want this version?** Close this PR and leave the branch in
           place — that is what tells the sync you declined, and it stops
@@ -230,3 +296,48 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$output"
+          url="$(printf '%s\n' "$output" | grep -Eo 'https://github\.com/[^ ]+/pull/[0-9]+' | tail -1)"
+          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
+
+      # Waits on GitHub's own verdict for this pull request (Core's pr-await-merge.sh — up to
+      # 30 minutes while checks run), then merges it. A failed check, a conflict or a timeout
+      # fails this step, and with it the run: the release below is skipped, never forced.
+      - name: Wait for the checks and merge
+        if: steps.pin.outputs.changed == 'yes' && steps.branch.outputs.land == 'yes'
+        id: land
+        env:
+          PR_NUMBER: ${{ steps.open.outputs.number || steps.branch.outputs.number }}
+        run: |
+          set -uo pipefail
+          if [[ ! "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
+            echo "::error::The number of the sync pull request is unknown — nothing was merged or released."
+            exit 1
+          fi
+          if ! bash vendor/scv-core/core/scripts/pr-await-merge.sh "$PR_NUMBER"; then
+            echo "::error::#${PR_NUMBER} was not merged, so nothing was released. Fix the pull request and merge it, then start the release workflow (gh workflow run release.yml) — or re-run the failed check and then this run."
+            exit 1
+          fi
+          echo "merged=yes" >> "$GITHUB_OUTPUT"
+
+      # Only a pull request this run merged gets here. The tag goes on that merge commit — main
+      # may have moved on meanwhile — and the page is published in this run: nothing else
+      # starts on a tag.
+      - name: Tag and publish the wrapper release
+        if: steps.land.outputs.merged == 'yes'
+        env:
+          PR_NUMBER: ${{ steps.open.outputs.number || steps.branch.outputs.number }}
+          WRAPPER_VERSION: ${{ steps.wrapper.outputs.version }}
+        run: |
+          set -euo pipefail
+          merge_sha="$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid // ""')"
+          if [[ ! "$merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not read the merge commit of #${PR_NUMBER}. main holds the new version; start the release workflow (gh workflow run release.yml)."
+            exit 1
+          fi
+          git fetch --quiet origin main
+          git checkout --quiet --detach "$merge_sha"
+          if [[ "$(tr -d '[:space:]' < VERSION)" != "$WRAPPER_VERSION" ]]; then
+            echo "::error::The merge commit holds VERSION $(tr -d '[:space:]' < VERSION), not ${WRAPPER_VERSION} — not releasing."
+            exit 1
+          fi
+          bash .github/scripts/publish-wrapper-release.sh

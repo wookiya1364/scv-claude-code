@@ -2,7 +2,7 @@ name: Cross-OS — model policy script
 
 on:
   push:
-    branches: [main, stage, develop]
+    branches: [main]
     paths:
       - 'scripts/apply-model-policy.sh'
       - 'skills/*/SKILL.md'

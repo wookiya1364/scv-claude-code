@@ -146,13 +146,14 @@ for action in \
   fi
 done
 
-# The dev · stage channels are gone. No skill, engine or channel build may come back by
-# accident — an adapter list that still names one would keep it alive through the next Core sync.
+# The dev · stage channels are gone (the release goes straight from main). No skill, engine or
+# channel build may come back by accident — an adapter list that still names one would keep it
+# alive through the next Core sync.
 [[ "$(find skills -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d '[:space:]')" == 23 ]] ||
   fail "skills/ must hold exactly the 23 actions of the pinned Core catalog"
 for gone in skills/channel scripts/channel.sh scripts/lib/channel.sh tests/test-channel-engine.sh \
-  .github/workflows/channel-sync.yml; do
-  [[ ! -e "$gone" ]] || fail "$gone is still present — the channel feature was removed"
+  .github/workflows/channel-sync.yml .github/workflows/promote.yml; do
+  [[ ! -e "$gone" ]] || fail "$gone is still present — the channel feature and the promotion chain were removed"
 done
 if grep -nE '^(channel|channel\.sh|test-channel-engine\.sh)$' scripts/project-core.sh; then
   fail "scripts/project-core.sh still lists a channel file as adapter-owned"

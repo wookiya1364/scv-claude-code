@@ -348,8 +348,9 @@ flowchart TB
 
 ## Contributing
 
-Run `tests/run-dry.sh` before PRs. Branch flow `develop → stage → main`;
-releases go through `gh workflow run promote.yml` —
+Run `tests/run-dry.sh` before PRs. Work branches merge straight into `main`;
+merging releases nothing. A release goes out with the Core sync, or with
+`gh workflow run release.yml` —
 see [docs/RELEASING.md](docs/RELEASING.md). History lives in the
 [releases](https://github.com/wookiya1364/scv-claude-code/releases).
 

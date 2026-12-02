@@ -338,8 +338,9 @@ flowchart TB
 
 ## コントリビューション
 
-PR 前に `tests/run-dry.sh`。ブランチフローは `develop → stage → main`;
-リリースは `gh workflow run promote.yml` — [docs/RELEASING.md](docs/RELEASING.md)
+PR 前に `tests/run-dry.sh`。作業ブランチは `main` へ直接マージします。マージしても
+リリースは出ません — リリースは Core の同期と一緒に、または
+`gh workflow run release.yml` で出ます。[docs/RELEASING.md](docs/RELEASING.md)
 参照。履歴は [releases](https://github.com/wookiya1364/scv-claude-code/releases) に。
 
 ---
