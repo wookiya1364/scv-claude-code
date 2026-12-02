@@ -53,3 +53,16 @@ scv_is_rewrite_quote() {
     *) printf '0' ;;
   esac
 }
+
+# @pure
+# 역할: 글을 HTML 본문에 그대로 넣을 수 있게 & 와 꺾쇠를 글자 표기(&amp; · &lt; · &gt;)로 바꾼다
+# 종류: 다듬기
+# 예: "a & b" → "a &amp; b"
+# 예: $'\x3cb\x3e굵게' → "&lt;b&gt;굵게"
+# 예: "" → ""
+# 꺾쇠는 변수로 적는다 — 순수성 검사가 꺾쇠를 파일 읽기 · 쓰기와 가르지 못한다. 바꿀 글은 따옴표 안에 둔다(bash 5.2+ 는 따옴표 밖의 & 를 맞춘 글로 읽는다).
+scv_html_escape() {
+  local s="${1:-}" lt=$'\x3c' gt=$'\x3e' amp='&amp;' elt='&lt;' egt='&gt;'
+  s=${s//&/"$amp"}; s=${s//"$lt"/"$elt"}; s=${s//"$gt"/"$egt"}
+  printf '%s' "$s"
+}

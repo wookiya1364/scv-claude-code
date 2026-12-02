@@ -77,18 +77,25 @@ scv_mx_civil_to_minutes() {
 scv_mx_parse_index() {
   local text="${1:-}" line key val slug="" status="" obs="" out=""
   while IFS= read -r line || [[ -n "$line" ]]; do
-    line="$(scv_mx_trim "$line")"
+    # 줄마다 하위 셸을 띄우지 않는다 — 다듬기(scv_mx_trim · scv_mx_strip_comment 와 같은 일)를 이 자리에서 한다.
+    # 보관된 계획 174개의 색인에서 1.4초가 들던 것이 그 하위 셸이었다(2026-12-02 측정).
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
     [[ -z "$line" || "$line" == \#* ]] && continue
-    if [[ "$line" == "- slug:"* ]]; then
-      [[ -n "$slug" ]] && out+="$slug	$status	$obs"$'\n'
-      slug="$(scv_mx_strip_comment "${line#- slug:}")"; status=""; obs=""
-      continue
-    fi
-    [[ -n "$slug" ]] || continue
-    key="${line%%:*}"; val="${line#*:}"
+    key="${line%%:*}"
     case "$key" in
-      status)       status="$(scv_mx_strip_comment "$val")" ;;
-      obsoleted_by) obs="$(scv_mx_strip_comment "$val")" ;;
+      "- slug") ;;
+      status|obsoleted_by) [[ -n "$slug" ]] || continue ;;
+      *) continue ;;
+    esac
+    val="${line#*:}"; val="${val%%[[:space:]]#*}"
+    val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
+    val="${val#\"}"; val="${val%\"}"; val="${val#\'}"; val="${val%\'}"
+    case "$key" in
+      "- slug")
+        [[ -n "$slug" ]] && out+="$slug	$status	$obs"$'\n'
+        slug="$val"; status=""; obs="" ;;
+      status)       status="$val" ;;
+      obsoleted_by) obs="$val" ;;
     esac
   done <<< "$text"
   [[ -n "$slug" ]] && out+="$slug	$status	$obs"$'\n'
@@ -111,11 +118,15 @@ scv_mx_parse_plan() {
         continue
       fi
       if [[ "$line" == "---" ]]; then in_fm=0; fm_seen=1; continue; fi
-      t="$(scv_mx_trim "$line")"
+      # 줄마다 하위 셸을 띄우지 않는다 — 다듬기(scv_mx_trim · scv_mx_strip_comment 와 같은 일)를 이 자리에서 한다.
+      # 계획서 174개에 8초가 넘게 들던 것이 그 하위 셸이었다(2026-12-02 측정).
+      t="${line#"${line%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
       [[ -z "$t" || "$t" == \#* ]] && continue
       if [[ "$t" == "- "* ]]; then
         [[ -n "$list" ]] || continue
-        item="$(scv_mx_strip_comment "${t#- }")"
+        item="${t#- }"; item="${item%%[[:space:]]#*}"
+        item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+        item="${item#\"}"; item="${item%\"}"; item="${item#\'}"; item="${item%\'}"
         [[ -z "$item" ]] && continue
         case "$list" in
           raw_sources) [[ "$item" == *conversations/* ]] && convs+="${convs:+,}$item" ;;
@@ -126,7 +137,9 @@ scv_mx_parse_plan() {
       # 맥 기본 bash 3.2 는 UTF-8 지역 설정에서 [a-z] 범위가 대문자까지 맞춘다 — 글자를 하나하나 적는다
       if [[ "$line" == [abcdefghijklmnopqrstuvwxyz_]*:* ]]; then
         list=""
-        key="${line%%:*}"; inline="$(scv_mx_strip_comment "${line#*:}")"
+        key="${line%%:*}"; inline="${line#*:}"; inline="${inline%%[[:space:]]#*}"
+        inline="${inline#"${inline%%[![:space:]]*}"}"; inline="${inline%"${inline##*[![:space:]]}"}"
+        inline="${inline#\"}"; inline="${inline%\"}"; inline="${inline#\'}"; inline="${inline%\'}"
         case "$key" in
           raw_sources|supersedes)
             if [[ -z "$inline" ]]; then
@@ -137,7 +150,9 @@ scv_mx_parse_plan() {
               IFS=',' read -r -a parts <<< "$inline"
               # bash 3.2 + set -u: 빈 배열의 "${a[@]}" 는 unbound — ${a[@]+"${a[@]}"} 꼴로 편다
               for item in ${parts[@]+"${parts[@]}"}; do
-                item="$(scv_mx_strip_comment "$item")"
+                item="${item%%[[:space:]]#*}"
+                item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+                item="${item#\"}"; item="${item%\"}"; item="${item#\'}"; item="${item%\'}"
                 [[ -z "$item" ]] && continue
                 case "$key" in
                   raw_sources) [[ "$item" == *conversations/* ]] && convs+="${convs:+,}$item" ;;
@@ -407,4 +422,282 @@ scv_mx_render_models() {
     if [[ "$label" == "-" ]]; then parts+="${parts:+ · }표기 없음 $c"; else tagged=$((tagged + c)); parts+="${parts:+ · }$label $c"; fi
   done <<< "$lines"
   printf '%s\n' "모델별 답 수 | ${parts:-—} | $tagged/$total | —"
+}
+
+# ---------------------------------------------------------------- 신호 세 가지
+#
+# 상태 화면 끝에 보이는 세 줄(계획 20261202-wookiya1364-three-signals-gauge): 뒤에 다시 손본 계획의 추세,
+# 답을 기다린 시간, 재고. 값은 보이기만 한다 — 어느 값이 좋고 나쁜지는 여기서 정하지 않는다.
+#
+# 요약 형식(탭 구분 한 줄, 자료가 없으면 낱말 none 하나):
+#   추세   : 전체 재발 \t 전체 수 \t 가장 새 창 재발 \t 수 \t 자리 잡은 창 재발 \t 수 \t 그 앞 창 재발 \t 수 \t up|down|flat|short
+#   기다림 : 개수 \t 중앙값(초) \t 열에 아홉 번째 값(초)
+#   재고   : 수 \t 가장 오래된 나이(일)|- \t 상태 수,상태 수,…
+
+# @pure
+# 역할: 보관 순서의 재발 여부 줄을 전체 · 가장 새 창 · 자리 잡은 창 · 그 앞 창으로 나눠 세고, 자리 잡은 창과 그 앞 창만 견줘 추세(2개 이상 다르면 up · down, 아니면 flat, 창 셋이 안 차면 short)를 낸다 — 줄이 없으면 none
+# 종류: 세기
+# 예: $'a\t0\nb\t0\nc\t1\nd\t1\ne\t0\nf\t0\n' 2 → $'2\t6\t0\t2\t2\t2\t0\t2\tup'
+# 예: $'a\t1\nb\t1\nc\t0\nd\t0\ne\t1\nf\t0\n' 2 → $'3\t6\t1\t2\t0\t2\t2\t2\tdown'
+# 예: $'a\t1\nb\t0\nc\t1\n' 1 → $'2\t3\t1\t1\t0\t1\t1\t1\tflat'
+# 예: $'a\t1\nb\t0\nc\t0\nd\t1\n' 1 → $'2\t4\t1\t1\t0\t1\t0\t1\tflat'
+# 예: $'a\t1\nb\t0\n' 30 → $'1\t2\t1\t2\t0\t0\t0\t0\tshort'
+# 예: "" 30 → "none"
+# <지표 줄들 (slug \t 0|1, 보관 순서 — 첫 줄이 가장 오래된 것)> <창 크기(기본 30)> → 추세 요약 한 줄.
+# 가장 새 창 = 끝의 <창 크기>줄, 자리 잡은 창 = 그 앞의 <창 크기>줄, 그 앞 창 = 다시 그 앞의 <창 크기>줄. 더 오래된 줄은 전체에만 든다.
+# 추세는 자리 잡은 창과 그 앞 창의 재발 수를 견준 방향이다(견줄 때 두 창의 크기는 같다): 2개 이상 많으면 up, 2개 이상 적으면 down,
+# 차이가 1개 이하면 flat — 계획 하나로 방향 낱말이 뒤집히지 않게 한다(이 저장소의 2026-12-02 값은 0/30 대 1/30 이었다).
+# 가장 새 창은 세어 보이기만 하고 방향에는 쓰지 않는다 — 갓 보관된 계획은 아직 다시 손볼 때가 오지 않아 비율이 늘 낮고,
+# 그것을 견주면 방향이 늘 "내리는 중" 쪽으로 기운다(이 저장소의 2026-12-02 값: 가장 새 30개 0/30).
+# 전체 줄 수가 창 크기의 세 배보다 적으면 short — 그때도 있는 만큼의 창은 센다(없는 창은 0 \t 0).
+scv_mx_followup_trend() {
+  local lines="${1:-}" win="${2:-30}" slug v n=0 i hits=0 way="short"
+  local nh=0 nn sh=0 sn bh=0 bn s0 b0
+  local vals=()
+  [[ "$win" =~ ^[0-9]+$ ]] || win=30
+  (( win >= 1 )) || win=30
+  while IFS=$'\t' read -r slug v || [[ -n "$slug" ]]; do
+    [[ "$v" == 0 || "$v" == 1 ]] || continue
+    vals[$n]=$v; n=$(( n + 1 )); hits=$(( hits + v ))
+  done <<< "$lines"
+  if (( n == 0 )); then printf 'none'; return 0; fi
+  nn=$win; (( nn <= n )) || nn=$n
+  sn=$(( n - nn )); (( sn <= win )) || sn=$win
+  bn=$(( n - nn - sn )); (( bn <= win )) || bn=$win
+  s0=$(( n - nn - sn )); b0=$(( s0 - bn ))
+  for (( i = n - nn; i < n; i++ )); do nh=$(( nh + vals[i] )); done
+  for (( i = s0; i < s0 + sn; i++ )); do sh=$(( sh + vals[i] )); done
+  for (( i = b0; i < b0 + bn; i++ )); do bh=$(( bh + vals[i] )); done
+  if (( n >= 3 * win )); then
+    if (( sh - bh >= 2 )); then way="up"; elif (( bh - sh >= 2 )); then way="down"; else way="flat"; fi
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$hits" "$n" "$nh" "$nn" "$sh" "$sn" "$bh" "$bn" "$way"
+}
+
+# @pure
+# 역할: 저널 머리줄에서 답 바로 다음에 온 사람의 글까지 걸린 초를 모은다 — 같은 날 안에서만, 자동 알림은 빼고
+# 종류: 꺼내기
+# 예: $'### [10:00:00] assistant · m1\n### [10:01:30] user\n### [10:05:00] assistant\n### [10:06:00] assistant\n### [10:16:00] user\n### [10:17:00] user\n' → $'90\n600'
+# 예: $'# Journal — 2026-12-01 — a\n### [23:50:00] assistant\n# Journal — 2026-12-02 — a\n### [00:10:00] user\n' → ""
+# 예: $'### [09:00:00] assistant\n### [09:01:00] user\t\x3cnote\x3e\n### [09:02:00] user\n### [09:10:00] assistant\n### [09:10:40] user\tok\n' note → "40"
+# 예: $'# Journal — 2026-12-01 — a\n### [09:00:00] assistant\n### [09:00:11] user\n# Journal — 2026-12-08 — a\n### [09:00:00] assistant\n### [09:00:33] user\n' "" 2026-12-08 7 → "33"
+# <저널 머리줄들> [자동 알림의 꼬리표 이름들(빈칸으로 나눔)] [오늘 YYYY-MM-DD] [날 수] → 초, 한 줄에 하나.
+# 받는 줄: 날을 가르는 줄 "# Journal — YYYY-MM-DD…", 머리줄 "### [시:분:초] 화자". 사용자 글의 머리줄에는 탭과 그 글의 첫 줄이
+# 붙을 수 있다("### [시:분:초] user<TAB>첫 줄" — 계기판의 입구가 저널에서 그렇게 뽑는다). 그 밖의 줄은 보지 않는다.
+# 짝: 답(assistant) 바로 다음의 사람 글(user)만. 답이 연달아 오면 뒤의 답에서 세고, 사람 글이 연달아 오면 둘째는 짝이 아니다.
+# 날을 가르는 줄 · 다른 화자의 글 · 자동 알림은 짝을 끊는다(그 뒤의 사람 글은 앞의 답과 짝이 아니다).
+# 자동 알림: 첫 줄이 받은 꼬리표 이름의 여는 꼬리표로 시작하는 사용자 글. 이름을 받지 않으면 가릴 수 없어 모두 사람 글로 센다 —
+# 그때는 부르는 쪽이 세 줄에 그 사실을 적는다(scv_mx_signal_lines 의 다섯째 인자).
+# 오늘과 날 수를 받으면 오늘까지 그 날 수 안의 날만 센다(날을 모르는 줄은 세지 않는다). 시계는 읽지 않는다.
+# 꺾쇠는 글자 코드로 적는다 — 순수성 검사가 그 글자를 파일 읽기 · 쓰기로 본다.
+scv_mx_reply_gaps() {
+  local lines="${1:-}" tags="${2:-}" today="${3:-}" days="${4:-}"
+  local line rest who first t lt=$'\x3c' gt=$'\x3e' tab=$'\t'
+  local pending="" secs inwin=1 tmin="" dmin age auto
+  local names=()
+  IFS=$' \t\n' read -r -a names <<< "${tags//$'\n'/ }"
+  if [[ -n "$today" && "$days" =~ ^[0-9]+$ ]]; then tmin="$(scv_mx_civil_to_minutes "$today 00:00")"; fi
+  [[ -n "$tmin" ]] && inwin=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "# Journal — "*)
+        pending=""
+        [[ -n "$tmin" ]] || continue
+        inwin=0
+        rest="${line#"# Journal — "}"
+        dmin="$(scv_mx_civil_to_minutes "${rest:0:10} 00:00")"
+        [[ -n "$dmin" ]] || continue
+        age=$(( (tmin - dmin) / 1440 ))
+        (( age >= 0 && age < days )) && inwin=1 ;;
+      "### ["*)
+        (( inwin )) || continue
+        [[ "$line" =~ ^\#\#\#\ \[([0-9][0-9]):([0-9][0-9]):([0-9][0-9])\]\ (.*)$ ]] || continue
+        secs=$(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+        rest="${BASH_REMATCH[4]}"
+        who="${rest%%"$tab"*}"; first=""
+        [[ "$rest" == *"$tab"* ]] && first="${rest#*"$tab"}"
+        case "$who" in
+          assistant|"assistant "*) pending="$secs" ;;
+          user)
+            auto=0
+            if [[ "$first" == "$lt"* ]]; then
+              for t in ${names[@]+"${names[@]}"}; do
+                [[ "$first" == "$lt$t$gt"* || "$first" == "$lt$t "* ]] && { auto=1; break; }
+              done
+            fi
+            if (( ! auto )) && [[ -n "$pending" ]]; then
+              (( secs >= pending )) && printf '%s\n' $(( secs - pending ))
+            fi
+            pending="" ;;
+          *) pending="" ;;
+        esac ;;
+    esac
+  done <<< "$lines"
+  return 0
+}
+
+# @pure
+# 역할: 초 목록의 개수 · 중앙값 · 열에 아홉 번째 값을 한 줄로 낸다 — 목록이 비면 none
+# 종류: 세기
+# 예: $'10\n20\n30\n40\n50\n60\n70\n80\n90\n100\n' → $'10\t55\t90'
+# 예: $'9\nx\n7\n' → $'2\t8\t9'
+# 예: "42" → $'1\t42\t42'
+# 예: "" → "none"
+# <초 목록(한 줄에 하나)> → 기다림 요약 한 줄 (개수 \t 중앙값 \t 열에 아홉 번째 값). 숫자가 아닌 줄은 세지 않는다.
+# 중앙값: 개수가 짝수면 가운데 두 값의 평균(소수는 버림). 열에 아홉 번째 값: 작은 순으로 세운 뒤 (개수 × 0.9)를 올림한 자리의 값.
+# 정렬은 간격을 줄여 가는 삽입 정렬(scv_mx_aggregate 와 같은 방식) — sort 를 부르지 않는다.
+scv_mx_gap_summary() {
+  local lines="${1:-}" v n=0 i j tmp gap med rank
+  local vals=()
+  while IFS= read -r v || [[ -n "$v" ]]; do
+    [[ "$v" =~ ^[0-9]+$ ]] || continue
+    vals[$n]=$(( 10#$v )); n=$(( n + 1 ))
+  done <<< "$lines"
+  if (( n == 0 )); then printf 'none'; return 0; fi
+  gap=1
+  while (( gap < n / 3 )); do gap=$(( gap * 3 + 1 )); done
+  while (( gap >= 1 )); do
+    for (( i = gap; i < n; i++ )); do
+      tmp=${vals[$i]}; j=$(( i - gap ))
+      while (( j >= 0 )); do
+        (( vals[j] > tmp )) || break
+        vals[$(( j + gap ))]=${vals[$j]}; j=$(( j - gap ))
+      done
+      vals[$(( j + gap ))]=$tmp
+    done
+    gap=$(( gap / 3 ))
+  done
+  if (( n % 2 )); then med=${vals[$(( n / 2 ))]}; else med=$(( (vals[n / 2 - 1] + vals[n / 2]) / 2 )); fi
+  rank=$(( (n * 9 + 9) / 10 ))
+  printf '%s\t%s\t%s' "$n" "$med" "${vals[$(( rank - 1 ))]}"
+}
+
+# @pure
+# 역할: 열린 계획의 상태 · 만든 날 줄에서 수 · 가장 오래된 것의 나이(일) · 상태별 수를 한 줄로 낸다 — 줄이 없으면 none
+# 종류: 세기
+# 예: $'testing\t2026-11-27\nin_progress\t2026-11-30\nin_progress\t2026-12-01\nplanned\t2026-12-02\n' 2026-12-02 → $'4\t5\ttesting 1,in_progress 2,planned 1'
+# 예: $'planned\t2025-12-30\n' 2026-01-02 → $'1\t3\tplanned 1'
+# 예: $'planned\t-\n' 2026-12-02 → $'1\t-\tplanned 1'
+# 예: "" 2026-12-02 → "none"
+# <"상태 \t 만든 날(YYYY-MM-DD)" 줄들> <오늘 YYYY-MM-DD> → 재고 요약 한 줄 (수 \t 나이|- \t 상태 수,상태 수,…).
+# 오늘은 인자로 받는다 — 시계를 읽지 않는다. 날의 차이는 scv_mx_civil_to_minutes 로 낸다(달 · 해를 넘어도 같다).
+# 상태별 수는 처음 나온 순서다. 상태가 적히지 않은 계획은 부르는 쪽이 "-" 로 넘긴다(빈 칸은 탭 읽기에서 밀린다).
+# 만든 날이 날짜 모양이 아닌 계획은 수에만 든다. 나이를 하나도 낼 수 없으면 나이 칸은 "-". 오늘보다 뒤에 만든 계획의 나이는 0.
+scv_mx_inventory() {
+  local lines="${1:-}" today="${2:-}" st made n=0 i k tmin dmin age oldest="" by=""
+  local names=() counts=()
+  tmin="$(scv_mx_civil_to_minutes "$today 00:00")"
+  while IFS=$'\t' read -r st made || [[ -n "$st" ]]; do
+    [[ -n "$st" ]] || continue
+    st="${st//,/ }"
+    n=$(( n + 1 )); k=${#names[@]}
+    for (( i = 0; i < k; i++ )); do [[ "${names[$i]}" == "$st" ]] && break; done
+    if (( i == k )); then names[$k]="$st"; counts[$k]=0; fi
+    counts[$i]=$(( ${counts[$i]} + 1 ))
+    [[ -n "$tmin" ]] || continue
+    dmin="$(scv_mx_civil_to_minutes "$made 00:00")"
+    [[ -n "$dmin" ]] || continue
+    age=$(( (tmin - dmin) / 1440 ))
+    (( age >= 0 )) || age=0
+    [[ -n "$oldest" ]] || oldest=$age
+    (( age > oldest )) && oldest=$age
+  done <<< "$lines"
+  if (( n == 0 )); then printf 'none'; return 0; fi
+  for (( i = 0; i < ${#names[@]}; i++ )); do by+="${by:+,}${names[$i]} ${counts[$i]}"; done
+  printf '%s\t%s\t%s' "$n" "${oldest:--}" "$by"
+}
+
+# @pure
+# 역할: 세 요약(추세 · 기다림 · 재고)을 상태 화면의 세 줄로 만든다 — 언어가 korean 이면 한국어, 그 밖은 영어, 자료가 없는 줄은 "자료 없음"
+# 종류: 조립
+# 예: $'10\t100\t2\t30\t6\t30\t1\t30\tup' $'10\t55\t90' $'4\t5\ttesting 1,in_progress 2,planned 1' korean 1 7 → $'뒤에 다시 손본 계획: 전체 10/100 · 자리 잡은 30개 6/30 · 그 앞 30개 1/30 · 오르는 중 (가장 새 30개 2/30 은 아직 일러 뺌)\n답을 기다린 시간: 중앙값 55초 · 열에 아홉 번째 값 1분 30초 · 10번 (최근 7일)\n재고: 열린 계획 4개 · testing 1 · in_progress 2 · planned 1 · 가장 오래된 것 5일'
+# 예: $'10\t100\t2\t30\t6\t30\t1\t30\tup' $'10\t55\t90' $'4\t5\ttesting 1,in_progress 2,planned 1' english 1 7 → $'Plans reworked later: all 10/100 · settled 30 6/30 · 30 before them 1/30 · rising (newest 30 2/30 left out, too early)\nWait for a reply: median 55s · 9 in 10 within 1m 30s · 10 replies (last 7 days)\nOpen plans: 4 · testing 1 · in_progress 2 · planned 1 · oldest 5 days'
+# 예: $'3\t40\t2\t30\t1\t10\t0\t0\tshort' $'2\t50\t60' none korean → $'뒤에 다시 손본 계획: 전체 3/40 · 자리 잡은 10개 1/10 · 추세는 자료 부족 (가장 새 30개 2/30 은 아직 일러 뺌)\n답을 기다린 시간: 중앙값 50초 · 열에 아홉 번째 값 1분 · 2번 · 자동 알림 포함\n재고: 자료 없음'
+# 예: $'8\t174\t0\t30\t0\t30\t1\t30\tflat' none none korean 1 7 → $'뒤에 다시 손본 계획: 전체 8/174 · 자리 잡은 30개 0/30 · 그 앞 30개 1/30 · 그대로 (차이 1개 이하) (가장 새 30개 0/30 은 아직 일러 뺌)\n답을 기다린 시간: 자료 없음\n재고: 자료 없음'
+# 예: none none none english → $'Plans reworked later: no data\nWait for a reply: no data\nOpen plans: no data'
+# <추세 요약> <기다림 요약> <재고 요약> <언어> [자동 알림을 가렸는가 1|0] [기다림을 센 날 수] → 세 줄.
+# 다섯째 인자가 1 이 아니면 둘째 줄 끝에 "자동 알림 포함"을 적는다 — 가리지 못한 값을 가린 값처럼 보이지 않는다.
+# 여섯째 인자가 숫자면 둘째 줄에 "(최근 N일)"을 적는다. 요약이 none 이거나 모양이 다르면 그 줄은 "자료 없음"이고 숫자를 적지 않는다.
+# 시간: 60초 아래는 초, 한 시간 아래는 분과 초, 그 위는 시간과 분(초는 적지 않는다). 상태 "-" 는 "표기 없음"으로 적는다.
+# 첫 줄: 두 창의 차이가 1개 이하면 "그대로 (차이 1개 이하)"로 까닭까지 적는다. 방향은 자리 잡은 창과 그 앞 창에서만 나온 것이고, 가장 새 창은 괄호 안에 "아직 일러 뺌"으로 따로 적는다. 줄이 없는 창은 적지 않는다.
+# 값이 좋은지 나쁜지는 적지 않는다 — 추세는 방향만 적는다.
+scv_mx_signal_lines() {
+  local trend="${1:-}" gaps="${2:-}" inv="${3:-}" lang="${4:-}" filt="${5:-0}" days="${6:-}"
+  local ko=0 a b c d e f g h way x txt pair label cnt body="" times=""
+  local parts=()
+  case "$lang" in korean|ko) ko=1 ;; esac
+
+  IFS=$'\t' read -r a b c d e f g h way <<< "$trend"
+  if [[ "$a$b$c$d$e$f$g$h" =~ ^[0-9]+$ && -n "$h" ]]; then
+    case "$way" in up|down|flat|short) ;; *) way="" ;; esac
+  else
+    way=""
+  fi
+  if [[ -n "$way" ]] && (( ko )); then
+    body="전체 $a/$b"
+    [[ "$f" == 0 ]] || body+=" · 자리 잡은 ${f}개 $e/$f"
+    [[ "$h" == 0 ]] || body+=" · 그 앞 ${h}개 $g/$h"
+    case "$way" in
+      up) body+=" · 오르는 중" ;; down) body+=" · 내리는 중" ;; flat) body+=" · 그대로 (차이 1개 이하)" ;; *) body+=" · 추세는 자료 부족" ;;
+    esac
+    [[ "$d" == 0 ]] || body+=" (가장 새 ${d}개 $c/$d 은 아직 일러 뺌)"
+  elif [[ -n "$way" ]]; then
+    body="all $a/$b"
+    [[ "$f" == 0 ]] || body+=" · settled $f $e/$f"
+    [[ "$h" == 0 ]] || body+=" · $h before them $g/$h"
+    case "$way" in
+      up) body+=" · rising" ;; down) body+=" · falling" ;; flat) body+=" · steady (differs by 1 or less)" ;; *) body+=" · trend: not enough data" ;;
+    esac
+    [[ "$d" == 0 ]] || body+=" (newest $d $c/$d left out, too early)"
+  fi
+  if (( ko )); then printf '%s\n' "뒤에 다시 손본 계획: ${body:-자료 없음}"; else printf '%s\n' "Plans reworked later: ${body:-no data}"; fi
+
+  body=""
+  IFS=$'\t' read -r a b c d <<< "$gaps"
+  if [[ "$a$b$c" =~ ^[0-9]+$ && -n "$c" && -z "$d" ]]; then
+    for x in "$b" "$c"; do
+      x=$(( 10#$x ))
+      if (( x < 60 )); then
+        if (( ko )); then txt="${x}초"; else txt="${x}s"; fi
+      elif (( x < 3600 )); then
+        if (( ko )); then txt="$(( x / 60 ))분"; (( x % 60 )) && txt+=" $(( x % 60 ))초"
+        else txt="$(( x / 60 ))m"; (( x % 60 )) && txt+=" $(( x % 60 ))s"; fi
+      else
+        if (( ko )); then txt="$(( x / 3600 ))시간"; (( x % 3600 / 60 )) && txt+=" $(( x % 3600 / 60 ))분"
+        else txt="$(( x / 3600 ))h"; (( x % 3600 / 60 )) && txt+=" $(( x % 3600 / 60 ))m"; fi
+      fi
+      times+="${times:+|}$txt"
+    done
+    if (( ko )); then
+      body="중앙값 ${times%%|*} · 열에 아홉 번째 값 ${times#*|} · ${a}번"
+      [[ "$days" =~ ^[0-9]+$ ]] && body+=" (최근 ${days}일)"
+      [[ "$filt" == 1 ]] || body+=" · 자동 알림 포함"
+    else
+      body="median ${times%%|*} · 9 in 10 within ${times#*|} · $a "
+      if [[ "$a" == 1 ]]; then body+="reply"; else body+="replies"; fi
+      if [[ "$days" == 1 ]]; then body+=" (last 1 day)"; elif [[ "$days" =~ ^[0-9]+$ ]]; then body+=" (last $days days)"; fi
+      [[ "$filt" == 1 ]] || body+=" · automatic notices included"
+    fi
+  fi
+  if (( ko )); then printf '%s\n' "답을 기다린 시간: ${body:-자료 없음}"; else printf '%s\n' "Wait for a reply: ${body:-no data}"; fi
+
+  body=""
+  IFS=$'\t' read -r a b c <<< "$inv"
+  if [[ "$a" =~ ^[0-9]+$ && -n "$c" ]]; then
+    if (( ko )); then body="열린 계획 ${a}개"; else body="$a"; fi
+    IFS=',' read -r -a parts <<< "$c"
+    for pair in ${parts[@]+"${parts[@]}"}; do
+      label="${pair% *}"; cnt="${pair##* }"
+      if [[ "$label" == "-" ]]; then
+        if (( ko )); then label="표기 없음"; else label="unlabeled"; fi
+      fi
+      body+=" · $label $cnt"
+    done
+    if [[ "$b" =~ ^[0-9]+$ ]]; then
+      if (( ko )); then body+=" · 가장 오래된 것 ${b}일"
+      elif [[ "$b" == 1 ]]; then body+=" · oldest 1 day"
+      else body+=" · oldest $b days"; fi
+    fi
+  fi
+  if (( ko )); then printf '%s\n' "재고: ${body:-자료 없음}"; else printf '%s\n' "Open plans: ${body:-no data}"; fi
 }

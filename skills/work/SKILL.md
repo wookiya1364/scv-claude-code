@@ -270,6 +270,29 @@ Relation to Ralph Loop: this paragraph is what owns `/scv:work`'s long-run behav
 If PLAN.md frontmatter declares `parallel_groups:` (e.g. `parallel_groups: [[1, 2], [3]]` — inner arrays of Suggested-path step numbers that are independent of each other), and your host supports subagents / parallel workflows, you MAY fan out: run the steps of each group concurrently (groups themselves run in declaration order), then verify each TESTS scenario independently before merging results. The hint never changes WHAT must hold — Guardrails / Exit criteria / TESTS remain the contract for every parallel branch. If the field is absent, or the host has no parallel capability, behave exactly as before (sequential execution — zero behavior change).
 <!-- /SCV:GUIDANCE -->
 
+### Step 5d-2 — Several variants, one pick (`variants`, optional)
+
+A plan is built N times side by side, filtered by its own check, and one variant is kept when its variant count is N ≥ 2 (at most 10). The count comes, in this order, from the plan frontmatter `variants: N` (`1` = this plan runs as one), then from the project setting (`SCV_VARIANTS=on` → `SCV_VARIANT_COUNT`, default 3, in `scv/scv_settings.json`; off and no `variants:` in the plan is the default), then 1. The setting is switched with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/variants.sh" on|off|count N` (no argument: report only); it answers with a `COST:` line, and no action or per-turn text is added. The helper header then carries `VARIANTS: N`, one line per variant — `VARIANT: <name> | branch: <branch> | folder: <folder name> | hint: <one-line approach>` (the hints come from the optional `variant_hints:` list; an empty hint means the builder chooses its own approach) — and one `VARIANT_COST:` line (Korean `시안 N개 · 토큰 약 N배`, English `N variants · about N× the tokens`). Tell the person that cost line once, as one sentence, when the work starts. In Korean text the person reads a variant is called 시안 (never 판). No `VARIANTS:` line — the count is 1 — and nothing in this step applies: the plan runs exactly as before.
+
+Core decides what is built, how it is filtered, what is shown and what is discarded. Building side by side is the host's job.
+
+1. **Build (host).** For every `VARIANT:` line make one working folder with the line's `folder` name under one common folder — a git worktree on the line's `branch` where the host has worktrees, a plain copy otherwise — and give it to one builder (a subagent where the host has them, all N at once; one after another otherwise). Each builder gets PLAN.md, TESTS.md and its hint, implements the whole plan inside its own folder (this replaces Step 6 for this plan), writes what it really ran and saw to `evidence.txt` at the top of that folder (a screenshot goes to `evidence.png`, or `.jpg` `.jpeg` `.gif` `.webp` `.svg`, up to 3 MB), writes what it used to `cost.txt` when it knows (one line: tokens, then seconds — `270000 312`; never guessed), and commits on its branch. Guardrails, Exit criteria and TESTS bind every variant alike. A builder asks the person nothing; a builder that gets stuck leaves its folder as it is — the check drops it. This is a fan-out the plan itself asked for, so the Step 5e row that keeps a standard-band plan in the main flow does not apply to it.
+2. **Filter (core).** When every builder has returned:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/fan-out.sh" board "<SCV_DIR>/promote/<slug>" "<the common folder>"
+   ```
+
+   It runs the plan's check (the `## How to run` block of TESTS.md) inside every variant folder itself, with a time limit of 600 seconds per variant (`--timeout <seconds>`; a variant over the limit is dropped as "확인이 한도 N초를 넘음") — a builder's own "it passes" is never used — and writes `<SCV_DIR>/promote/<slug>/fan-out/board.html`: only the variants that passed, each with its hint, check result, evidence (text and picture) and, when the builder left `cost.txt`, what it used, and the count of those the check dropped; it also writes `fan-out/fan-out.rows` (one row per variant, dropped ones too). It prints one `LIVE:` or `KILL:` line per variant. Exit 3 means no variant passed: there is nothing to pick — treat it as failed TESTS (Step 7) and say so in the end report.
+3. **Pick — the one end question.** Show the person `board.html` the way the host shows a file, then ask which variant to keep in the single end call of "Ask at the ends": one option per `LIVE:` line, the one you recommend first, each description carrying the hint and one line of its evidence and saying that the other variants are deleted, plus "none of them". This is that end question, not a second one — a PR, a push or a release rides in the same call. Nothing between the request and this call is asked. Cancelled or unanswered: delete nothing, record nothing, stop.
+4. **Keep and discard.** With the answer:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/fan-out.sh" pick "<SCV_DIR>/promote/<slug>" <name|none> [--why "<the person's own reason, when given>"]
+   ```
+
+   It prints `KEEP:` / `KILL:` lines and appends the decision entry (`core/contracts/decisions.md`): the pick as `adopted`, every other variant under `discarded alternatives` with its reason — not picked, or failed the check and why. A name that is not on a `LIVE:` line and a second pick are refused. Then (host) merge the `KEEP:` variant's branch into the work branch, remove the folder and branch of every `KILL:` line, and go on with Step 7 on the merged result. The Step 9b.0 archive entry names the pick entry in `refs:` instead of repeating it. After `none` nothing is merged: all folders and branches are removed and the plan stays in `promote/`.
+
 ### Step 5e — Effort governor (v0.29.0+)
 
 The session's effort setting belongs to the user and is never changed here.

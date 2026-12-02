@@ -48,6 +48,7 @@ core/tests/test-instruction-conflicts.sh	0
 core/tests/test-instruction-diet.sh	9
 core/tests/test-journal.sh	14
 core/tests/test-lang-enforce.sh	18
+core/tests/test-metrics-signals.sh	10
 core/tests/test-metrics.sh	12
 core/tests/test-model-policy-default.sh	0
 core/tests/test-model-prompting.sh	63
@@ -136,3 +137,5 @@ core/tests/test-words.sh	75
 core/tests/test-resume-tail.sh	5
 core/tests/test-one-shot-loop.sh	25
 core/tests/test-resume-after-clear.sh	20
+core/tests/test-variants.sh	20
+core/tests/test-fan-out-work.sh	6
