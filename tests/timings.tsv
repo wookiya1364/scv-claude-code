@@ -7,7 +7,6 @@ core/tests/test-answer-bullets.sh	1
 core/tests/test-answer-lint-source.sh	12
 core/tests/test-attachments-scope.sh	4
 core/tests/test-autosync.sh	12
-core/tests/test-channel.sh	1
 core/tests/test-check-privacy.sh	1
 core/tests/test-checks-not-comments.sh	30
 core/tests/test-choice-questions-a.sh	17
@@ -73,6 +72,7 @@ core/tests/test-record-index.sh	1
 core/tests/test-regression-dedupe.sh	7
 core/tests/test-regression-env.sh	22
 core/tests/test-regression-memo.sh	2
+core/tests/test-release-direct-main.sh	2
 core/tests/test-remaining-fixes.sh	1
 core/tests/test-rewrite-guide-only.sh	19
 core/tests/test-rewrite-stays-current.sh	83

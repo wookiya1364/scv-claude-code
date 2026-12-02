@@ -129,13 +129,6 @@
       "entrypoint": null
     },
     {
-      "id": "channel",
-      "owner": "adapter",
-      "execution_class": "economy",
-      "protocol": "protocols/channel.md",
-      "entrypoint": null
-    },
-    {
       "id": "ask-mode",
       "owner": "core",
       "execution_class": "economy",

@@ -84,7 +84,6 @@ routine
 mods
 mods-install
 mods-remove
-channel
 ask-mode
 catalog-source
 gear
@@ -92,7 +91,7 @@ words
 install
 ```
 
-Six of these (`update`, `set-models`, `mods`, `mods-install`, `mods-remove`, `channel`) have `entrypoint: null` in
+Five of these (`update`, `set-models`, `mods`, `mods-install`, `mods-remove`) have `entrypoint: null` in
 `core/actions.json` — Core ships no executable for them. On a host that mints from
 a script invocation, they mint from the wrapper adapter's own scripts instead, so
 an adapter script directory must be part of the mint allowlist.
@@ -157,7 +156,6 @@ write, or the guard blocks the action it exists to protect. Verified by hand on
 | mods-remove | — | adapter-owned; Core ships no write |
 | set-models | — | adapter-owned; Core ships no write |
 | update | — | adapter-owned; Core ships no write |
-| channel | — | adapter-owned; Core ships no write |
 
 `help` was once the one real ordering hole: its language setting was written before
 any script ran, so on a mint-from-script host the first interaction in a fresh

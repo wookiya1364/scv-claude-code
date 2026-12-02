@@ -46,7 +46,7 @@ r="$(scv_mp_guide_rebase "$rec" /new/prompting /new/scripts/model-prompting.sh)"
 # T6 — 비슷한 충돌 정리: 묻는 곳 목록 · 분석 제안 · push 질문 · 낡은 숫자 · 섞인 문장
 c=0
 ! has "$CORE/contracts/guard.md" 'sixteenth action' && c=$((c + 1))
-has "$CORE/contracts/guard.md" '| channel |' && c=$((c + 1))
+has "$CORE/contracts/guard.md" '| mods-remove |' && c=$((c + 1))
 ! has "$CORE/protocols/regression.md" "Offer once: \"Want me to analyze" && c=$((c + 1))
 ! has "$CORE/protocols/regression.md" 'put the slug back into the triage table as its only row' && c=$((c + 1))
 ! has "$CORE/protocols/handoff.md" 'Show the user one line:' && c=$((c + 1))

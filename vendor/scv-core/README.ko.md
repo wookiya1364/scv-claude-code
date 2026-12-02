@@ -31,26 +31,20 @@ flowchart LR
   Core["SCV Core<br>규약 · 스크립트 · 훅 · 템플릿"]
   CC["Claude Code 래퍼<br>(/scv:…)"]
   CX["Codex 래퍼<br>($scv:…)"]
-  Dev["channel/dev<br>래퍼 develop + Core develop"]
-  Stage["channel/stage<br>래퍼 stage + Core stage"]
-  Prod["prod<br>최신 릴리스"]
   Mods["SCV 모드 마켓<br>scv-dashboard 칸"]
   Proj["내 프로젝트<br>scv/ 계획 · 테스트 · 기록"]
   Core -->|"릴리스 tarball<br>+ SHA-256"| CC
   Core -->|"릴리스 tarball<br>+ SHA-256"| CX
   CC -->|"action:mods"| Mods
-  Dev -.->|"action:channel 이 설치본을 바꿔 끼움"| CC
-  Stage -.->|"action:channel 이 설치본을 바꿔 끼움"| CC
-  Prod -.->|"action:channel 이 설치본을 바꿔 끼움"| CC
   CC -->|"로컬 실행, 런타임 네트워크 요청 없음"| Proj
   CX -->|"로컬 실행, 런타임 네트워크 요청 없음"| Proj
   classDef key fill:#FFE082,stroke:#F57C00,stroke-width:2px,color:#000
   class Core key
 ```
 
-20개 SCV 액션 중 14개는 Core가 소유합니다. 설치 방식, 모델 선택, 플러그인
-바꿔 끼우기는 호스트에 종속되므로 `update`, `set-models`, `mods`,
-`mods-install`, `mods-remove`, `channel`은 어댑터가 소유합니다.
+23개 SCV 액션 중 18개는 Core가 소유합니다. 설치 방식, 모델 선택, 플러그인
+명령은 호스트에 종속되므로 `update`, `set-models`, `mods`,
+`mods-install`, `mods-remove`는 어댑터가 소유합니다.
 
 정규 프로토콜은
 `action:<name>`과 `{{SCV_ARGS}}`를 사용하며, 실제 명령 문법과 인자 전달
@@ -81,7 +75,6 @@ flowchart LR
 | `action:mods` | 설치된 SCV 모드 업데이트 + 목록 | 래퍼 |
 | `action:mods-install` | SCV 모드 하나 설치 | 래퍼 |
 | `action:mods-remove` | SCV 모드 하나 삭제 | 래퍼 |
-| `action:channel` | 개발 · 스테이징 · 운영 채널 바꾸기 — 릴리스 전 새 작업 확인 | 래퍼 |
 | `action:ask-mode` | 처음과 끝에만 묻기 ↔ 매번 묻기 | Core |
 | `action:catalog-source` | 코드 주석 없이 순수 함수 사전이 원본 | Core |
 | `action:gear` | 기어 실행 · 만들기 — `scv/gears/` 의 재사용 작업 단위 | Core |
@@ -252,10 +245,10 @@ fail-open 해서 모든 프로젝트의 쓰기를 막는 사태를 피합니다.
 받아 원본 해시와 구체화된 해시를 함께 기록하지만, 손으로 복사하면 그때 작업
 트리에 있던 내용이 그대로 기록됩니다.
 
-두 게이트 모두 `stage`, `main`으로 가는
-릴리스 체인과 봇의 `chore/core-*` 브랜치는 예외로 두고, PR 제목에
+두 게이트 모두 봇의 `chore/core-*` 브랜치는 예외로 두고, PR 제목에
 `[no-plan: <이유>]`와 `[manual-vendor: <이유>]`로 예외를 선언할 수 있습니다.
 이유는 필수이며, 이유 없는 marker는 거부합니다.
+대상 브랜치에 따른 예외는 없습니다 — `main`으로 가는 PR도 똑같이 검사합니다.
 
 Core 자체 CI는 provenance
 게이트를 실행하고, vendor 게이트는 vendor된 Core를 가진 래퍼 저장소를 위해
@@ -324,19 +317,22 @@ tools/release-artifact.sh --output-dir dist
 - `scv-core-vX.Y.Z.tar.gz`
 - `scv-core-vX.Y.Z.tar.gz.sha256`
 
-`vX.Y.Z` 태그는 두 파일을 릴리스한 뒤 두 래퍼에 Core 동기화 이벤트를 보냅니다.
+`main`에 병합하는 것만으로는 릴리스가 나가지 않습니다. 사람이 릴리스
+워크플로를 실행하면(`gh workflow run release.yml` 또는 Actions 탭) `main`의
+`VERSION`을 읽고, 그 버전의 태그가 아직 없을 때만 검사를 돌린 뒤 `vX.Y.Z`
+태그를 만들고 두 파일을 릴리스한 다음 두 래퍼에 Core 동기화 이벤트를 보냅니다.
+
 교차 저장소 토큰은 필수이며, 알림에 실패한 릴리스 run 은 실패로 표시됩니다
 (이미 게시된 릴리스 자산은 영향받지 않습니다). 두 래퍼 모두 매일 폴링하므로
 알림 실패는 전파를 잃는 것이 아니라 늦추는 것입니다.
 
 래퍼 자동화는 체크섬 검증,
-호스트별 재생성, 회귀 테스트를 거쳐 `develop` 대상 PR을 엽니다.
-`gh workflow run promote.yml`은 `develop → stage → main`으로 승격하며,
-`-f release=false`를 주면 태그 없이 승격해 문서처럼 릴리스가 필요 없는 변경에
-씁니다. 자세한 내용은 [릴리스와 무결성](docs/release.md)을 참고하세요.
+호스트별 재생성, 회귀 테스트를 거쳐 `main` 대상 PR을 엽니다.
+검사가 통과하면 래퍼가 그 PR을 병합하고 래퍼 릴리스까지 냅니다.
+자세한 내용은 [릴리스와 무결성](docs/release.md)을 참고하세요.
 
 ## 기여
 
-영구 브랜치는 `develop`, `stage`, `main`입니다. 작업 브랜치는 `develop`으로
-병합하고, 이후 `develop → stage → main` 순서로 승격합니다.
+영구 브랜치는 `main` 하나입니다. 작업 브랜치는 PR로 `main`에 바로
+병합하고, 릴리스는 릴리스 워크플로를 실행했을 때만 나갑니다.
 [브랜치 정책](.github/BRANCHING.md)을 참고하세요.

@@ -28,19 +28,15 @@ note() { printf '%s\n' "$1"; }
 pass() { note "$1"; exit 0; }
 deny() { printf '::error::%s\n' "$1" >&2; printf '%s\n' "$1"; exit 1; }
 
-# --- exemption 1: the release chain ----------------------------------------
-# The promote workflow opens develop→stage and stage→main. Those carry no plan by
-# definition. Blocking them stops every release, so this is checked first.
-case "$BASE_REF" in
-  stage|main) pass "provenance: release-chain pull request into ${BASE_REF} — exempt." ;;
-esac
+# No target branch is exempt. Work branches merge straight into main, so a pull
+# request into main is a feature pull request and carries its plan like any other.
 
-# --- exemption 2: the core-sync bot ----------------------------------------
+# --- exemption 1: the core-sync bot ----------------------------------------
 case "$HEAD_REF" in
   chore/core-*) pass "provenance: automated Core sync branch ${HEAD_REF} — exempt." ;;
 esac
 
-# --- exemption 3: a declared exception, with a stated reason ----------------
+# --- exemption 2: a declared exception, with a stated reason ----------------
 # `[no-plan: reason]`. The bracket must hold text: requiring a reason is the whole
 # point of the form, and an empty marker is not a declaration of anything.
 if printf '%s' "$PR_TITLE" | grep -qE '\[no-plan:[[:space:]]*[^][:space:]][^]]*\]'; then
@@ -69,7 +65,7 @@ changed="$(git diff --name-only "$base"...HEAD 2>/dev/null)"
 # --diff-filter=A. The archive folder is new to the base either way.
 added="$(git diff --name-only --no-renames --diff-filter=A "$base"...HEAD 2>/dev/null)"
 
-# --- exemption 4: nothing but workflow files and prose ---------------------
+# --- exemption 3: nothing but workflow files and prose ---------------------
 # This list is the guard's exempt set. core/contracts/guard.md says the two must
 # agree; if they drift the product states two definitions of "a code change".
 is_exempt() {

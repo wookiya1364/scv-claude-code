@@ -101,28 +101,30 @@ NO_VEND="$(mkrepo no-vendor src/app.ts README.md)"
 # is not the bot's branch — the bot's own pull request then arrived redundant and
 # was closed. This is that pull request.
 check "[V1] hand-vendoring on a release branch is denied" DENY \
-  "$VEND" "$VEND_FLAT" develop chore/release-0.26.0 "chore: release 0.26.0"
+  "$VEND" "$VEND_FLAT" main chore/release-0.26.0 "chore: release 0.26.0"
 check "[V2] the same, nested one level down" DENY \
-  "$VEND" "$VEND_NEST" develop chore/release-0.26.0 "chore: release 0.26.0"
+  "$VEND" "$VEND_NEST" main chore/release-0.26.0 "chore: release 0.26.0"
 
 check "[V3] the sync bot's own branch is exempt" ALLOW \
-  "$VEND" "$VEND_FLAT" develop chore/core-v0.26.0 "chore(core): sync scv-core v0.26.0"
-check "[V4] the release chain into stage is exempt" ALLOW \
-  "$VEND" "$VEND_FLAT" stage develop "chore: promote develop → stage"
-check "[V5] the release chain into main is exempt" ALLOW \
-  "$VEND" "$VEND_FLAT" main stage "chore: promote stage → main"
+  "$VEND" "$VEND_FLAT" main chore/core-v0.26.0 "chore(core): sync scv-core v0.26.0"
+# Work branches merge straight into main, so no target branch is exempt:
+# a hand-vendored tree is denied whatever the base is called.
+check "[V4] no target branch is exempt — a work branch into main is denied" DENY \
+  "$VEND" "$VEND_FLAT" main feat/x "feat: bump the pin by hand"
+check "[V5] the same into a branch that is not main" DENY \
+  "$VEND" "$VEND_FLAT" epic/e1 feat/x "feat: bump the pin by hand"
 check "[V6] a declared exception with a reason passes" ALLOW \
-  "$VEND" "$VEND_FLAT" develop fix/x "fix: adapt to the new contract [manual-vendor: contract change the bot cannot resolve]"
+  "$VEND" "$VEND_FLAT" main fix/x "fix: adapt to the new contract [manual-vendor: contract change the bot cannot resolve]"
 check "[V7] a bare marker with no reason is denied" DENY \
-  "$VEND" "$VEND_FLAT" develop fix/x "fix: something [manual-vendor]"
+  "$VEND" "$VEND_FLAT" main fix/x "fix: something [manual-vendor]"
 check "[V8] a pull request that leaves the vendor tree alone passes" ALLOW \
-  "$VEND" "$NO_VEND" develop fix/x "fix: something"
+  "$VEND" "$NO_VEND" main fix/x "fix: something"
 
 # A path merely containing the word must not trigger it — the rule is a directory
 # boundary, not a substring.
 NEAR="$(mkrepo near-miss docs/vendor-scv-core-notes.md src/vendorer.ts)"
 check "[V9] a similarly-named path outside the vendor tree passes" ALLOW \
-  "$VEND" "$NEAR" develop fix/x "docs: notes"
+  "$VEND" "$NEAR" main fix/x "docs: notes"
 
 # ============================================================================
 #  check-provenance.sh — no test existed for this until now
@@ -135,19 +137,21 @@ DOCS="$(mkrepo docs-only README.md docs/guide.md)"
 PLAN_ONLY="$(mkrepo plan-only scv/promote/20260813-a-thing/PLAN.md)"
 
 check "[P1] code with no archived plan is denied" DENY \
-  "$PROV" "$CODE" develop feat/x "feat: add a thing"
+  "$PROV" "$CODE" main feat/x "feat: add a thing"
 check "[P2] code with an archived plan passes" ALLOW \
-  "$PROV" "$CODE_PLAN" develop feat/x "feat: add a thing"
+  "$PROV" "$CODE_PLAN" main feat/x "feat: add a thing"
 check "[P3] prose-only changes pass" ALLOW \
-  "$PROV" "$DOCS" develop docs/x "docs: rewrite the guide"
+  "$PROV" "$DOCS" main docs/x "docs: rewrite the guide"
 check "[P4] changes confined to the workflow directory pass" ALLOW \
-  "$PROV" "$PLAN_ONLY" develop feat/x "chore: draft a plan"
-check "[P5] the release chain is exempt" ALLOW \
-  "$PROV" "$CODE" stage develop "chore: promote develop → stage"
+  "$PROV" "$PLAN_ONLY" main feat/x "chore: draft a plan"
+# A pull request into main is a feature pull request now — the old exemption for
+# "anything into main" would let every code change through unplanned.
+check "[P5] no target branch is exempt — code into a branch that is not main is denied too" DENY \
+  "$PROV" "$CODE" epic/e1 feat/x "feat: add a thing"
 check "[P6] the sync bot's branch is exempt" ALLOW \
-  "$PROV" "$CODE" develop chore/core-v0.26.0 "chore(core): sync"
+  "$PROV" "$CODE" main chore/core-v0.26.0 "chore(core): sync"
 check "[P7] a declared exception with a reason passes" ALLOW \
-  "$PROV" "$CODE" develop fix/x "fix: one-line typo [no-plan: typo in a comment]"
+  "$PROV" "$CODE" main fix/x "fix: one-line typo [no-plan: typo in a comment]"
 
 # The plan was committed under scv/promote/ in an earlier pull request and this
 # one archives it: git reports the move as a RENAME, so the gate must not rely on
@@ -164,17 +168,17 @@ MOVED="$TMP/plan-moved"; mkdir -p "$MOVED"
   git add -A -f && git commit -qm change
 ) >/dev/null 2>&1
 check "[P9] a plan moved from promote/ to archive/ (git rename) counts as archived" ALLOW \
-  "$PROV" "$MOVED" develop feat/x "feat: add a thing"
+  "$PROV" "$MOVED" main feat/x "feat: add a thing"
 check "[P8] a bare marker with no reason is denied" DENY \
-  "$PROV" "$CODE" develop fix/x "fix: something [no-plan]"
+  "$PROV" "$CODE" main fix/x "fix: something [no-plan]"
 
 # ---- the gates are actually running ---------------------------------------
 # Without this, a script that exits 0 on line 1 passes every ALLOW case above and
 # the suite reports a healthy gate that decides nothing.
 denials=0
-for c in "[V1]" "[V7]" "[P1]" "[P8]"; do denials=$((denials+1)); done
-if (( denials == 4 )) && [[ "$(run "$VEND" "$VEND_FLAT" develop chore/release-x "t")" == DENY ]] \
-   && [[ "$(run "$PROV" "$CODE" develop feat/x "t")" == DENY ]]; then
+for c in "[V1]" "[V4]" "[V7]" "[P1]" "[P5]" "[P8]"; do denials=$((denials+1)); done
+if (( denials == 6 )) && [[ "$(run "$VEND" "$VEND_FLAT" main chore/release-x "t")" == DENY ]] \
+   && [[ "$(run "$PROV" "$CODE" main feat/x "t")" == DENY ]]; then
   pass "[X] both gates deny something — neither is a no-op"
 else
   fail "[X] a gate allowed everything it was given"

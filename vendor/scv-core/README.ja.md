@@ -31,26 +31,20 @@ flowchart LR
   Core["SCV Core<br>プロトコル · スクリプト · フック · テンプレート"]
   CC["Claude Code ラッパー<br>(/scv:…)"]
   CX["Codex ラッパー<br>($scv:…)"]
-  Dev["channel/dev<br>ラッパー develop + Core develop"]
-  Stage["channel/stage<br>ラッパー stage + Core stage"]
-  Prod["prod<br>最新リリース"]
   Mods["SCV mods マーケット<br>scv-dashboard ペイン"]
   Proj["あなたのプロジェクト<br>scv/ 計画 · テスト · 記録"]
   Core -->|"リリース tarball<br>+ SHA-256"| CC
   Core -->|"リリース tarball<br>+ SHA-256"| CX
   CC -->|"action:mods"| Mods
-  Dev -.->|"action:channel がインストール版を入れ替える"| CC
-  Stage -.->|"action:channel がインストール版を入れ替える"| CC
-  Prod -.->|"action:channel がインストール版を入れ替える"| CC
   CC -->|"ローカル実行、実行時の取得なし"| Proj
   CX -->|"ローカル実行、実行時の取得なし"| Proj
   classDef key fill:#FFE082,stroke:#F57C00,stroke-width:2px,color:#000
   class Core key
 ```
 
-20 個の SCV アクションのうち 14 個を Core が所有します。インストール方法、
-モデル選択、プラグインの入れ替えはホスト依存のため、`update`、`set-models`、
-`mods`、`mods-install`、`mods-remove`、`channel` はアダプター所有です。
+23 個の SCV アクションのうち 18 個を Core が所有します。インストール方法、
+モデル選択、プラグインのコマンドはホスト依存のため、`update`、`set-models`、
+`mods`、`mods-install`、`mods-remove` はアダプター所有です。
 
 正規プロトコルは `action:<name>` と `{{SCV_ARGS}}` を使い、実際のコマンド構文
 と引数形式は検証済みホストプロファイルからのみ注入されます。`scv/SCV.md` は
@@ -80,7 +74,6 @@ flowchart LR
 | `action:mods` | インストール済み SCV mod の更新 + 一覧 | ラッパー |
 | `action:mods-install` | SCV mod を一つインストール | ラッパー |
 | `action:mods-remove` | SCV mod を一つ削除 | ラッパー |
-| `action:channel` | 開発 · ステージング · 本番チャンネル入れ替え — リリース前に新作業確認 | ラッパー |
 | `action:ask-mode` | 最初と最後だけ尋ねる ↔ 毎回尋ねる | Core |
 | `action:catalog-source` | コードにコメントを置かず純粋関数辞書を原本に | Core |
 | `action:gear` | ギアの実行・作成 — `scv/gears/` の再利用できる作業単位 | Core |
@@ -251,9 +244,10 @@ fail-open するのは、payload が空のときと JSON リーダーが無い�
 手作業のコピーはそのときの作業ツリーの内容をそのまま記録します。
 
 どちらのゲート
-も `stage`・`main` へのリリースチェーンと bot の `chore/core-*` ブランチを除外
+も bot の `chore/core-*` ブランチを除外
 し、PR タイトルで `[no-plan: <理由>]`、`[manual-vendor: <理由>]` として例外を
 宣言できます。理由は必須で、理由のない marker は拒否します。
+対象ブランチによる例外はありません — `main` 向けの PR も同じように検査します。
 
 Core 自身の CI は
 provenance ゲートを実行し、vendor ゲートは vendor された Core を持つラッパーの
@@ -322,19 +316,23 @@ tools/release-artifact.sh --output-dir dist
 - `scv-core-vX.Y.Z.tar.gz`
 - `scv-core-vX.Y.Z.tar.gz.sha256`
 
-`vX.Y.Z` タグは両ファイルを公開し、続いて両ラッパーへ Core 同期イベントを
-送信します。リポジトリ間トークンは必須で、通知に失敗したリリース run は失敗と
+`main` へマージするだけではリリースは出ません。人がリリースワークフローを
+実行すると（`gh workflow run release.yml`、または Actions タブ）、`main` の
+`VERSION` を読み、そのバージョンのタグがまだ無いときだけ、検査を実行してから
+`vX.Y.Z` タグを作成し、両ファイルを公開し、続いて両ラッパーへ Core 同期イベントを
+送信します。
+
+リポジトリ間トークンは必須で、通知に失敗したリリース run は失敗と
 して扱われます（公開済みのリリース資産には影響しません）。両ラッパーとも毎日
 ポーリングするため、通知の失敗は伝播を失うのではなく遅らせるだけです。
 
-ラッパー自動化はチェックサム検証、ホスト別の再生成、回帰テストを行い、`develop` 向け
-PR を作成します。`gh workflow run promote.yml` は `develop → stage → main`
-へ昇格し、`-f release=false` を付けるとタグを付けずに昇格するので、文書のように
-リリースの要らない変更に使います。詳細は [Release and integrity](docs/release.md)
+ラッパー自動化はチェックサム検証、ホスト別の再生成、回帰テストを行い、`main` 向け
+PR を作成します。検査が通ると、ラッパーはその PR をマージし、ラッパー自身の
+リリースまで進めます。詳細は [Release and integrity](docs/release.md)
 を参照してください。
 
 ## コントリビューション
 
-常設ブランチは `develop`、`stage`、`main` です。作業ブランチは `develop`
-へマージし、その後 `develop → stage → main` の順で昇格します。
+常設ブランチは `main` だけです。作業ブランチは PR で `main` へ直接
+マージし、リリースはリリースワークフローを実行したときだけ出ます。
 [Branch policy](.github/BRANCHING.md) を参照してください。

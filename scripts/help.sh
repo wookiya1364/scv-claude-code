@@ -96,7 +96,6 @@ SCV_HELP_ACTIONS="$(cat <<'EOF'
   action:routine    Run a named maintenance routine from scv/routines/ (--list to enumerate)
   /scv:update     Claude Code marketplace update guide
   action:mods       Update the installed SCV mods and list them (mods-install / mods-remove pick one)
-  action:channel    Switch the installed SCV between dev / stage / prod (try new work before a release)
   action:ask-mode   Ask only at the start and the end (ends) or everywhere (all) — no argument flips
   action:catalog-source  No comments in code — the pure-function catalog is the source (on moves them now; off lifts the ban)
   action:gear       Run, list, check or make gears — the project's own reusable work units in scv/gears/ (small scripts + one judgment step)

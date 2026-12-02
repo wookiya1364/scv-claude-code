@@ -31,26 +31,20 @@ flowchart LR
   Core["SCV Core<br>protocols · scripts · hooks · template"]
   CC["Claude Code wrapper<br>(/scv:…)"]
   CX["Codex wrapper<br>($scv:…)"]
-  Dev["channel/dev<br>wrapper develop + Core develop"]
-  Stage["channel/stage<br>wrapper stage + Core stage"]
-  Prod["prod<br>latest release"]
   Mods["SCV mods marketplace<br>scv-dashboard pane"]
   Proj["Your project<br>scv/ plans · tests · records"]
   Core -->|"release tarball<br>+ SHA-256"| CC
   Core -->|"release tarball<br>+ SHA-256"| CX
   CC -->|"action:mods"| Mods
-  Dev -.->|"action:channel swaps the installed copy"| CC
-  Stage -.->|"action:channel swaps the installed copy"| CC
-  Prod -.->|"action:channel swaps the installed copy"| CC
   CC -->|"runs locally, no runtime fetch"| Proj
   CX -->|"runs locally, no runtime fetch"| Proj
   classDef key fill:#FFE082,stroke:#F57C00,stroke-width:2px,color:#000
   class Core key
 ```
 
-Core owns 14 of the 20 SCV actions. `update`, `set-models`, `mods`,
-`mods-install`, `mods-remove`, and `channel` are deliberately adapter-owned
-because installation, model selection, and plugin swaps depend on the host.
+Core owns 18 of the 23 SCV actions. `update`, `set-models`, `mods`,
+`mods-install`, and `mods-remove` are deliberately adapter-owned
+because installation, model selection, and plugin commands depend on the host.
 
 Canonical protocols use `action:<name>` and `{{SCV_ARGS}}`; wrapper syntax and
 argument transport are supplied only through a validated host profile.
@@ -80,7 +74,6 @@ rules are resolved; every protocol defers to it.
 | `action:mods` | Update installed SCV mods + list them | wrapper |
 | `action:mods-install` | Install one SCV mod | wrapper |
 | `action:mods-remove` | Remove one SCV mod | wrapper |
-| `action:channel` | Swap SCV dev · stage · prod — try new work before release | wrapper |
 | `action:ask-mode` | Ask only at the start and the end, or everywhere | Core |
 | `action:catalog-source` | No comments in code — the catalog is the source | Core |
 | `action:gear` | Run or make gears — reusable work units in `scv/gears/` | Core |
@@ -264,10 +257,10 @@ resolves the published release artifact and records both the canonical and the
 materialized hash, while a hand copy records whatever the working tree happened
 to hold.
 
-Both exempt the release chain into `stage` and `main` and the bot's own
-`chore/core-*` branch, and both accept a declared exception in the pull request
-title: `[no-plan: <reason>]` and `[manual-vendor: <reason>]`. The reason is
-required; an empty marker is refused.
+Both exempt the bot's own `chore/core-*` branch, and both accept a declared
+exception in the pull request title: `[no-plan: <reason>]` and
+`[manual-vendor: <reason>]`. The reason is required; an empty marker is refused.
+No target branch is exempt — a pull request into `main` is checked like any other.
 
 Core's own CI runs the provenance gate;
 the vendor gate ships for the wrappers, which are the repositories that carry a
@@ -337,20 +330,23 @@ For version `X.Y.Z`, this creates:
 - `scv-core-vX.Y.Z.tar.gz`
 - `scv-core-vX.Y.Z.tar.gz.sha256`
 
-A `vX.Y.Z` tag publishes those files and then notifies both wrappers with a
-Core-sync event. The cross-repository token is required: a release that cannot
-notify them is marked failed, though the published assets are unaffected. Both
-wrappers also poll daily, so a failed notification delays propagation rather
-than losing it.
+Merging into `main` releases nothing. A release goes out when a person starts
+the release workflow (`gh workflow run release.yml`, or the Actions tab): it
+reads `VERSION` on `main` and, only when that version has no tag yet, runs the
+checks, creates the `vX.Y.Z` tag, publishes those files and then notifies both
+wrappers with a Core-sync event.
+
+The cross-repository token is required: a release that cannot notify them is
+marked failed, though the published assets are unaffected. Both wrappers also
+poll daily, so a failed notification delays propagation rather than losing it.
 
 Wrapper automation verifies the checksum, regenerates its
-host-specific projection, runs regression tests, and opens a PR to `develop`.
-`gh workflow run promote.yml` walks `develop → stage → main`; with
-`-f release=false` it promotes without tagging, for changes such as
-documentation that need no release. See [Release and integrity](docs/release.md).
+host-specific projection, runs regression tests, and opens a PR to `main`.
+When its checks pass, the wrapper merges that PR and publishes its own
+release. See [Release and integrity](docs/release.md).
 
 ## Contributing
 
-Permanent branches are `develop`, `stage`, and `main`. Work branches merge into
-`develop`; promotion then proceeds `develop → stage → main`. See
+The only permanent branch is `main`. Work branches merge into it by pull
+request, and a release goes out only when the release workflow is started. See
 [the branch policy](.github/BRANCHING.md).

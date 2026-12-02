@@ -37,21 +37,16 @@ note() { printf '%s\n' "$1"; }
 pass() { note "$1"; exit 0; }
 deny() { printf '::error::%s\n' "$1" >&2; printf '%s\n' "$1"; exit 1; }
 
-# --- exemption 1: the release chain ----------------------------------------
-# develop→stage and stage→main carry every change already merged into develop,
-# including whatever moved the vendor tree. Re-asking here would block the
-# promotion of a pin this same check already cleared on the way in.
-case "$BASE_REF" in
-  stage|main) pass "vendor: release-chain pull request into ${BASE_REF} — exempt." ;;
-esac
+# No target branch is exempt. Work branches merge straight into main, so a pull
+# request into main is where a hand-vendored tree would arrive.
 
-# --- exemption 2: the sync bot, whose job this is ---------------------------
+# --- exemption 1: the sync bot, whose job this is ---------------------------
 # shellcheck disable=SC2254  # the glob is the point
 case "$HEAD_REF" in
   $SYNC_BRANCH) pass "vendor: automated Core sync branch ${HEAD_REF} — exempt." ;;
 esac
 
-# --- exemption 3: a declared exception, with a stated reason ----------------
+# --- exemption 2: a declared exception, with a stated reason ----------------
 # `[manual-vendor: reason]`, deliberately the same form as [no-plan: reason] in
 # check-provenance.sh — one convention to learn, not two. An empty marker is
 # refused for the same reason there: the reason is the entire point of it.

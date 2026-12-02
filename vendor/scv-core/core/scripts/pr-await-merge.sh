@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# pr-await-merge.sh — PR 하나가 합칠 수 있게 될 때까지 기다렸다가 합친다.
+#
+#   pr-await-merge.sh <PR 번호> [--no-merge]
+#
+#   --no-merge   기다리기만 하고 합치지 않는다
+#
+# 환경: GH_TOKEN(gh 가 쓰는 토큰) · GITHUB_REPOSITORY(owner/repo — 러너가 오지 않은 작업을 다시 돌릴 때 쓴다)
+# 끝 코드: 0 합쳤다(--no-merge 면 합칠 수 있다) · 1 검사 실패 · 충돌 · 초안 · 시간 초과 · 합치기 실패 · 2 잘못된 인자
+#
+# 래퍼가 본체를 싣는 PR 을 사람 손 없이 합칠 때 쓴다. 기다리는 구간은 예전 승격 실행에 있던 것을 그대로 옮겼다 —
+# 두 번 틀렸던 자리라 긴 설명과 표식을 함께 옮겼고, tests/test-promote-wait.sh 가 표식 사이를 잘라 녹화된 PR 상태로 다시 돌린다.
+# 필요한 도구: gh · jq.
+set -uo pipefail
+
+# @effect pr_await_mergeable
+# 이유: gh 로 PR 의 상태와 검사를 되풀이해 읽고, 러너가 오지 않은 작업을 다시 돌리고, 뒤처진 가지를 기준 가지에 맞춘다
+pr_await_mergeable() {
+  local number="$1" head="$2" base="$3"
+  # >>> await-mergeable — replayed verbatim by tests/test-promote-wait.sh.
+  # Keep both markers. The test slices between them and runs the real
+  # block against recorded fixtures; without them it fails loudly
+  # rather than silently testing nothing.
+  #
+  # Wait for GitHub's own mergeability verdict, not for a check count.
+  #
+  # This block has now been wrong in both directions, so the reasoning
+  # is worth keeping. First it asked whether checks had passed — but
+  # `gh pr checks` exits non-zero while any check is pending, so that
+  # read "not yet" for the whole wait. Then it asked how many checks
+  # EXIST, which raced the moment of creation from the other side: a
+  # matrix job that
+  # a path filter skips is reported under its UNEXPANDED name — the
+  # literal "Contract (<matrix.os placeholder>)", conclusion SKIPPED —
+  # and it lands before the real jobs exist. So the count was 1
+  # immediately, the loop broke, `gh pr checks --watch` saw one
+  # COMPLETED entry and returned success, and the merge was then
+  # rejected because the required checks had not started. That cost two
+  # hand-merges in the 0.26.0 release.
+  #
+  # The fix is not "wait for more checks" — that same placeholder would
+  # then hold the state at UNSTABLE forever and nothing would ever
+  # merge. Three independent facts have to line up: nothing failed,
+  # nothing is still running, and GitHub itself no longer calls the PR
+  # BLOCKED. Only the last one knows what the required set is.
+  echo "Waiting for #${number} to become mergeable..."
+  local waited=0 state=UNKNOWN failed=0 pending=0 ready=0 json="" reruns=0 never="" pair=""
+  # 1800s, not 900s (2026-11-05): while GitHub's arm64 macOS pool is short, a mac job can
+  # queue for minutes before it runs — 2026-11-05 a wrapper promotion gave up one minute
+  # before its mac job finished (5 min queued + 8 min running). A failed check still
+  # stops at once; only "still running" waits longer.
+  while [ "$waited" -lt 1800 ]; do
+    json="$(gh pr view "$number" --json mergeStateStatus,statusCheckRollup 2>/dev/null || true)"
+    if [ -n "$json" ]; then
+      state="$(printf '%s' "$json" | jq -r '.mergeStateStatus // "UNKNOWN"')"
+      # Two shapes share this list: a check run carries status+conclusion,
+      # a commit status carries state only. Read both or half the CI is
+      # invisible here.
+      failed="$(printf '%s' "$json" | jq '[.statusCheckRollup[]?
+        | select(.conclusion=="FAILURE" or .conclusion=="TIMED_OUT"
+              or .conclusion=="CANCELLED" or .conclusion=="ACTION_REQUIRED"
+              or .state=="FAILURE" or .state=="ERROR")] | length')"
+      pending="$(printf '%s' "$json" | jq '[.statusCheckRollup[]?
+        | select((.status? // "COMPLETED") != "COMPLETED" or .state=="PENDING"
+              or .state=="EXPECTED")] | length')"
+
+      # A job GitHub never started is not a test result (0.81.3). When a hosted
+      # pool runs dry (arm64 macOS, 2026-11-04/05) the job ends CANCELLED with the
+      # annotation "The job was not acquired by Runner ...". If every failure is
+      # one of those, re-run them — at most three times — and keep waiting. Anything
+      # that ran and failed, or was cancelled for any other reason, still stops.
+      if [ "${failed:-0}" -gt 0 ]; then
+        never=""
+        for pair in $(printf '%s' "$json" | jq -r '.statusCheckRollup[]?
+            | select(.conclusion=="CANCELLED") | (.detailsUrl // "")
+            | capture("/actions/runs/(?<r>[0-9]+)/job/(?<j>[0-9]+)")? | "\(.r):\(.j)"'); do
+          if gh api "repos/${GITHUB_REPOSITORY}/check-runs/${pair#*:}/annotations" \
+               --jq '[.[]?.message // "" | select(test("not acquired by Runner"))] | length' 2>/dev/null \
+               | grep -qx '[1-9][0-9]*'; then
+            never="${never} ${pair%%:*}"
+          fi
+        done
+        if [ "$(printf '%s\n' $never | grep -c .)" -eq "$failed" ] && [ "$reruns" -lt 3 ]; then
+          reruns=$((reruns + 1))
+          for pair in $(printf '%s\n' $never | sort -u); do
+            echo "No runner ever picked up a job in run ${pair} — re-running it (${reruns}/3)."
+            gh run rerun "$pair" --failed >/dev/null 2>&1 || true
+          done
+          waited=0
+          sleep 30
+          continue
+        fi
+        echo "::error::Checks failed on #${number} (${head} → ${base}). The chain stops here; the PR stays open."
+        return 1
+      fi
+      case "$state" in
+        DIRTY)
+          echo "::error::#${number} (${head} → ${base}) conflicts with its base. Resolve it by hand; the chain stops here."
+          return 1 ;;
+        DRAFT)
+          echo "::error::#${number} is still a draft."
+          return 1 ;;
+        BEHIND)
+          # Strict required checks: the head has to carry the base's tip.
+          gh pr update-branch "$number" >/dev/null 2>&1 || true ;;
+      esac
+      if [ "${pending:-0}" -eq 0 ] && [ "$state" != "BLOCKED" ] && [ "$state" != "UNKNOWN" ]; then
+        ready=1
+        break
+      fi
+    fi
+    sleep 10
+    waited=$((waited + 10))
+  done
+
+  if [ "$ready" -ne 1 ]; then
+    echo "::error::#${number} was still ${state} with ${pending} check(s) running after ${waited}s — not merging. Nothing is left half-promoted; the PR stays open."
+    return 1
+  fi
+  # <<< await-mergeable
+}
+
+# @effect pam_usage
+# 이유: 사용법을 표준 오류에 쓰고 끝낸다
+pam_usage() { sed -n '4,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+NUMBER=""; MERGE=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-merge) MERGE=0; shift ;;
+    -h|--help) pam_usage ;;
+    -*) echo "pr-await-merge.sh: unknown flag: $1" >&2; pam_usage ;;
+    *) [[ -z "$NUMBER" ]] || pam_usage; NUMBER="$1"; shift ;;
+  esac
+done
+[[ "$NUMBER" =~ ^[0-9]+$ ]] || pam_usage
+[[ -n "${GITHUB_REPOSITORY:-}" ]] || { echo "pr-await-merge.sh: GITHUB_REPOSITORY is not set (owner/repo)." >&2; exit 2; }
+
+# 입구: 알림 글에 쓸 두 가지 이름을 읽는다. 읽지 못하면 기다리지 않는다 — 없는 PR 을 30분 기다리지 않게.
+refs="$(gh pr view "$NUMBER" --json headRefName,baseRefName 2>/dev/null)" || refs=""
+HEAD_REF="$(printf '%s' "$refs" | jq -r '.headRefName // empty' 2>/dev/null)"
+BASE_REF="$(printf '%s' "$refs" | jq -r '.baseRefName // empty' 2>/dev/null)"
+if [[ -z "$HEAD_REF" || -z "$BASE_REF" ]]; then
+  echo "::error::Could not read pull request #${NUMBER}."
+  exit 1
+fi
+
+pr_await_mergeable "$NUMBER" "$HEAD_REF" "$BASE_REF" || exit 1
+
+if [[ $MERGE -eq 0 ]]; then
+  echo "#${NUMBER} (${HEAD_REF} → ${BASE_REF}) is mergeable — not merging (--no-merge)."
+  exit 0
+fi
+gh pr merge "$NUMBER" --merge || {
+  echo "::error::Could not merge #${NUMBER}."
+  exit 1
+}
+echo "Merged #${NUMBER} (${HEAD_REF} → ${BASE_REF})."
