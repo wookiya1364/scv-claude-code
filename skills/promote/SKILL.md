@@ -377,6 +377,10 @@ refs: []
 # Each inner array lists step numbers with no dependency on each other; groups run in
 # declaration order. Hosts without subagent/workflow support ignore this entirely.
 # parallel_groups: [[1, 2], [3]]
+# Optional — build the whole plan this many times side by side (2–10; 1 = once), filter by TESTS, keep the one the
+# person picks (/scv:work Step 5d-2). A plan that carries this number uses it; the project setting SCV_VARIANTS is for plans without it. variant_hints: one approach line per variant, in order.
+# variants: 3
+# variant_hints: ["<approach of v1>", "<approach of v2>", "<approach of v3>"]
 ---
 
 # <TITLE>

@@ -498,3 +498,18 @@ if scv_is_multi; then
   fi
   echo ""
 fi
+
+# ---------- [8] signals (process gauge) ----------
+# Additive + quiet: three lines from the process gauge (scripts/metrics.sh --signals) — plans reworked
+# later, the wait for a reply, open plans. Shown only, never judged. When the gauge is missing, fails, or
+# the project has no records to read, the whole section is skipped and the screen ends exactly as before.
+# Today's date is read here and handed over — the gauge's pure steps read no clock.
+_scv_sig_sh="$SCRIPT_DIR/metrics.sh"
+if [[ -f "$_scv_sig_sh" ]]; then
+  _scv_sig="$(SCV_DIR="$SCV_DIR" bash "$_scv_sig_sh" --signals --today "$(date +%Y-%m-%d)" 2>/dev/null)" || _scv_sig=""
+  if [[ -n "$_scv_sig" && "$(printf '%s\n' "$_scv_sig" | grep -c .)" -eq 3 ]]; then
+    echo "[scv signals — rework · reply wait · open plans]"
+    printf '%s\n' "$_scv_sig" | sed 's/^/  /'
+    echo ""
+  fi
+fi

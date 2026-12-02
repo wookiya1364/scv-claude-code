@@ -2,6 +2,28 @@
 
 All notable changes to SCV Core are documented here.
 
+## [0.115.0] - 2026-12-02
+
+### Added
+- **시안 여러 개 만들어 고르기.** 설정을 켜면 계획을 구현할 때 시안을 여러 개 나란히 만들고, 계획의 확인으로 거른 뒤 살아남은 것만 한 화면(`board.html`)에 보인다. 끝 질문 한 번에서 하나를 고르면 나머지는 버리고 그 까닭을 결정 기록에 남긴다.
+  - 설정 `SCV_VARIANTS`(on | off, 기본 off) · `SCV_VARIANT_COUNT`(2 ~ 10, 기본 3). 계획 머리의 `variants: N` 을 적은 계획은 그 수를 쓴다(1 이면 그 일만 하나).
+  - 스위치 `core/scripts/variants.sh on | off | count N` — 설정 파일의 두 값만 쓰고 든 값을 한 줄로 답한다("시안 3개 · 토큰 약 3배"). 새 명령은 없다(명령 23개 그대로).
+  - 거르기 · 고르기 `core/scripts/fan-out.sh board | pick` — 시안마다 계획의 확인을 직접 돌린다(시간 한도 기본 600초). 그림 증거, 시안마다 든 토큰 · 시간(호스트가 `cost.txt` 로 남겼을 때)을 화면에 보인다.
+- **상태 화면의 신호 세 줄.** `/scv:status` 끝에 세 줄이 나온다: 뒤에 다시 손본 계획의 비율과 추세, 답을 기다린 시간(최근 7일의 중앙값과 열에 아홉 번째 값), 재고(끝나지 않은 계획의 수 · 상태별 수 · 가장 오래된 것의 나이). `metrics.sh --signals` 로 따로 볼 수 있다.
+- 순수 함수: `scv_variants_setting` · `scv_variants_effective` · `scv_variants_cost_line` · `scv_fanout_*`, `scv_mx_followup_trend` · `scv_mx_reply_gaps` · `scv_mx_gap_summary` · `scv_mx_inventory` · `scv_mx_signal_lines`.
+- 시험: `core/tests/test-variants.sh` · `test-fan-out-work.sh` · `test-metrics-signals.sh`.
+
+### Changed
+- 과정 계기판이 색인과 계획서를 읽을 때 줄마다 하위 셸을 띄우지 않는다. 출력은 같고, 계기판 시험이 약 12초에서 5초로 줄었다.
+
+### 알아 둘 것
+- 시안 여러 개는 기본이 꺼짐이다. 꺼져 있고 계획에 수가 없으면 구현 명령의 출력은 전과 글자 하나 다르지 않다.
+- 만드는 토큰은 시안 수만큼 든다. 켤 때와 구현을 시작할 때 그 사실을 한 줄로 알린다.
+- 시안을 실제로 나란히 만드는 일(보조 에이전트 · 작업 폴더)과 버린 시안을 치우는 일은 호스트의 몫이다. 본체는 무엇을 만들고 어떻게 거르고 무엇을 보이고 무엇을 버리는지를 정한다.
+- 추세는 자리 잡은 두 창(가장 새 30개를 뺀 30개와 그 앞 30개)만 견주고, 계획 2개 이상 차이일 때만 방향을 말한다. 가장 새 계획은 아직 다시 손볼 시간이 없었기 때문이다.
+- 답을 기다린 시간은 저널의 머리줄로 측정한다. 선택 창을 누르기까지의 시간은 들어가지 않고, 호스트가 자동 알림의 꼬리표 이름을 주지 않으면 줄 끝에 "자동 알림 포함"이 붙는다.
+- SCV 창(scv-dashboard)의 "시안 N개 만들어 고르기" 칸은 이 판의 `variants.sh` 를 부른다.
+
 ## [0.114.0] - 2026-12-02
 
 ### Changed

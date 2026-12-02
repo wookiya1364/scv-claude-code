@@ -346,6 +346,30 @@ else
   echo "TESTS_FILE: (MISSING — $TESTS not found)"
 fi
 
+# 여러 시안 — 이 계획의 시안 수는 계획 머리의 variants → 설정(SCV_VARIANTS=on 이면 SCV_VARIANT_COUNT) → 한 시안 순서로 정한다.
+# 둘 이상이면 시안마다 이름 · 가지 · 시안 폴더 이름 · 접근 한 줄과 든 값 한 줄(VARIANT_COST)을 싣는다. 한 시안이면 한 줄도 더하지 않는다.
+# 나란히 만드는 일은 호스트가 한다(protocols/work.md Step 5d-2).
+if [[ -f "$PLAN" ]]; then
+  # shellcheck source=lib/fan-out.sh
+  source "$SCRIPT_DIR/lib/fan-out.sh"
+  declare -F settings_get >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
+  VARIANT_COUNT=1
+  if declare -F settings_get >/dev/null 2>&1; then
+    VARIANT_COUNT="$(scv_variants_effective "$(yaml_get "$PLAN" variants)" "$(scv_variants_setting "$(settings_get SCV_VARIANTS 2>/dev/null)" "$(settings_get SCV_VARIANT_COUNT 2>/dev/null)")")"
+  else
+    VARIANT_COUNT="$(scv_variants_effective "$(yaml_get "$PLAN" variants)" off)"
+  fi
+  if (( VARIANT_COUNT >= 2 )); then
+    echo "VARIANTS: $VARIANT_COUNT"
+    while IFS=$'\x1f' read -r v_name v_branch v_hint; do
+      echo "VARIANT: $v_name | branch: $v_branch | folder: $v_name | hint: $v_hint"
+    done <<< "$(scv_fanout_names "$SLUG_NAME" "$VARIANT_COUNT" "$(yaml_get_list "$PLAN" variant_hints)")"
+    V_LANG="$(yaml_get "$PLAN" lang)"
+    if [[ -z "$V_LANG" ]] && declare -F settings_get >/dev/null 2>&1; then V_LANG="$(settings_get SCV_LANG 2>/dev/null | tr -d '"[:space:]')"; fi
+    echo "VARIANT_COST: $(scv_variants_cost_line "$VARIANT_COUNT" "$V_LANG")"
+  fi
+fi
+
 # Each Suggested path line says what it does (0.70.4): " — `단계`" names pipeline-table rows, a
 # plain " — <한 줄>" says it in words. A line with neither, or a name the table lacks, shows
 # nothing under 하는 일 in a step view — warn per line; never block.
