@@ -265,7 +265,7 @@ else:
     raise SystemExit("ERROR: core/actions.json has no actions catalog")
 
 expected = {
-    "channel", "codegen", "deck", "handoff", "help", "install-deps", "promote",
+    "codegen", "deck", "handoff", "help", "install-deps", "promote",
     "mods", "mods-install", "mods-remove", "regression", "report", "routine",
     "set-models", "status", "sync", "update", "work", "workspace", "ask-mode", "catalog-source", "gear", "words", "install",
 }

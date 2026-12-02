@@ -133,7 +133,7 @@ fi
 
 [[ ! -e commands ]] || fail "legacy commands/ still present — skills/<action>/SKILL.md is the only layout (core 0.47.0+)"
 for action in \
-  ask-mode catalog-source channel codegen deck gear handoff help install install-deps mods mods-install mods-remove promote \
+  ask-mode catalog-source codegen deck gear handoff help install install-deps mods mods-install mods-remove promote \
   regression report routine set-models status sync update words work workspace; do
   [[ -f "skills/$action/SKILL.md" ]] || fail "missing skills/$action/SKILL.md"
   grep -q "^name: $action\$" "skills/$action/SKILL.md" || fail "skills/$action/SKILL.md lacks name: $action (without it the skill is named after the install directory)"
@@ -145,6 +145,21 @@ for action in \
     fail "skills/$action/SKILL.md carries a model: line — the shipped default is the session model"
   fi
 done
+
+# The dev · stage channels are gone. No skill, engine or channel build may come back by
+# accident — an adapter list that still names one would keep it alive through the next Core sync.
+[[ "$(find skills -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d '[:space:]')" == 23 ]] ||
+  fail "skills/ must hold exactly the 23 actions of the pinned Core catalog"
+for gone in skills/channel scripts/channel.sh scripts/lib/channel.sh tests/test-channel-engine.sh \
+  .github/workflows/channel-sync.yml; do
+  [[ ! -e "$gone" ]] || fail "$gone is still present — the channel feature was removed"
+done
+if grep -nE '^(channel|channel\.sh|test-channel-engine\.sh)$' scripts/project-core.sh; then
+  fail "scripts/project-core.sh still lists a channel file as adapter-owned"
+fi
+if grep -nE '\bchannel\b' scripts/apply-model-policy.sh; then
+  fail "scripts/apply-model-policy.sh still lists the channel command"
+fi
 
 # The background investigator (core 0.46.0+, SCV_DELEGATE_EFFORT). It is the
 # only agent this plugin ships. It must run in the background, inherit the

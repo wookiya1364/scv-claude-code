@@ -6,9 +6,13 @@
 # 슬래시 명령과 달리 터미널 세션과 클로드 앱 세션 둘 다에서 돈다. 플러그인 폴더 · 목록 파일을 직접 고치지 않고,
 # 프로젝트 파일은 건드리지 않는다. 본체 다음에 설치된 모드까지 올린다(모드 엔진 scripts/mods.sh 를 이어 부른다).
 #
+# 개발 · 스테이지 채널은 없어졌다. 채널 가지(channel/…)를 보던 설치본은 건너뛰지 않고 정식 판으로 되돌린다 —
+# 마켓을 지우고, 가지 없이 다시 넣고, 깔려 있던 범위마다 다시 설치한다.
+#
 # 흐름(순수 단계는 가운데, 부수효과는 양 끝):
-#   read_latest_tags(부수) → update_latest_version(순수) → read_installed(부수) → update_plan(순수)
-#     → run_steps(부수) → read_installed(부수) → update_summary(순수) → run_mods_update(부수)
+#   read_latest_tags(부수) → update_latest_version(순수) → read_marketplace_ref · read_installed(부수)
+#     → channel_fallback_plan · update_plan(순수) → run_steps(부수) → read_installed(부수)
+#     → update_summary(순수) → run_mods_update(부수)
 #
 # Usage:
 #   update.sh           # 진단만 (아무것도 바꾸지 않음)
@@ -26,11 +30,11 @@
 #   LATEST_VERSION: <x.y.z> | (unavailable — <이유>)
 #   UP_TO_DATE: yes | no | unknown
 #   — 여기까지가 진단. 아래는 apply 일 때만 —
-#   CHANNEL: prod | dev | stage | other:<가지>
+#   FOLLOWS: release | <설치본이 보는 가지>
 #   STEP: <claude plugin 인자들> ok|fail
 #   DETAIL: <실패한 명령이 낸 오류 문구>
 #   RESULT: <plugin> updated <old> -> <new> [<범위>] | up-to-date <ver> [<범위>] | unchanged <ver> [<범위>]
-#           | failed <이유 · 단계> | skipped channel <채널> | not-installed
+#           | failed <이유 · 단계> | skipped pinned <가지> | not-installed
 #   NEXT: <할 일 한 줄>
 #   (이어서 모드 엔진의 줄들: MODS_MARKETPLACE: · STEP: · RESULT: · NEXT:)
 #
@@ -39,8 +43,6 @@
 set -uo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-# shellcheck source=lib/channel.sh
-source "$SCRIPT_DIR/lib/channel.sh"
 # 설치 목록 읽기(plugin_lines)를 모드 엔진과 함께 쓴다 — 범위 고르는 규칙이 한 곳에만 있게.
 # shellcheck source=mods.sh
 source "$SCRIPT_DIR/mods.sh"
@@ -62,15 +64,68 @@ update_latest_version() {
     | sort -t. -k1,1n -k2,2n -k3,3n | tail -1
 }
 
+# @pure
+# 역할: 설치본이 보는 가지를 셋으로 가른다 — 정식 판(가지 없음 · main), 없어진 채널 가지, 사람이 고정한 다른 가지
+# 종류: 판정
+# 예: "" → "release"
+# 예: "main" → "release"
+# 예: "channel/dev" → "channel"
+# 예: "my-branch" → "pinned"
+# update_follows <마켓이 보는 가지|빈 값> → release | channel | pinned
+update_follows() {
+  case "${1:-}" in
+    ''|main) echo release ;;
+    channel/*) echo channel ;;
+    *) echo pinned ;;
+  esac
+}
+
+# @pure
+# 역할: 채널 가지를 보던 설치본을 정식 판으로 되돌릴 claude plugin 인자 줄을 순서대로 정한다 — 채널 가지가 아니면 0줄
+# 종류: 계획
+# 예: ("channel/dev", "user 0.94.1-dev.abc1234", "scv", "scv-claude-code", "https://github.com/o/r.git") → "marketplace remove scv-claude-code\nmarketplace add https://github.com/o/r.git\ninstall scv@scv-claude-code -s user"
+# 예: ("", "user 0.94.0", "scv", "scv-claude-code", "https://github.com/o/r.git") → ""
+# channel_fallback_plan <마켓이 보는 가지|빈 값> <설치 줄들 "범위 버전"> <플러그인> <마켓> <마켓 주소>
+#   마켓을 지우면 그 마켓의 플러그인도 함께 빠진다 — 그래서 깔려 있던 범위마다 다시 설치한다. 범위를 모르면('-' · 줄 없음) 범위 없이 한 번.
+channel_fallback_plan() {
+  local ref=${1:-} installed=${2:-} plugin=${3:-} mkt=${4:-} url=${5:-} scope rest n=0
+  [[ "$(update_follows "$ref")" == channel ]] || return 0
+  printf 'marketplace remove %s\n' "$mkt"
+  printf 'marketplace add %s\n' "$url"
+  while read -r scope rest; do
+    [[ -n "$scope" ]] || continue
+    n=$((n + 1))
+    if [[ "$scope" == - ]]; then printf 'install %s@%s\n' "$plugin" "$mkt"
+    else printf 'install %s@%s -s %s\n' "$plugin" "$mkt" "$scope"; fi
+  done <<<"$installed"
+  [[ $n -gt 0 ]] || printf 'install %s@%s\n' "$plugin" "$mkt"
+}
+
+# @pure
+# 역할: 실행하다 멈춘 단계부터 남은 단계를, 터미널에서 칠 명령 한 줄로 잇는다
+# 종류: 조립
+# 예: ("marketplace remove m\nmarketplace add u\ninstall p@m", "marketplace add u") → "claude plugin marketplace add u 다음 claude plugin install p@m"
+# update_remaining <단계 줄들> <실패한 단계> → "claude plugin <단계> 다음 claude plugin <단계> …" (실패한 단계가 줄들에 없으면 빈 값)
+update_remaining() {
+  local steps=${1:-} failed=${2:-} step seen="" out=""
+  while IFS= read -r step; do
+    [[ -n "$step" ]] || continue
+    [[ "$step" == "$failed" ]] && seen=1
+    [[ -n "$seen" ]] || continue
+    out+="${out:+ 다음 }claude plugin $step"
+  done <<<"$steps"
+  printf '%s\n' "$out"
+}
+
 # @deterministic
 # 역할: 본체를 올리려면 실행할 claude plugin 인자 줄을 순서대로 정한다 — 올릴 것이 없으면 0줄
 # 종류: 계획
-# 예: ("apply", "user 0.85.2", "0.94.0", "scv", "scv-claude-code", "prod") → "marketplace update scv-claude-code\nupdate scv@scv-claude-code -s user"
-# update_plan <op> <설치 줄들 "범위 버전"> <최신|빈 값> <플러그인> <마켓> <채널>
-#   운영 채널이 아니면 0줄. 최신을 못 읽었으면(빈 값) 모든 범위를 올린다 — 명령줄이 스스로 판단하고 결과는 앞뒤 버전으로 본다.
+# 예: ("apply", "user 0.85.2", "0.94.0", "scv", "scv-claude-code") → "marketplace update scv-claude-code\nupdate scv@scv-claude-code -s user"
+# update_plan <op> <설치 줄들 "범위 버전"> <최신|빈 값> <플러그인> <마켓>
+#   최신을 못 읽었으면(빈 값) 모든 범위를 올린다 — 명령줄이 스스로 판단하고 결과는 앞뒤 버전으로 본다.
 update_plan() {
-  local op=$1 installed=$2 latest=$3 plugin=$4 mkt=$5 channel=$6
-  [[ "$op" == apply && "$channel" == prod ]] || return 0
+  local op=$1 installed=$2 latest=$3 plugin=$4 mkt=$5
+  [[ "$op" == apply ]] || return 0
   printf '%s\n' "$installed" | awk -v l="$latest" -v p="$plugin" -v m="$mkt" '
     NF && (l == "" || $2 != l) { n++; S[n] = $1 }
     END { if (!n) exit
@@ -81,13 +136,20 @@ update_plan() {
 # @deterministic
 # 역할: 본체의 범위별 앞뒤 버전을 견줘 결과 줄과 다음 행동 줄을 정한다
 # 종류: 판정
-# 예: ("scv", "user 0.85.2", "user 0.94.0", "", "prod", "0.94.0") → "RESULT: scv updated 0.85.2 -> 0.94.0 [user]\nNEXT: 새 세션을 열면 …"
-# update_summary <플러그인> <앞 줄들 "범위 버전"> <뒤 줄들> <실패한 단계|빈 값> <채널> [<최신>] [<마켓>]
+# 예: ("scv", "user 0.85.2", "user 0.94.0", "", "0.94.0") → "RESULT: scv updated 0.85.2 -> 0.94.0 [user]\nNEXT: 새 세션을 열면 …"
+# update_summary <플러그인> <앞 줄들 "범위 버전"> <뒤 줄들> <실패한 단계|빈 값> [<최신>] [<마켓>] [<남은 명령>] [<고정한 가지>] [<마켓 주소>]
+#   남은 명령: 정식 판으로 되돌리다 멈췄을 때, 터미널에서 이어 칠 명령들(update_remaining 이 낸 한 줄).
+#   고정한 가지: 채널이 아닌 가지를 사람이 골라 둔 설치본 — 올리지 않고, 정식 판으로 돌아가는 명령만 알려 준다.
 update_summary() {
-  local plugin=$1 before=$2 after=$3 failed=$4 channel=$5 latest=${6:-} mkt=${7:-}
-  if [[ "$channel" != prod ]]; then
-    echo "RESULT: $plugin skipped channel $channel"
-    echo "NEXT: 개발 · 스테이징 채널 설치본은 /scv:update 로 올리지 않는다 — 채널은 /scv:channel 로 바꾼다"
+  local plugin=$1 before=$2 after=$3 failed=$4 latest=${5:-} mkt=${6:-} remaining=${7:-} pinned=${8:-} url=${9:-}
+  if [[ -n "$pinned" ]]; then
+    echo "RESULT: $plugin skipped pinned $pinned"
+    echo "NEXT: 이 설치본은 '$pinned' 가지를 보도록 고정돼 있어 올리지 않았다 — 정식 판으로 돌아가려면 터미널에서: claude plugin marketplace remove $mkt 다음 claude plugin marketplace add $url 다음 claude plugin install $plugin@$mkt"
+    return 0
+  fi
+  if [[ -n "$failed" && -n "$remaining" ]]; then
+    echo "RESULT: $plugin failed $failed"
+    echo "NEXT: 정식 판으로 되돌리다 '$failed' 단계에서 멈췄다 — 위 DETAIL 의 오류를 고친 뒤 터미널에서 차례로: $remaining"
     return 0
   fi
   if [[ -n "$failed" ]]; then
@@ -138,14 +200,14 @@ read_installed() {
   plugin_lines "$inst" "=$1@$2" "$(here_dirs)" | awk 'NF { print $3, $2 }'
 }
 
-# @effect read_channel
+# @effect read_marketplace_ref
 # 이유: claude plugin marketplace list 를 실행해 이 마켓이 어느 가지에서 받는지 읽는다
-# read_channel <마켓> → prod | dev | stage | other:<가지>. 못 읽으면 1.
-read_channel() {
-  local mk ref
+# read_marketplace_ref <마켓> → 가지 이름 한 줄 (가지 없이 넣은 마켓 · 없는 마켓은 빈 줄). 못 읽으면 1.
+read_marketplace_ref() {
+  local mk
   mk="$("$UPDATE_CLAUDE_BIN" plugin marketplace list --json 2>/dev/null)" || return 1
-  ref="$(printf '%s' "$mk" | jq -r --arg n "$1" '.[] | select(.name == $n) | .ref // ""' 2>/dev/null | head -1)"
-  scv_channel_of_ref "$ref"
+  # 읽히지 않는 꼴이면 빈 줄 — 정식 판으로 본다(그때 하는 일은 보통의 올리기뿐이라 잘못 읽어도 지우는 일은 없다).
+  printf '%s' "$mk" | jq -r --arg n "$1" '.[] | select(.name == $n) | .ref // ""' 2>/dev/null | head -1
 }
 
 # @effect update_run_steps
@@ -230,14 +292,26 @@ update_main() {
     return 1
   fi
 
-  local channel before after steps out failed="" rc=0
-  if ! channel="$(read_channel "$mkt")" || ! before="$(read_installed "$plugin" "$mkt")"; then
+  local ref follows before after steps out failed="" remaining="" pinned="" url="https://github.com/$repo.git" rc=0
+  if ! ref="$(read_marketplace_ref "$mkt")" || ! before="$(read_installed "$plugin" "$mkt")"; then
     echo "RESULT: $plugin failed state-unreadable"
     echo "NEXT: claude plugin list --json 이 읽히지 않는다 — Claude Code 버전을 확인한다"
     return 1
   fi
-  echo "CHANNEL: $channel"
-  steps="$(update_plan apply "$before" "$latest" "$plugin" "$mkt" "$channel")"
+  follows="$(update_follows "$ref")"
+  if [[ "$follows" == channel && -z "$repo" ]]; then
+    # 다시 넣을 주소를 모르면 지우지 않는다 — SCV 가 빠진 채로 남는다.
+    echo "FOLLOWS: $ref"
+    echo "RESULT: $plugin failed marketplace-address-unknown"
+    echo "NEXT: 플러그인의 저장소 주소를 읽지 못해 정식 판으로 되돌리지 않았다 — 터미널에서: claude plugin marketplace remove $mkt 다음 저장소 주소로 claude plugin marketplace add, 그다음 claude plugin install $plugin@$mkt"
+    run_mods_update || true
+    return 1
+  fi
+  case "$follows" in
+    release) echo "FOLLOWS: release"; steps="$(update_plan apply "$before" "$latest" "$plugin" "$mkt")" ;;
+    channel) echo "FOLLOWS: $ref"; steps="$(channel_fallback_plan "$ref" "$before" "$plugin" "$mkt" "$url")" ;;
+    *) echo "FOLLOWS: $ref"; steps=""; pinned="$ref" ;;
+  esac
   after="$before"
   if [[ -n "$steps" ]]; then
     if out="$(update_run_steps "$steps")"; then
@@ -246,9 +320,10 @@ update_main() {
     else
       printf '%s\n' "$out" | grep -v '^FAILED '
       failed="$(printf '%s\n' "$out" | sed -n 's/^FAILED //p' | tail -1)"
+      [[ "$follows" == channel ]] && remaining="$(update_remaining "$steps" "$failed")"
     fi
   fi
-  out="$(update_summary "$plugin" "$before" "$after" "$failed" "$channel" "$latest" "$mkt")"
+  out="$(update_summary "$plugin" "$before" "$after" "$failed" "$latest" "$mkt" "$remaining" "$pinned" "$url")"
   printf '%s\n' "$out"
   printf '%s\n' "$out" | grep -qE '^RESULT: [^ ]+ (failed|not-installed)' && rc=1
 

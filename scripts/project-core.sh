@@ -195,12 +195,10 @@ sync-core-paths.py
 sync-core.sh
 sync.sh
 mods.sh
-channel.sh
 update.sh
 verify-core.sh
 '
 ADAPTER_ACTIONS='
-channel
 mods
 mods-install
 mods-remove
@@ -215,7 +213,6 @@ test-sync-core-atomicity.sh
 test-state-adapter.sh
 test-mods.sh
 test-update.sh
-test-channel-engine.sh
 '
 FAILURES=0
 

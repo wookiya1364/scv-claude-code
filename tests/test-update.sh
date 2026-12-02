@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# test-update.sh — /scv:update 의 엔진 scripts/update.sh 와 스킬 검사 (gh 없이 최신 버전 확인 · 직접 올리기 · 모드까지 함께).
+# test-update.sh — /scv:update 의 엔진 scripts/update.sh 와 스킬 검사 (gh 없이 최신 버전 확인 · 직접 올리기 · 모드까지 함께 ·
+# 채널 가지를 보던 설치본은 정식 판으로 되돌리기).
 #
 # 가짜 claude 와 가짜 git 으로 본다 — 상태(마켓과 채널, 설치된 플러그인의 버전 · 범위, 태그 목록, 실패할 명령)를 파일로
 # 들고, 받은 plugin 명령을 기록하고 상태를 바꾼다. 실제 마켓 · 네트워크 · 설치본은 건드리지 않는다.
@@ -52,6 +53,19 @@ case "$*" in
     { inst | awk 'NF { p = ($4 != "") ? ",\"projectPath\":\"" $4 "\"" : ""; printf "{\"id\":\"%s\",\"version\":\"%s\",\"scope\":\"%s\"%s}\n", $1, $2, $3, p }'; echo '{"id":"x@other","version":"1","scope":"user"}'; } | jq -cs . ;;
   "list --json --available") echo '{"installed":[],"available":[]}' ;;
   "marketplace update "*) : ;;
+  "marketplace remove "*)
+    # 마켓을 지우면 그 마켓의 플러그인도 빠진다 (실제 명령줄과 같게).
+    awk -v n="$3" '$1 != n' "$FC_DIR/mkts" > "$FC_DIR/mkts.n"; mv "$FC_DIR/mkts.n" "$FC_DIR/mkts"
+    inst | awk -v n="@$3" 'substr($1, length($1) - length(n) + 1) != n' > "$FC_DIR/inst.n"; mv "$FC_DIR/inst.n" "$FC_DIR/inst" ;;
+  "marketplace add "*)
+    src="$3"; ref="-"; case "$src" in *'#'*) ref="${src#*#}"; src="${src%%#*}" ;; esac
+    name="${src##*/}"; name="${name%.git}"
+    echo "$name $ref" >> "$FC_DIR/mkts" ;;
+  "install "*)
+    id="$2"; scope="user"; [[ "${3:-}" == "-s" ]] && scope="${4:-user}"
+    grep -q "^${id#*@} " "$FC_DIR/mkts" 2>/dev/null || { echo "Error: marketplace not found" >&2; exit 1; }
+    name="${id%@*}"; v="$(cat "$FC_DIR/next.$name" 2>/dev/null)"
+    echo "$id ${v:-0.0.0} $scope" >> "$FC_DIR/inst" ;;
   "update "*)
     id="$2"; scope=""; [[ "${3:-}" == "-s" ]] && scope="${4:-}"
     name="${id%@*}"; v="$(cat "$FC_DIR/next.$name" 2>/dev/null)"
@@ -110,10 +124,10 @@ case_dir
   echo "B=$(update_latest_version $'v0.9.0\nv0.10.0')"
   echo "C=$(update_latest_version $'nightly\nv1.0.0-rc.1')"
   echo "D=$(update_latest_version "$(printf '0000\trefs/tags/v0.2.0\n1111\trefs/tags/v0.11.3\n')")"
-  p1="$(update_plan apply 'user 0.85.2' 0.94.0 scv scv-claude-code prod)"
-  p2="$(update_plan apply 'user 0.85.2' 0.94.0 scv scv-claude-code prod)"
-  s1="$(update_summary scv 'user 0.85.2' 'user 0.94.0' '' prod)"
-  s2="$(update_summary scv 'user 0.85.2' 'user 0.94.0' '' prod)"
+  p1="$(update_plan apply 'user 0.85.2' 0.94.0 scv scv-claude-code)"
+  p2="$(update_plan apply 'user 0.85.2' 0.94.0 scv scv-claude-code)"
+  s1="$(update_summary scv 'user 0.85.2' 'user 0.94.0' '')"
+  s2="$(update_summary scv 'user 0.85.2' 'user 0.94.0' '')"
   [[ "$p1" == "$p2" && "$s1" == "$s2" && -n "$p1" && -n "$s1" ]] && echo "PURE=SAME" || echo "PURE=DIFF" ) > "$W/pure" 2>&1
 grep -q '^A=0.94.0$' "$W/pure" && ok "섞인 태그에서 0.94.0" || fail "고르기: $(tr '\n' '|' < "$W/pure")"
 grep -q '^B=0.10.0$' "$W/pure" && ok "0.10.0 이 0.9.0 보다 높음" || fail "숫자 견주기: $(grep '^B=' "$W/pure")"
@@ -197,14 +211,96 @@ keys="$(printf '%s\n' "$O" | sed -E 's/:.*//' | tr '\n' ' ')"
 B="$(snap)"; run apply >/dev/null; A="$(snap)"
 [[ "$B" == "$A" ]] && ok "올리기도 프로젝트 파일을 바꾸지 않음" || fail "올리기가 프로젝트 파일을 바꿈"
 
-echo "── [T10] 채널이 운영이 아니면 올리지 않는다 ──"
+echo "── [T10] 채널 가지를 보던 설치본은 건너뛰지 않고 정식 판으로 돌아온다 ──"
+URL="https://github.com/wookiya1364/scv-claude-code.git"
 plugin_root 0.94.1-dev.abc1234; case_dir; tags v0.94.0; echo "scv-claude-code channel/dev" > "$W/fc/mkts"
 echo "scv@scv-claude-code 0.94.1-dev.abc1234 user" > "$W/fc/inst"; echo 0.94.0 > "$W/fc/next.scv"
 O="$(run apply)"; rc=$?
-[[ -z "$(calls)" ]] && ok "바꾸는 명령 0줄" || fail "호출: $(calls | tr '\n' '|')"
-grep -q '/scv:channel' <<<"$O" && ok "/scv:channel 안내" || fail "안내 없음: $O"
-grep -q '^RESULT: scv skipped channel dev$' <<<"$O" && ok "건너뜀 결과" || fail "결과: $O"
+[[ "$(calls | tr '\n' '|')" == "marketplace remove scv-claude-code|marketplace add $URL|install scv@scv-claude-code -s user|" ]] \
+  && ok "순서: 마켓 지우기 → 가지 없이 다시 넣기 → 설치(범위 user)" || fail "호출: $(calls | tr '\n' '|')"
+grep -q '^FOLLOWS: channel/dev$' <<<"$O" && ok "보던 가지를 말한다" || fail "FOLLOWS 줄: $O"
+grep -q '^RESULT: scv updated 0.94.1-dev.abc1234 -> 0.94.0 \[user\]$' <<<"$O" && ok "앞뒤 버전 보고 — 정식 판 0.94.0" || fail "결과: $O"
+grep -q 'skipped' <<<"$O" && fail "건너뜀이 나옴: $O" || ok "건너뜀 0번"
+grep -q '/scv:channel' <<<"$O" && fail "없어진 명령을 안내함: $O" || ok "/scv:channel 안내 0번"
+grep -q '^NEXT: .*새 세션' <<<"$O" && ok "새 세션 안내" || fail "새 세션 안내 없음: $O"
+[[ "$(cat "$W/fc/mkts")" == "scv-claude-code -" ]] && ok "마켓이 가지 없이(정식 판) 다시 들어감" || fail "마켓 상태: $(tr '\n' '|' < "$W/fc/mkts")"
 [[ $rc -eq 0 ]] && ok "종료 코드 0" || fail "종료 코드 $rc"
+O="$(run apply)"
+[[ "$(ncalls '^marketplace remove')" -eq 1 && "$(ncalls '^install ')" -eq 1 ]] && ok "두 번째 실행은 되돌리기를 되풀이하지 않음" || fail "호출: $(calls | tr '\n' '|')"
+grep -q '^FOLLOWS: release$' <<<"$O" && grep -q '^RESULT: scv up-to-date 0.94.0 \[user\]$' <<<"$O" && ok "되돌린 뒤에는 정식 설치본으로 읽힘" || fail "결과: $O"
+case_dir; tags v0.94.0; echo "scv-claude-code channel/stage" > "$W/fc/mkts"; echo 0.94.0 > "$W/fc/next.scv"
+printf 'scv@scv-claude-code 0.94.1-stage.def5678 user\nscv@scv-claude-code 0.94.1-stage.def5678 project\n' > "$W/fc/inst"
+O="$(run apply)"
+[[ "$(calls | tr '\n' '|')" == "marketplace remove scv-claude-code|marketplace add $URL|install scv@scv-claude-code -s user|install scv@scv-claude-code -s project|" ]] \
+  && ok "스테이지 채널 · 범위 둘 — 범위마다 다시 설치" || fail "호출: $(calls | tr '\n' '|')"
+grep -q '^RESULT: scv updated 0.94.1-stage.def5678 -> 0.94.0 \[user\]$' <<<"$O" && grep -q '^RESULT: scv updated 0.94.1-stage.def5678 -> 0.94.0 \[project\]$' <<<"$O" && ok "범위별 앞뒤 버전" || fail "결과: $O"
+
+echo "── [T10b] channel_fallback_plan — 채널 가지면 되돌릴 일, 정식 판이면 없음 ──"
+case_dir
+( SCV_CLAUDE_BIN="$W/bin/claude"; FC_DIR="$W/fc"; FG_DIR="$W/fc"; SCV_UPDATE_GIT_BIN="$W/bin/git"
+  # shellcheck source=/dev/null
+  source "$U"
+  echo "A=$(channel_fallback_plan channel/dev 'user 0.94.1-dev.abc1234' scv scv-claude-code "$URL" | tr '\n' '|')"
+  echo "B=$(channel_fallback_plan '' 'user 0.94.0' scv scv-claude-code "$URL" | tr '\n' '|')"
+  echo "C=$(channel_fallback_plan main 'user 0.94.0' scv scv-claude-code "$URL" | tr '\n' '|')"
+  echo "D=$(channel_fallback_plan channel/stage $'user 1.0.0\nproject 1.0.0' scv scv-claude-code "$URL" | tr '\n' '|')"
+  echo "E=$(channel_fallback_plan my-branch 'user 0.94.0' scv scv-claude-code "$URL" | tr '\n' '|')"
+  echo "F=$(channel_fallback_plan channel/dev '' scv scv-claude-code "$URL" | tr '\n' '|')"
+  echo "G=$(channel_fallback_plan channel/dev '- 0.94.1-dev.abc1234' scv scv-claude-code "$URL" | tr '\n' '|')"
+  a1="$(channel_fallback_plan channel/dev 'user 1' scv scv-claude-code "$URL")"; a2="$(channel_fallback_plan channel/dev 'user 1' scv scv-claude-code "$URL")"
+  [[ "$a1" == "$a2" && -n "$a1" ]] && echo "PURE=SAME" || echo "PURE=DIFF"
+  echo "K1=$(update_follows '')"; echo "K2=$(update_follows main)"; echo "K3=$(update_follows channel/dev)"; echo "K4=$(update_follows my-branch)" ) > "$W/pure" 2>&1
+grep -qxF "A=marketplace remove scv-claude-code|marketplace add $URL|install scv@scv-claude-code -s user|" "$W/pure" && ok "채널 가지(dev) → 지우기 · 다시 넣기 · 설치" || fail "채널 가지: $(grep '^A=' "$W/pure")"
+grep -qx 'B=' "$W/pure" && ok "가지 없음(정식 판) → 할 일 없음" || fail "정식 판: $(grep '^B=' "$W/pure")"
+grep -qx 'C=' "$W/pure" && ok "main → 할 일 없음" || fail "main: $(grep '^C=' "$W/pure")"
+grep -qxF "D=marketplace remove scv-claude-code|marketplace add $URL|install scv@scv-claude-code -s user|install scv@scv-claude-code -s project|" "$W/pure" && ok "범위 둘 → 범위마다 설치" || fail "범위 둘: $(grep '^D=' "$W/pure")"
+grep -qx 'E=' "$W/pure" && ok "채널이 아닌 가지 → 할 일 없음(되돌리지 않음)" || fail "다른 가지: $(grep '^E=' "$W/pure")"
+grep -qxF "F=marketplace remove scv-claude-code|marketplace add $URL|install scv@scv-claude-code|" "$W/pure" && ok "설치 줄이 없어도 설치 한 줄" || fail "설치 줄 없음: $(grep '^F=' "$W/pure")"
+grep -qxF "G=marketplace remove scv-claude-code|marketplace add $URL|install scv@scv-claude-code|" "$W/pure" && ok "범위를 모르면 범위 없이 설치" || fail "범위 모름: $(grep '^G=' "$W/pure")"
+grep -q '^PURE=SAME$' "$W/pure" && ok "순수 단계 — 두 번 같은 출력" || fail "출력이 다름: $(tr '\n' '|' < "$W/pure")"
+[[ "$(grep '^K' "$W/pure" | tr '\n' '|')" == "K1=release|K2=release|K3=channel|K4=pinned|" ]] && ok "보는 곳 가르기: 정식 판 · 채널 · 고정한 가지" || fail "가르기: $(grep '^K' "$W/pure" | tr '\n' '|')"
+[[ ! -s "$W/fc/calls" && ! -s "$W/fc/gitcalls" ]] && ok "순수 단계가 바깥을 부르지 않음" || fail "바깥 호출: $(cat "$W/fc/calls" "$W/fc/gitcalls" | tr '\n' '|')"
+
+echo "── [T10c] 되돌리다 멈추면 실패라고 말하고 남은 명령을 알려 준다 ──"
+plugin_root 0.94.1-dev.abc1234; case_dir; tags v0.94.0; echo "scv-claude-code channel/dev" > "$W/fc/mkts"
+echo "scv@scv-claude-code 0.94.1-dev.abc1234 user" > "$W/fc/inst"; echo 0.94.0 > "$W/fc/next.scv"
+echo "marketplace add" > "$W/fc/failon"; echo "Error: could not clone" > "$W/fc/failmsg"
+O="$(run apply)"; rc=$?
+grep -q "^RESULT: scv failed marketplace add $URL\$" <<<"$O" && ok "실패한 단계 이름" || fail "결과: $O"
+grep -q 'could not clone' <<<"$O" && ok "오류 문구 그대로" || fail "오류 문구 없음: $O"
+grep '^NEXT: ' <<<"$O" | grep -q "claude plugin marketplace add $URL" && grep '^NEXT: ' <<<"$O" | grep -q 'claude plugin install scv@scv-claude-code -s user' \
+  && ok "남은 명령 두 줄을 차례로 안내" || fail "안내: $O"
+grep -qE '^RESULT: scv (updated|up-to-date)' <<<"$O" && fail "성공 줄이 나옴: $O" || ok "성공 줄 0번"
+[[ "$(ncalls '^install ')" -eq 0 ]] && ok "뒤 단계(설치) 0번" || fail "호출: $(calls | tr '\n' '|')"
+[[ $rc -eq 1 ]] && ok "종료 코드 1" || fail "종료 코드 $rc"
+
+plugin_root 0.94.1-dev.abc1234; case_dir; tags v0.94.0; echo "scv-claude-code channel/dev" > "$W/fc/mkts"
+echo "scv@scv-claude-code 0.94.1-dev.abc1234 user" > "$W/fc/inst"
+grep -v '"homepage"' "$W/root/.claude-plugin/plugin.json" | sed 's/"version": "\(.*\)",/"version": "\1"/' > "$W/root/.claude-plugin/plugin.json.n"
+mv "$W/root/.claude-plugin/plugin.json.n" "$W/root/.claude-plugin/plugin.json"
+O="$(run apply)"; rc=$?
+[[ -z "$(calls)" ]] && ok "마켓 주소를 모르면 아무것도 지우지 않는다" || fail "호출: $(calls | tr '\n' '|')"
+grep -q '^RESULT: scv failed marketplace-address-unknown$' <<<"$O" && [[ $rc -eq 1 ]] && ok "주소를 모른다고 말하고 실패로 끝남" || fail "rc=$rc 결과: $O"
+
+echo "── [T10d] 채널이 아닌 가지에 고정한 설치본은 건드리지 않는다 ──"
+plugin_root 0.90.0; case_dir; tags v0.94.0; echo "scv-claude-code my-branch" > "$W/fc/mkts"
+echo "scv@scv-claude-code 0.90.0 user" > "$W/fc/inst"; echo 0.94.0 > "$W/fc/next.scv"
+O="$(run apply)"; rc=$?
+[[ -z "$(calls)" ]] && ok "바꾸는 명령 0줄" || fail "호출: $(calls | tr '\n' '|')"
+grep -q '^RESULT: scv skipped pinned my-branch$' <<<"$O" && ok "고정한 가지라 건너뜀" || fail "결과: $O"
+grep '^NEXT: ' <<<"$O" | grep -q 'claude plugin marketplace remove scv-claude-code' && ok "정식 판으로 돌아가는 명령 안내" || fail "안내: $O"
+grep -q '/scv:channel' <<<"$O" && fail "없어진 명령을 안내함: $O" || ok "/scv:channel 안내 0번"
+[[ $rc -eq 0 ]] && ok "종료 코드 0" || fail "종료 코드 $rc"
+
+echo "── [T10e] 채널 기능이 남아 있지 않다 ──"
+for f in skills/channel scripts/channel.sh scripts/lib/channel.sh protocols/channel.md tests/test-channel.sh tests/test-channel-engine.sh .github/workflows/channel-sync.yml; do
+  [[ ! -e "$ROOT/$f" ]] && ok "없음: $f" || fail "남아 있음: $f"
+done
+grep -q 'lib/channel.sh' "$U" && fail "엔진이 없어진 채널 순수부를 읽음" || ok "엔진: 채널 순수부를 읽지 않음"
+grep -q '/scv:channel' "$U" "$ROOT/skills/update/SKILL.md" && fail "엔진이나 설명서에 /scv:channel 이 남음" || ok "엔진 · 설명서: /scv:channel 0곳"
+for r in README.md README.ko.md README.ja.md; do
+  grep -q 'scv:channel' "$ROOT/$r" && fail "$r: /scv:channel 이 남음" || ok "$r: /scv:channel 0곳"
+done
 
 echo "── [T11] 설명서와 README 가 새 동작을 말한다 ──"
 S="$ROOT/skills/update/SKILL.md"
@@ -214,6 +310,7 @@ grep -qiE 'auto-invoke|guide the user only|cannot self-update' "$S" && fail "설
 grep -qiE 'only (asks|asked)|check only|only whether' "$S" && ok "설명서: 확인만 요청이면 올리지 않음" || fail "설명서에 확인만 문구 없음"
 grep -qi 'new session' "$S" && ok "설명서: 새 세션 안내" || fail "설명서에 새 세션 안내 없음"
 grep -qi 'mods' "$S" && ok "설명서: 모드도 함께 오름" || fail "설명서에 모드 문구 없음"
+grep -q 'FOLLOWS:' "$S" && grep -qi 'official release' "$S" && ok "설명서: 채널 설치본은 정식 판으로 돌아옴" || fail "설명서에 정식 판으로 돌아온다는 문구 없음"
 sed -n '1,8p' "$S" | grep -q '^description: ' && sed -n '1,8p' "$S" | grep '^description: ' | grep -qiE 'updates? ' && ok "설명 줄이 '올린다'는 뜻" || fail "설명 줄: $(sed -n '1,8p' "$S" | grep '^description: ')"
 sed -n '1,8p' "$S" | grep '^description: ' | grep -qiE 'guide the user' && fail "설명 줄에 '안내'가 남음" || ok "설명 줄에 '안내' 없음"
 for r in README.md README.ko.md README.ja.md; do

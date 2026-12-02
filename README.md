@@ -241,7 +241,6 @@ You never need this table — conversation routes for you. For explicit control:
 | `/scv:workspace` · `/scv:handoff` | Multi-repo: umbrella setup · cross-repo work declaration |
 | `/scv:update` · `/scv:set-models` · `/scv:install-deps` | Plugin + mods update · model policy · CLI deps |
 | `/scv:mods` · `/scv:mods-install` · `/scv:mods-remove` | Update + list SCV mods · install one · remove one |
-| `/scv:channel` | Switch SCV dev · stage · prod — try new work pre-release |
 | `/scv:ask-mode` | Ask only at the start and the end, or everywhere |
 | `/scv:catalog-source` | No comments in code — the catalog is the source |
 | `/scv:gear` | Run or make gears — reusable work units in `scv/gears/` |
@@ -326,8 +325,8 @@ What the hooks do:
 - The journal hooks capture conversation with redaction before anything hits
   disk.
 
-How the pieces fit — Core is vendored into each host's plugin, the channel
-picks which build you install, and mods come from their own marketplace:
+How the pieces fit — Core is vendored into each host's plugin, you install
+the plugin's latest release, and mods come from their own marketplace:
 
 ```mermaid
 %%{init: {'theme':'base', 'themeVariables': {'primaryColor':'#1e1e1e','primaryTextColor':'#fff','primaryBorderColor':'#9096a8','lineColor':'#e7e9f0','secondaryColor':'#2d2d2d','tertiaryColor':'#1e1e1e','background':'#171922','edgeLabelBackground':'#171922'}}}%%
@@ -337,13 +336,7 @@ flowchart TB
   Codex["Codex plugin<br>(scv-codex)"]
   Core -->|"vendored, version-pinned"| Claude
   Core -->|"vendored, version-pinned"| Codex
-  subgraph Channels["release channels — /scv:channel swaps them"]
-    Dev["dev<br>branch channel/dev<br>wrapper develop + Core develop"]
-    Stage["stage<br>branch channel/stage<br>wrapper stage + Core stage"]
-    Prod["prod<br>latest release (default)"]
-  end
-  Claude --> Channels
-  Channels -->|"one channel installed at a time"| You["your Claude Code"]
+  Claude -->|"latest release<br>/scv:update"| You["your Claude Code"]
   Mods["SCV mods marketplace (scv-mods)<br>e.g. scv-dashboard — the SCV pane"]
   Mods -->|"/scv:mods-install"| You
 

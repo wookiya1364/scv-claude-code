@@ -229,7 +229,6 @@ bash "$CORE/scripts/metrics.sh"                                 # 과정 숫자
 | `/scv:workspace` · `/scv:handoff` | 멀티레포: 우산 구성 · 타 저장소 작업 선언 |
 | `/scv:update` · `/scv:set-models` · `/scv:install-deps` | 플러그인 · 모드 업데이트 · 모델 정책 · CLI 의존성 |
 | `/scv:mods` · `/scv:mods-install` · `/scv:mods-remove` | SCV 모드 업데이트 + 목록 · 하나 설치 · 하나 삭제 |
-| `/scv:channel` | SCV 개발·스테이징·운영 전환 — 릴리스 전 새 작업 확인 |
 | `/scv:ask-mode` | 처음과 끝에만 묻기 ↔ 매번 묻기 |
 | `/scv:catalog-source` | 코드 주석 없이 순수 함수 사전이 원본 |
 | `/scv:gear` | 기어 실행 · 만들기 — `scv/gears/` 의 재사용 작업 단위 |
@@ -311,8 +310,8 @@ my-project/
 - 종료 훅이 답 모양과 이번 턴의 등록을 검사합니다.
 - 저널 훅은 기록 전에 레댁션을 거쳐 대화를 남깁니다.
 
-조각들이 맞물리는 모양 — Core는 호스트마다의 플러그인에 벤더링되고, 채널이 설치할
-빌드를 고르며, 모드는 별도 마켓플레이스에서 옵니다:
+조각들이 맞물리는 모양 — Core는 호스트마다의 플러그인에 벤더링되고, 플러그인의
+최신 릴리스를 설치하며, 모드는 별도 마켓플레이스에서 옵니다:
 
 ```mermaid
 %%{init: {'theme':'base', 'themeVariables': {'primaryColor':'#1e1e1e','primaryTextColor':'#fff','primaryBorderColor':'#9096a8','lineColor':'#e7e9f0','secondaryColor':'#2d2d2d','tertiaryColor':'#1e1e1e','background':'#171922','edgeLabelBackground':'#171922'}}}%%
@@ -322,13 +321,7 @@ flowchart TB
   Codex["Codex 플러그인<br>(scv-codex)"]
   Core -->|"벤더링, 버전 고정"| Claude
   Core -->|"벤더링, 버전 고정"| Codex
-  subgraph Channels["릴리스 채널 — /scv:channel 로 바꿔 끼움"]
-    Dev["dev<br>브랜치 channel/dev<br>래퍼 develop + Core develop"]
-    Stage["stage<br>브랜치 channel/stage<br>래퍼 stage + Core stage"]
-    Prod["prod<br>최신 릴리스 (기본)"]
-  end
-  Claude --> Channels
-  Channels -->|"한 번에 채널 하나만 설치"| You["내 Claude Code"]
+  Claude -->|"최신 릴리스<br>/scv:update"| You["내 Claude Code"]
   Mods["SCV 모드 마켓플레이스 (scv-mods)<br>예: scv-dashboard — SCV 패널"]
   Mods -->|"/scv:mods-install"| You
 

@@ -29,11 +29,8 @@ type NodeDef = {
 const NODES: Record<string, NodeDef> = {
   // Core
   Core:   { cx: 390,  cy: 150, title: "SCV Core", subtitle: "protocols · scripts · hooks · actions list", isKey: true, w: 420, h: 96 },
-  // Release channels
-  Dev:    { cx: 920,  cy: 120, title: "dev",   subtitle: "channel/dev branch",   w: 200, h: 64 },
-  Stage:  { cx: 1150, cy: 120, title: "stage", subtitle: "channel/stage branch", w: 200, h: 64 },
-  Prod:   { cx: 1380, cy: 120, title: "prod",  subtitle: "latest release",       w: 200, h: 64 },
-  Swap:   { cx: 1150, cy: 222, title: "/scv:channel", subtitle: "swaps the installed copy", w: 260, h: 52, fill: COLORS.bgPanelLight },
+  // Release — the one thing you install
+  Release: { cx: 1160, cy: 150, title: "latest release", subtitle: "/scv:update brings the next one", w: 340, h: 80 },
   // Wrappers ("Wrappers" anchor = the top edge of the wrappers container)
   Wrappers: { cx: 690, cy: 310, title: "", w: 0, h: 0, hidden: true },
   Codex:  { cx: 220,  cy: 400, title: "Codex plugin",       subtitle: "scv-codex",       w: 240 },
@@ -61,7 +58,7 @@ type SubgraphDef = {
 
 const SUBGRAPHS: SubgraphDef[] = [
   { id: "core",     label: "SCV Core — the shared engine",                  x:  60, y:  40, w:  680, h: 230, fill: COLORS.scvFill,      stroke: "#4a8fbf" },
-  { id: "channels", label: "Release channels",                              x: 780, y:  40, w:  760, h: 230, fill: COLORS.externalFill, stroke: "#5fa85f" },
+  { id: "release",  label: "Release",                                       x: 780, y:  40, w:  760, h: 230, fill: COLORS.externalFill, stroke: "#5fa85f" },
   { id: "wrappers", label: "Wrappers", labelCenterX: 325,                   x:  60, y: 310, w:  680, h: 170, fill: COLORS.scvFill,      stroke: "#4a8fbf" },
   { id: "mods",     label: "Mods — a separate marketplace (Claude Code)",   x: 780, y: 310, w:  760, h: 170, fill: COLORS.externalFill, stroke: "#5fa85f" },
   { id: "output",   label: "Outputs",                                       x:  60, y: 515, w: 1480, h: 150, fill: COLORS.outputFill,   stroke: "#a85faa" },
@@ -82,11 +79,8 @@ const EDGES: EdgeDef[] = [
   // Phase 1: Core vendored into both wrappers
   { from: "Core", to: "Codex",  startFrame: 30, label: "vendored", color: COLORS.accent },
   { from: "Core", to: "Claude", startFrame: 40, label: "vendored", color: COLORS.accent },
-  // Phase 2: channels → /scv:channel → installed copy
-  { from: "Dev",   to: "Swap", startFrame: 110, dashed: true, color: COLORS.green },
-  { from: "Stage", to: "Swap", startFrame: 118, dashed: true, color: COLORS.green },
-  { from: "Prod",  to: "Swap", startFrame: 126, dashed: true, color: COLORS.green },
-  { from: "Swap", to: "Wrappers", startFrame: 140, color: COLORS.green, label: "installed copy" },
+  // Phase 2: the latest release → installed copy
+  { from: "Release", to: "Wrappers", startFrame: 125, color: COLORS.green, label: "installed copy" },
   // Phase 3: mods marketplace → scv-dashboard → Claude Code desktop app
   { from: "Mods", to: "Dash",   startFrame: 200, label: "/scv:mods-install", color: COLORS.blue },
   { from: "Dash", to: "Claude", startFrame: 215, label: "pane", color: COLORS.blue },
@@ -398,7 +392,7 @@ const PhaseLabel: React.FC<{ frame: number }> = ({ frame }) => {
   // Show what's flowing right now.
   const phases: Array<{ from: number; to: number; text: string }> = [
     { from: 30, to: 110, text: "1.  SCV Core  →  vendored into the two wrappers you install" },
-    { from: 110, to: 200, text: "2.  /scv:channel  —  dev · stage · prod swap the installed copy" },
+    { from: 110, to: 200, text: "2.  Release  —  you install the latest release of a wrapper" },
     { from: 200, to: 280, text: "3.  scv-dashboard  —  a mod from a separate marketplace" },
     { from: 280, to: 420, text: "4.  Outputs  —  a PR with evidence · Slack / Discord" },
   ];
