@@ -159,6 +159,49 @@ store_deny_reason() {
   printf 'SCV guard: the receipt store at %s cannot be written, so no action can record itself and every guarded write is refused. This is a machine problem, not a workflow one — fix the directory permissions or point SCV_GUARD_STATE at a writable path.' "$STATE_DIR"
 }
 
+# ---------- a receipt survives a clear ---------------------------------------
+# Clearing the conversation gives the session a new id, and the receipt is keyed by the id: the first edit
+# after a clear was refused although the work went on from the same plan (seen in a real session,
+# 2026-12-02). The host writes the earlier session's id at the head of the new transcript (`derived-from`,
+# the line scripts/turn-record.sh reads to continue the conversation record). When this session has no
+# receipt and an earlier session has one for this project, this session takes it over — once, as a line in
+# its own receipt. No earlier session, or none with a receipt: nothing changes and the rules deny as before.
+
+# @pure
+# 역할: 앞 세션 번호 후보에서 이 세션 자신 · 빈 줄 · 파일 이름으로 쓸 수 없는 것을 뺀다
+# 종류: 고르기
+# 예: $'a-1\n../x\nme' me → "a-1"
+# 예: "" me → ""
+# <후보 줄들> <이 세션 번호> → 남은 번호 줄들. 번호는 허가 파일 이름에 들어가므로 글자 · 숫자 · - · _ 만 허용한다.
+scv_guard_parent_ids() {
+  local line me="${2:-}"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" && "$line" != "$me" ]] || continue
+    case "$line" in *[!A-Za-z0-9_-]*) continue ;; esac
+    printf '%s\n' "$line"
+  done <<< "${1:-}"
+  return 0
+}
+
+# @effect inherit_receipt
+# 이유: 대화 기록 머리에서 앞 세션 번호를 읽고, 그 세션의 허가 기록이 이 프로젝트에 있으면 이 세션의 허가 기록에 한 줄을 적는다
+inherit_receipt() {
+  local tr ids id
+  command -v jq >/dev/null 2>&1 || return 1
+  tr="$(field '.transcript_path')"
+  [[ -n "$tr" && -f "$tr" && -r "$tr" ]] || return 1
+  ids="$(head -n 40 "$tr" 2>/dev/null | LC_ALL=C grep -F '"derived-from"' 2>/dev/null \
+    | jq -Rr 'fromjson? | select(.type? == "derived-from") | .sessions[]? | (.id? // empty) | strings' 2>/dev/null | head -n 8)"
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    if [[ -s "$STATE_DIR/${id}-${PROJECT_KEY}" && ! -L "$STATE_DIR/${id}-${PROJECT_KEY}" ]]; then
+      mint "inherited from $id"
+      return 0
+    fi
+  done <<< "$(scv_guard_parent_ids "$ids" "$SESSION")"
+  return 1
+}
+
 ACTIONS_RE="${SCV_GUARD_ACTIONS:-help|status|promote|work|codegen|deck|update|regression|report|sync|install-deps|install|workspace|handoff|set-models|routine|mods-install|mods-remove|mods|channel|ask-mode|catalog-source|gear|words}"
 
 # ---------- scripts directory -------------------------------------------------
@@ -476,6 +519,9 @@ with open(os.path.join(out, "jobs.tsv"), "w") as j:
     fi
   fi
 fi
+
+# A session that began with a clear takes over the earlier session's receipt before the two receipt rules look.
+has_receipt || inherit_receipt || true
 
 # ---------- Rule A: creating a plan file needs a receipt --------------------
 while IFS= read -r raw; do
