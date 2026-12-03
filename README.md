@@ -97,6 +97,10 @@ Every turn, SCV also:
   plan outline), at the end (verification) and before anything irreversible; it
   takes its own recommendation for the rest and lists it in the closing report
   (`/scv:ask-mode`, `SCV_ASK_MODE`);
+- **lets you pick among several drafts** — when on, it builds a plan as several
+  drafts side by side (3 by default), filters them with the plan's own checks,
+  and shows them on one page; you pick one at the end. Tokens grow with the
+  number of drafts. Off by default (`SCV_VARIANTS`, `SCV_VARIANT_COUNT`);
 - **notices repetition** — when a similar request comes back, it asks whether
   to make it a gear (a reusable work unit), and points to a gear that already
   fits (`/scv:gear`, `SCV_GEAR_DETECT`);
@@ -133,7 +137,7 @@ In the Claude desktop app an **SCV pane** opens beside the chat. It shows where
 the plan stands, what Claude is doing now, and what waits on you — without
 reading the conversation. The pane is a separate mod, `scv-dashboard`.
 
-<p align="center"><img src="docs/images/dashboard.png" width="420" alt="The SCV pane in the Claude desktop app: folder and branch, context and usage limits, auto-clear, language, ask mode, gears, the plan's step flow, the word dictionary" /></p>
+<p align="center"><img src="docs/images/dashboard.png" width="380" alt="Top of the SCV pane: versions, folder, branch, context, usage limits, auto-clear, language, the ask and drafts switches, gears, the plan in progress" /> <img src="docs/images/dashboard-plan.png" width="380" alt="Lower SCV pane: the plan's step flow, the gallery, the word dictionary" /></p>
 
 <p align="center"><sub>A real session, shown in Korean — the pane also speaks English and Japanese.</sub></p>
 
@@ -160,7 +164,7 @@ with `wookiya1364/scv-mods`. `/scv:update` updates it together with SCV.
 | What waits on you | cards and alerts: answer · permission · failed test |
 | Room left | context · usage limits |
 | Run a gear | [Run] on the gear's line — no model call |
-| Switch the ask mode | one button |
+| Ask at every decision · several drafts | two switches in one card |
 | Shorten a long conversation | clears by itself past a threshold (%) |
 | Word dictionary | add · edit · delete |
 | Language | 한국어 · English · 日本語 · type another |
@@ -185,7 +189,8 @@ with `wookiya1364/scv-mods`. `/scv:update` updates it together with SCV.
 | Plans read as a wall of text | One numbered picture per plan | `/scv:deck` · `FEATURE_ARCHITECTURE.md` |
 | Unclear what a change will touch | Shows files that change together | `SCV_GRAPH` · `SCV_GRAFT` |
 | The same helper gets rewritten | Checks the function catalog first | [pure-function catalog](vendor/scv-core/core/contracts/purity.md) |
-| No idea if the process works | Turns records into numbers | `metrics.sh` |
+| Only one result to look at | Builds several drafts to pick from | `SCV_VARIANTS` |
+| No idea if the process works | Rework rate · reply wait · open plans | `/scv:status` · `metrics.sh` |
 
 ## Settings
 
@@ -202,7 +207,9 @@ is never read or written.
 | `SCV_RESUME_RECAP` | `on` | re-inject progress after `/clear`, compaction, or resume |
 | `SCV_SHOW_REAL` | `on` | show a real run when the deliverable changes; `off` silences |
 | `SCV_FINISH_REPORT` | `on` | closing report: verified · not verified · decided for you |
-| `SCV_ASK_MODE` | `all` | `all` asks every time; `ends` only at the start and the end |
+| `SCV_ASK_MODE` | `ends` | `ends` only at the start and the end; `every` at every decision |
+| `SCV_VARIANTS` | `off` | `on` builds a plan as several drafts; you pick one |
+| `SCV_VARIANT_COUNT` | `3` | number of drafts (2–10) |
 | `SCV_GEAR_DETECT` | `on` | notice repeated requests and suggest a gear |
 | `SCV_WORDS` | `on` | replace the word dictionary's avoided words |
 | `SCV_CATALOG_SOURCE` | `on` | code comments move to the function catalog; no new ones |
@@ -220,6 +227,7 @@ CORE="$HOME/.claude/plugins/cache/scv-claude-code/scv/<version>/vendor/scv-core/
 bash "$CORE/scripts/settings-set.sh" NOTIFIER_PROVIDER=slack
 bash "$CORE/scripts/settings-set.sh" SLACK_BOT_TOKEN=xoxb-...   # → secret file
 bash "$CORE/scripts/metrics.sh"                                 # process numbers
+bash "$CORE/scripts/metrics.sh" --signals                       # three signals
 ```
 
 ## Commands

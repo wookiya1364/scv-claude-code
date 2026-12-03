@@ -92,6 +92,10 @@ SCV는 매 턴 이런 일도 합니다:
 - **물을 자리를 고를 수 있습니다** — 처음(요구 · 계획 개요)과 끝(검증), 되돌릴 수 없는
   일 앞에서만 묻게 하면, 나머지는 추천대로 정하고 끝 보고에 남깁니다
   (`/scv:ask-mode`, `SCV_ASK_MODE`);
+- **시안 여러 개 중에서 고릅니다** — 켜면 계획을 구현할 때 시안을 여러 개(기본 3개)
+  나란히 만들고, 계획의 확인으로 거른 뒤 한 장에 모아 보입니다. 끝에서 하나를
+  고릅니다. 토큰은 시안 수만큼 더 씁니다. 기본은 꺼짐
+  (`SCV_VARIANTS`, `SCV_VARIANT_COUNT`);
 - **반복을 알아챕니다** — 비슷한 요청이 되풀이되면 기어(다시 쓰는 작업 단위)로 만들지
   묻고, 맞는 기어가 이미 있으면 알려 줍니다 (`/scv:gear`, `SCV_GEAR_DETECT`);
 - **정한 말로 말합니다** — 낱말 사전에 적어 둔 피할 말을, 그 활용까지 정한 말로 바꿔
@@ -126,7 +130,7 @@ Claude 데스크톱 앱에서는 채팅 옆에 **SCV 창**이 열립니다. 계�
 Claude 가 지금 무엇을 하는지, 무엇이 나를 기다리는지를 대화를 읽지 않고 봅니다.
 창은 별도 모드 `scv-dashboard` 입니다.
 
-<p align="center"><img src="docs/images/dashboard.png" width="420" alt="실제 Claude 데스크톱 앱의 SCV 창: 폴더와 브랜치, 컨텍스트와 사용 한도, 자동 비우기, 언어, 묻기 방식, 기어, 계획의 단계 흐름, 낱말 사전" /></p>
+<p align="center"><img src="docs/images/dashboard.png" width="380" alt="SCV 창 위쪽: 버전 · 폴더 · 브랜치 · 컨텍스트 · 사용 한도 · 자동 비우기 · 언어, 결정마다 물어보기와 시안 고르기 스위치, 기어, 지금 하는 계획" /> <img src="docs/images/dashboard-plan.png" width="380" alt="SCV 창 아래쪽: 계획의 단계 흐름, 갤러리, 낱말 사전" /></p>
 
 **설치** — 인자 없이 치고, 목록에서 `scv-dashboard` 를 고릅니다:
 
@@ -150,7 +154,7 @@ Claude 가 지금 무엇을 하는지, 무엇이 나를 기다리는지를 대�
 | 나를 기다리는 것 | 답 · 허락 · 실패한 시험 카드와 알림 |
 | 남은 여유 | 컨텍스트 · 사용 한도 |
 | 기어 돌리기 | 기어 줄의 [실행] — 모델을 거치지 않음 |
-| 묻기 방식 바꾸기 | 버튼 하나 |
+| 결정마다 물어보기 · 시안 여러 개 | 한 칸의 스위치 둘 |
 | 긴 대화 줄이기 | 기준(%)을 넘으면 자동으로 비움 |
 | 낱말 사전 | 넣기 · 고치기 · 지우기 |
 | 언어 | 한국어 · English · 日本語 · 직접 적기 |
@@ -174,7 +178,8 @@ Claude 가 지금 무엇을 하는지, 무엇이 나를 기다리는지를 대�
 | 계획서가 글자 벽이다 | 번호 붙은 그림 한 장 | `/scv:deck` · `FEATURE_ARCHITECTURE.md` |
 | 어디까지 닿을지 모른다 | 함께 바뀌는 파일을 보인다 | `SCV_GRAPH` · `SCV_GRAFT` |
 | 같은 함수를 또 만든다 | 함수 사전에서 먼저 찾는다 | [순수함수 사전](vendor/scv-core/core/contracts/purity.md) |
-| 과정이 잘 도는지 모른다 | 기록을 숫자로 보여 준다 | `metrics.sh` |
+| 결과가 하나뿐이라 비교할 수 없다 | 시안 여러 개를 만들어 고르게 한다 | `SCV_VARIANTS` |
+| 과정이 잘 도는지 모른다 | 되돌린 비율 · 답을 기다린 시간 · 쌓인 계획 | `/scv:status` · `metrics.sh` |
 
 ## 설정
 
@@ -190,7 +195,9 @@ ID)은 git 무시되는 별도 파일로 갑니다. `.env`는 읽지도 쓰지�
 | `SCV_RESUME_RECAP` | `on` | `/clear` · 압축 · 재개 뒤 진행 상황을 다시 실음 |
 | `SCV_SHOW_REAL` | `on` | 결과물이 바뀌면 가장 작은 것을 실제로 돌려 결과를 보임; `off`면 끔 |
 | `SCV_FINISH_REPORT` | `on` | 끝 보고에 확인한 것 · 못 한 것 · 대신 정한 것을 적음 |
-| `SCV_ASK_MODE` | `all` | `all` 매번 묻기 · `ends` 처음과 끝에만 묻기 |
+| `SCV_ASK_MODE` | `ends` | `ends` 처음과 끝에만 묻기 · `every` 결정마다 묻기 |
+| `SCV_VARIANTS` | `off` | `on` 이면 계획을 시안 여러 개로 구현해 하나를 고름 |
+| `SCV_VARIANT_COUNT` | `3` | 시안 개수(2~10) |
 | `SCV_GEAR_DETECT` | `on` | 되풀이되는 요청을 알아채 기어를 권함 |
 | `SCV_WORDS` | `on` | 낱말 사전의 피할 말을 정한 말로 바꿔 씀 |
 | `SCV_CATALOG_SOURCE` | `on` | 코드 주석을 순수 함수 사전으로 옮기고 새 주석을 막음 |
@@ -208,6 +215,7 @@ CORE="$HOME/.claude/plugins/cache/scv-claude-code/scv/<version>/vendor/scv-core/
 bash "$CORE/scripts/settings-set.sh" NOTIFIER_PROVIDER=slack
 bash "$CORE/scripts/settings-set.sh" SLACK_BOT_TOKEN=xoxb-...   # → 비밀 파일
 bash "$CORE/scripts/metrics.sh"                                 # 과정 숫자
+bash "$CORE/scripts/metrics.sh" --signals                       # 신호 세 줄
 ```
 
 ## 명령 참조
