@@ -418,6 +418,47 @@ scv_gear_confirm_switch() {
 }
 
 # @pure
+# 역할: 기어 글의 맨 위 칸에서 confirm 줄을 원하는 상태로 맞춘 글을 낸다 — none 이면 flow 줄 바로 아래에 confirm: none 한 줄만 두고, ask 이면 confirm 줄을 모두 뺀다. 이미 그 상태면 글 그대로, confirm 줄 밖은 한 글자도 바꾸지 않는다
+# 종류: 조립/gear
+# 예: $'flow: a | b\ndoes: x' none → $'flow: a | b\nconfirm: none\ndoes: x'
+# 예: $'flow: a | b\nconfirm: none\ndoes: x' ask → $'flow: a | b\ndoes: x'
+# 예: $'flow: a | b\nconfirm: off\ndoes: x' none → $'flow: a | b\nconfirm: none\ndoes: x'
+# 예: $'flow: a | b\nconfirm: none\ndoes: x' none → $'flow: a | b\nconfirm: none\ndoes: x'
+# 예: $'flow: a | b\ndoes: x\n\nconfirm: none' ask → $'flow: a | b\ndoes: x\n\nconfirm: none'
+scv_gear_confirm_set() {
+  local text="${1:-}" want="${2:-}" body line n=0 in_front=1 done_ins=0 out="" eol=0
+  [[ "$text" == *$'\n' ]] && eol=1
+  body="${text%$'\n'}"
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[abcdefghijklmnopqrstuvwxyz]+: || "$line" == 예:* ]] || break
+    [[ "$line" == confirm:* ]] && n=$((n + 1))
+  done <<< "$body"
+  if [[ "$want" == none && $n -eq 1 && "$(scv_gear_confirm_switch "$text")" == off ]]; then printf '%s' "$text"; return 0; fi
+  if [[ "$want" != none && $n -eq 0 ]]; then printf '%s' "$text"; return 0; fi
+  if [[ -z "$body" && $eol -eq 0 ]]; then
+    [[ "$want" == none ]] && printf 'confirm: none'
+    return 0
+  fi
+  [[ "$want" == none ]] || done_ins=1
+  while IFS= read -r line; do
+    if (( in_front )); then
+      if [[ "$line" =~ ^[abcdefghijklmnopqrstuvwxyz]+: || "$line" == 예:* ]]; then
+        [[ "$line" == confirm:* ]] && continue
+        out+="$line"$'\n'
+        if (( ! done_ins )) && [[ "$line" == flow:* ]]; then out+=$'confirm: none\n'; done_ins=1; fi
+        continue
+      fi
+      in_front=0
+      if (( ! done_ins )); then out+=$'confirm: none\n'; done_ins=1; fi
+    fi
+    out+="$line"$'\n'
+  done <<< "$body"
+  if (( ! done_ins )); then out+=$'confirm: none\n'; fi
+  (( eol )) || out="${out%$'\n'}"
+  printf '%s' "$out"
+}
+
+# @pure
 # 역할: 확인을 건너뛴 밖으로 톱니의 알림 한 줄을 만든다 — 단계 · 톱니 이름 · 하는 일 · 건너뛴 까닭
 # 종류: 조립/gear
 # 예: "2/4" "send" "밖으로 보낸다" → "GEAR_NO_CONFIRM: 2/4 send — 밖으로 보낸다 · 확인 없이 실행(기어 글의 confirm: none)"

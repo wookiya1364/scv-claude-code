@@ -25,6 +25,7 @@
 #   gear.sh runs                         멈췄거나 돌고 있는 실행을 줄로 낸다 — 표<TAB>기어<TAB>종류<TAB>멈춘 단계<TAB>지금 단계<TAB>단계 수<TAB>멈춘 때(초)
 #   gear.sh drop <표>                     멈춘 실행을 버린다 — 그 단계는 돌지 않는다
 #   gear.sh remove <이름>                 기어 하나를 지우고 사전을 다시 만든다 — 톱니는 남긴다. 다른 기어가 쓰거나 실행이 살아 있으면 거절(1)
+#   gear.sh set-confirm <이름> ask|none   기어 글 맨 위의 confirm: none 줄을 넣거나(none) 뺀다(ask) — 사전을 다시 만든다. 톱니 · 없는 이름 · 실행이 살아 있는 기어는 거절(1)
 #
 # 자리:  scv/gears/teeth/<톱니>.sh      톱니 본문 — 표준 입력 → 표준 출력, 한 가지 일만. 주석 없이 본문만 둔다
 #        scv/gears/teeth/TEETH.md       톱니 사전(원본) — 톱니마다 역할 · 표시 · 값 · 예시
@@ -62,7 +63,7 @@ RUN_KEEP_SECONDS=86400
 # @effect usage
 # 이유: 쓰는 법을 표준 오류에 쓰고 종료 코드 2 로 끝낸다
 usage() {
-  sed -n '6,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -885,6 +886,29 @@ case "$CMD" in
     rm -rf "${GDIR:?}/$name" || die 1 "지우지 못함: $name"
     write_index || die 1 "사전을 다시 쓰지 못함"
     echo "GEAR_REMOVED: $name"
+    exit 0
+    ;;
+
+  set-confirm)
+    name="${1:-}"; val="${2:-}"
+    [[ $# -eq 2 ]] || die 2 "기어 이름과 ask 나 none 이 필요하다"
+    [[ "$val" == ask || "$val" == none ]] || die 2 "값은 ask 나 none 이어야 한다: $val"
+    runs_sweep
+    kind=""; live=""
+    if [[ "$(scv_gear_name_ok "$name")" == yes && -d "$GDIR" ]]; then
+      kind="$(scv_gear_index_get "$(built_index light)" "$name" kind)"
+      live="$(run_rows | LC_ALL=C awk -F'\t' -v n="$name" '$2 == n { print $1 }')"
+    fi
+    why="$(scv_gear_remove_gate "$name" "$kind" "" "$live")"
+    if [[ "$why" != pass ]]; then printf 'GEAR_ERROR: %s\n' "${why/지울 수 없음/바꿀 수 없음}" >&2; exit 1; fi
+    [[ -f "$GDIR/$name/GEAR.md" ]] || die 1 "바꿀 수 없음 — 기어 글이 없다: $name"
+    text="$(cat "$GDIR/$name/GEAR.md"; printf x)"; text="${text%x}"
+    new="$(scv_gear_confirm_set "$text" "$val"; printf x)"; new="${new%x}"
+    if [[ "$new" != "$text" ]]; then
+      printf '%s' "$new" > "$GDIR/$name/GEAR.md.tmp" && mv "$GDIR/$name/GEAR.md.tmp" "$GDIR/$name/GEAR.md" || die 1 "기어 글을 쓰지 못함: $name"
+    fi
+    write_index || die 1 "사전을 다시 쓰지 못함"
+    echo "GEAR_CONFIRM_SET: $name $val"
     exit 0
     ;;
 
