@@ -358,7 +358,7 @@ must face the next one with this run in it.
 
 When the host names a step-report tool (host profile `SCV_STEP_TOOL`) and this session has it, report
 each `Suggested path` step through it as you go — no question, no extra turn: `doing` when you start
-the step, `done` when it is finished, `blocked` with a one-line reason when you cannot go on. `plan`
+the step, `done` when it is finished, `blocked` with a one-line reason when you cannot go on, `review` when it waits for a person's look (below). `plan`
 is the folder name, `step` the line's number. `done` carries its proof, and proof is something a person can
 look at (0.104.0+): `evidence` — a picture, a recording, a chart or a page (image · video · html · pdf) inside the
 project. **Never source code**: the person does not read code — they check the first step (requirements) and the
@@ -373,6 +373,13 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/evidence-card.sh" card --out "<SCV_DIR>/prom
 
 `output`, an excerpt of the command output, may ride along but is not proof by itself. A tool that checks proof
 refuses a `done` without it, or with a file outside the project or older than the step's start.
+
+**Waiting for a person's look (`review`).** When the work of a step is done and what is left is a person's look at
+the result (a screen, a recording, a number they must judge), send `review` instead of `done`. A note is required —
+one line saying what to look at; proof files may ride along. `review` does not stop the work: go on to the next
+step at once and never ask the person mid-work. Review steps are settled once, at the plan's end question:
+confirmed → `done`, something to fix → `doing` again. Only a step that needs no look from a person is `done`
+straight away.
 
 **Long work runs in the background (0.104.0+).** A test suite, a build, a wait for a remote check, a measurement
 run: start it so that its end is announced to you (a background command, a background agent), say so in one

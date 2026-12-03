@@ -47,5 +47,12 @@ if grep -q '^### Step progress' "$w" && grep -q '^### Step progress' "$c" \
   ok "T5 work and codegen say when to report (doing · done · blocked)"
 else bad "T5 step progress rule missing"; fi
 
+o="$(run_line "$P1" "$WORK/on.env")"
+if [[ "$(grep -o 'review' <<< "$o" | wc -l | tr -d ' ')" == 1 && "$o" == *'state=doing|done|blocked|review'* ]]; then ok "T10 per-turn line lists review once"
+else bad "T10 line state list: $o"; fi
+if grep -q '`review`' "$w" && grep -q 'waits for a person' "$w" && grep -q 'never ask the person mid-work' "$w" && grep -q 'confirmed → `done`' "$w"; then
+  ok "T10 work.md Step progress explains review (when · no stop · settled at the end question)"
+else bad "T10 work.md misses the review rule"; fi
+
 (( fail )) && exit 1
 echo "step-report: all checks passed"

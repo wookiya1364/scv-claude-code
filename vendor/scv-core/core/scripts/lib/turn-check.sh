@@ -258,9 +258,10 @@ scv_tc_req_tag() {
 # 예: "2026-11-09" 1 doing "준비" "" → "**2026-11-09 진행** — 1단계 시작: 준비"
 # 예: "2026-11-09" 1 "" "측정 중" "" → "**2026-11-09 진행** — 1단계 시작: 측정 중"
 # 예: "2026-11-09" 2 blocked "키 없음" "" → "**2026-11-09 진행** — 2단계 막힘: 키 없음"
+# 예: "2026-11-09" 2 review "영상 보냄" "" → "**2026-11-09 진행** — 2단계 확인 기다림: 영상 보냄"
 scv_tc_progress_entry() {
   local day="${1:-}" step="${2:-}" state="${3:-doing}" note="${4:-}" tag="${5:-}" word=시작
-  case "$state" in done) word=끝 ;; blocked) word=막힘 ;; esac
+  case "$state" in done) word=끝 ;; blocked) word=막힘 ;; review) word="확인 기다림" ;; esac
   printf '**%s 진행** — %s단계 %s: %s' "$day" "$step" "$word" "$note"
   [[ -z "$tag" ]] || printf '\n%s' "$tag"
 }

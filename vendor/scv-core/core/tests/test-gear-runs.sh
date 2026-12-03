@@ -183,5 +183,85 @@ rm -rf "$SCV_GEAR_STATE_DIR"
 fake_run ddddddd4 all "" "" ""; printf '%s' "$dead" > "$SCV_GEAR_STATE_DIR/ddddddd4/pid"
 bash "$G" remove all >/dev/null 2>&1 && [[ ! -d scv/gears/all ]] && ok "T14 죽은 실행은 기어 지우기를 막지 않음" || bad "T14 죽은 실행이 지우기를 막음"
 
+echo "── T15 기어 글의 confirm 줄을 넣고 뺀다(순수 함수)"
+# shellcheck source=/dev/null
+source "$CORE/scripts/lib/gear.sh"
+c_none=$'flow: a | b\nin: text\nconfirm: none\ndoes: x\n\n본문'
+c_bare=$'flow: a | b\nin: text\ndoes: x\n\n본문'
+c_bad=$'flow: a | b\nconfirm: off\ndoes: x\n\n본문'
+c_body=$'flow: a | b\ndoes: x\n\n본문 confirm: none 이라는 문장\nconfirm: none'
+c_noeol=$'flow: a | b\ndoes: x'
+t15=1
+chk() { [[ "$2" == "$3" ]] || { t15=0; echo "  T15 $1: [$2] != [$3]" >&2; }; }
+r="$(scv_gear_confirm_set "$c_bare" none; printf x)"; r="${r%x}"
+chk "넣기" "$r" $'flow: a | b\nconfirm: none\nin: text\ndoes: x\n\n본문'
+chk "넣기-읽기" "$(scv_gear_confirm_switch "$r")" off
+r="$(scv_gear_confirm_set "$c_none" ask; printf x)"; r="${r%x}"
+chk "빼기" "$r" "$c_bare"
+r="$(scv_gear_confirm_set "$c_bad" none; printf x)"; r="${r%x}"
+chk "틀린 값 → none" "$r" $'flow: a | b\nconfirm: none\ndoes: x\n\n본문'
+r="$(scv_gear_confirm_set "$c_bad" ask; printf x)"; r="${r%x}"
+chk "틀린 값 → ask" "$r" $'flow: a | b\ndoes: x\n\n본문'
+chk "읽기 ask" "$(scv_gear_confirm_switch "$r")" ""
+r="$(scv_gear_confirm_set "$c_body" none; printf x)"; r="${r%x}"
+chk "본문 문장은 그대로" "$r" $'flow: a | b\nconfirm: none\ndoes: x\n\n본문 confirm: none 이라는 문장\nconfirm: none'
+for t in "$c_none" "$c_bare" "$c_bad" "$c_body" "$c_noeol" "$c_none"$'\n' "$c_bare"$'\n'; do
+  for v in none ask; do
+    a="$(scv_gear_confirm_set "$t" "$v"; printf x)"; a="${a%x}"
+    b="$(scv_gear_confirm_set "$a" "$v"; printf x)"; b="${b%x}"
+    chk "두 번 부름 $v" "$b" "$a"
+    # confirm 줄만 빼면 원래 글과 글자까지 같다(맨 위 칸 안의 줄만 센다)
+    strip() { awk 'BEGIN{f=1} f && /^confirm:/ {next} !/^[a-z]+:/ && !/^예:/ {f=0} {print}' <<< "$1"; }
+    chk "나머지 같음 $v" "$(strip "$a")" "$(strip "$t")"
+  done
+done
+r="$(scv_gear_confirm_set "$c_bare"$'\n' none; printf x)"; r="${r%x}"
+[[ "$r" == *$'본문\n' && "$r" != *$'\n\n' ]] || { t15=0; echo "  T15 끝 줄바꿈이 맞지 않음" >&2; }
+r="$(scv_gear_confirm_set "$c_noeol" none; printf x)"; r="${r%x}"
+[[ "$r" == $'flow: a | b\nconfirm: none\ndoes: x' ]] || { t15=0; echo "  T15 줄바꿈 없는 끝: [$r]" >&2; }
+[[ $t15 == 1 ]] && ok "T15 confirm 줄 넣기 · 빼기 · 두 번 불러도 같음 · 나머지 글 그대로" || bad "T15 순수 함수"
+
+echo "── T16 set-confirm 명령이 기어 글과 사전을 바꾼다"
+rm -rf "$SCV_GEAR_STATE_DIR"
+tooth sendx outward "cat"
+bash "$G" new sw --kind gear --flow "up | sendx" --does "스위치 시험" >/dev/null
+bash "$G" index >/dev/null
+cols() { awk -F'\t' '$1 == "sw" { print NF }' scv/gears/INDEX.tsv; }
+n0="$(cols)"
+out="$(bash "$G" set-confirm sw none 2>&1)"; rc=$?
+n1="$(cols)"
+[[ "$rc" == 0 && "$out" == "GEAR_CONFIRM_SET: sw none" && "$(scv_gear_confirm_switch "$(cat scv/gears/sw/GEAR.md)")" == off ]] \
+  && ok "T16 none — 기어 글에 줄이 생김" || bad "T16 none rc=$rc out=$out"
+awk -F'\t' '$1 == "sw" && $NF == "confirm=none" { f=1 } END { exit !f }' scv/gears/INDEX.tsv \
+  && [[ "$n1" -gt "$n0" ]] && ok "T16 사전의 줄 끝에 confirm=none 칸($n0 → $n1)" || bad "T16 사전 칸 $n0 → $n1"
+c="$(bash "$G" check 2>&1)"
+[[ "$(grep -c '^GEAR_NO_CONFIRM: sw' <<< "$c")" == 1 ]] && ok "T16 검사가 알림 한 줄을 냄" || bad "T16 검사: $c"
+out="$(bash "$G" set-confirm sw none 2>&1)"; rc=$?
+[[ "$rc" == 0 && "$out" == "GEAR_CONFIRM_SET: sw none" ]] && ok "T16 이미 none 이어도 0" || bad "T16 두 번째 none rc=$rc"
+out="$(bash "$G" set-confirm sw ask 2>&1)"; rc=$?
+n2="$(cols)"
+[[ "$rc" == 0 && "$out" == "GEAR_CONFIRM_SET: sw ask" && -z "$(scv_gear_confirm_switch "$(cat scv/gears/sw/GEAR.md)")" && "$n2" == "$n0" ]] \
+  && ok "T16 ask — 줄과 사전 칸이 없어짐($n0 → $n1 → $n2)" || bad "T16 ask rc=$rc out=$out n2=$n2"
+
+echo "── T17 set-confirm 의 거절"
+snap() { { cat scv/gears/sw/GEAR.md scv/gears/INDEX.tsv; } | cksum; }
+before="$(snap)"; t17=1
+chk17() { local desc="$1"; shift; local o r; o="$(bash "$G" "$@" 2>&1 >/dev/null)"; r=$?; if [[ "$r" == 0 || "$o" != *GEAR_ERROR:* ]]; then t17=0; echo "  T17 $desc: rc=$r [$o]" >&2; fi; }
+chk17 "없는 이름" set-confirm nosuch none
+chk17 "톱니의 이름" set-confirm up none
+chk17 "틀린 값" set-confirm sw off
+chk17 "인자 하나" set-confirm sw
+chk17 "인자 셋" set-confirm sw none extra
+chk17 "인자 없음" set-confirm
+chk17 "경로 글자" set-confirm "../sw" none
+bash "$G" set-confirm sw off >/dev/null 2>&1; [[ $? == 2 ]] || { t17=0; echo "  T17 틀린 값은 종료 2 가 아님" >&2; }
+bash "$G" set-confirm sw >/dev/null 2>&1; [[ $? == 2 ]] || { t17=0; echo "  T17 인자 하나는 종료 2 가 아님" >&2; }
+rm -rf "$SCV_GEAR_STATE_DIR"
+lt="$(stop_run sw)"
+chk17 "멈춘 실행이 있는 기어" set-confirm sw none
+[[ -n "$lt" ]] || { t17=0; echo "  T17 멈춘 실행을 만들지 못함" >&2; }
+[[ "$(snap)" == "$before" && $t17 == 1 ]] && ok "T17 일곱 경우와 도는 기어 모두 거절 · 기어 글과 사전 그대로" || bad "T17 거절 (t17=$t17)"
+bash "$G" drop "$lt" >/dev/null 2>&1
+
 echo
 if (( fail == 0 )); then echo "PASS — 모든 시험 통과"; else echo "FAIL"; exit 1; fi

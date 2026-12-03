@@ -275,6 +275,16 @@ if [[ $rc == 0 && "$(grep -cE '^[0-9]+\. ' "$PROMOTE_DIR/a/PLAN.md")" == 4 && $r
   ok "T26b --finished-ok adds the step when the person says so · a redo of the plan's own step is not stopped"
 else bad "T26b rc=$rc rc2=$rc2"; fi
 
+# T10 — progress 가 review 를 받아 변경 이력에 적는다 · 모르는 값은 그대로 거절(2)
+reset; mk a in_progress "결제 화면" "" "" "[x] 준비 — 폴더" "화면 만들기 — x"
+n0="$(grep -c '진행' "$PROMOTE_DIR/a/PLAN.md" || true)"
+rc=0; bash "$PL" progress a --step 2 --state review --note "영상 보냄" >/dev/null 2>&1 || rc=$?
+n1="$(grep -c '진행' "$PROMOTE_DIR/a/PLAN.md" || true)"
+rc2=0; bash "$PL" progress a --step 2 --state waiting --note "x" >/dev/null 2>&1 || rc2=$?
+if [[ $rc == 0 && $((n1 - n0)) == 1 && $rc2 == 2 ]] && grep -q '2단계 확인 기다림: 영상 보냄' "$PROMOTE_DIR/a/PLAN.md"; then
+  ok "T10 progress --state review → 변경 이력 한 줄(종료 0) · 모르는 상태는 종료 2"
+else bad "T10 rc=$rc lines=${n0}→${n1} rc2=$rc2"; fi
+
 # 덧붙임 — 절차 글이 스크립트를 부른다
 w="$CORE/protocols/work.md"; h="$CORE/scripts/lib/rules-plan.sh"; p="$CORE/template/scv/PROMOTE.md"
 if grep -q 'plan-link.sh resume' "$w" && grep -q 'plan-link.sh pause' "$w" && grep -q 'plan-link.sh append' "$w" \

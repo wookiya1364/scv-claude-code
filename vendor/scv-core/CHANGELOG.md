@@ -2,6 +2,23 @@
 
 All notable changes to SCV Core are documented here.
 
+## [0.116.0] - 2026-12-03
+
+### Added
+- **기어의 묻기 설정을 바꾸는 명령.** `gear.sh set-confirm <이름> ask|none` — 기어 글의 맨 위 칸에 `confirm: none` 한 줄을 넣거나(none) 빼고(ask), 기어 사전을 다시 쓴다. 끝나면 `GEAR_CONFIRM_SET: <이름> ask|none` 한 줄을 낸다. 전에는 기어 글을 손으로 고쳐야 했다.
+  - 이미 그 상태면 기어 글을 글자 하나 바꾸지 않는다. confirm 줄 밖의 글도 그대로다.
+  - 없는 기어, 톱니의 이름, 돌고 있는 기어, ask · none 이 아닌 값은 거절하고 `GEAR_ERROR:` 로 까닭을 낸다. 기어 글과 사전은 그대로다.
+- **단계의 새 상태 `review`(확인 기다림).** 일은 끝났고 사람이 보기만 하면 되는 단계에 쓴다. 진행 기록 명령 `plan-link.sh progress … --state review` 가 계획에 "N단계 확인 기다림: …" 줄을 적는다.
+  - 일을 멈추지 않는다. 일하는 중에 사람에게 묻지 않고 다음 단계로 간다.
+  - 계획의 끝 질문에서 한 번에 정리한다: 확인됐으면 `done`, 고칠 것이 있으면 다시 `doing`.
+- 순수 함수: `scv_gear_confirm_set`.
+- 시험: `core/tests/test-gear-runs.sh` T15 ~ T17, `test-plan-link.sh` T10, `test-step-report.sh` T10.
+
+### 알아 둘 것
+- 새 명령은 없다(명령 23개 그대로). `set-confirm` 은 기어 스크립트의 하위 명령이다.
+- 기어를 돌릴 때의 규칙은 같다. `confirm: none` 이 있는 기어만, 그 기어를 이름으로 돌릴 때 밖으로 나가는 단계에서 묻지 않는다.
+- SCV 창(scv-dashboard 0.19.0 이상)의 기어 칸에 있는 "밖으로 나갈 때 물어보기" 단추가 이 명령을 부른다. "확인 기다림" 단계도 그 판부터 창에 따로 보인다.
+
 ## [0.115.0] - 2026-12-02
 
 ### Added

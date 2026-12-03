@@ -12,7 +12,7 @@
 #   plan-link.sh resume <B> [--changed <파일> …] [--accept-overlap]
 #   plan-link.sh split <A> --with <B> --at <N> --files <B 가 고칠 파일> [--files …] [--own <A 가 고칠 파일> …] --why "<이유>"
 #   plan-link.sh join <A>
-#   plan-link.sh progress <A> --step <N> [--state doing|done|blocked] --note "<한 일>" [--accept-conflict]
+#   plan-link.sh progress <A> --step <N> [--state doing|done|blocked|review] --note "<한 일>" [--accept-conflict]
 #                                                                  (0.87.4+ 상태 기본은 doing — 단계가 끝났을 때만 done)
 #                                                                  (0.87.0+ 계획 안 일의 진행 한 줄 — 대시보드가 이 줄로 단계를 센다)
 #   append · progress 는 0.87.0+ 부터 적으려는 글이 계획의 Non-Goals 와 겹치면 종료 코드 3 (사용자에게 물은 뒤 --accept-conflict)
@@ -295,7 +295,7 @@ case "$CMD" in
       esac
     done
     [[ "$STEPN" =~ ^[0-9]+[a-z]?$ && -n "$NOTE" ]] || usage
-    case "$PSTATE" in doing|done|blocked) ;; *) usage ;; esac
+    case "$PSTATE" in doing|done|blocked|review) ;; *) usage ;; esac
     FA="$(find_plan "$A")" || exit 1
     TA="$(read_plan "$FA"; printf x)"; TA="${TA%x}"
     OUT="$(scv_tc_nongoal_hits "$TA" "$NOTE")"

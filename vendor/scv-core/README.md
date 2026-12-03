@@ -188,7 +188,14 @@ read. Every key and its default:
   approval, archive, and obsolete, plus lessons learned along the way.
 - **Process metrics** — `core/scripts/metrics.sh` reads the project's own
   records (archive index, plans, conversations, decisions) and reports the
-  process as numbers. It writes nothing.
+  process as numbers. It writes nothing. `--signals` gives three lines, also at
+  the end of `action:status`: how many plans were reworked (and whether that is
+  rising), how long replies waited, and how many plans are open.
+- **Several drafts** — with `SCV_VARIANTS=on`, `action:work` builds a plan as
+  several drafts side by side (`SCV_VARIANT_COUNT`, 3 by default).
+  `core/scripts/fan-out.sh` runs the plan's checks on each draft, puts the ones
+  that pass on one page, and records in the decision log why the others were
+  dropped once you pick one. Off by default: tokens grow with the number of drafts.
 - **Evidence** — PR attachments follow the recorded test run rather than file
   names, one PR per branch, and the same evidence can go to the team channel.
 
