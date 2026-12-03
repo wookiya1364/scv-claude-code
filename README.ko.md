@@ -130,7 +130,7 @@ Claude 데스크톱 앱에서는 채팅 옆에 **SCV 창**이 열립니다. 계�
 Claude 가 지금 무엇을 하는지, 무엇이 나를 기다리는지를 대화를 읽지 않고 봅니다.
 창은 별도 모드 `scv-dashboard` 입니다.
 
-<p align="center"><img src="docs/images/dashboard.png" width="420" alt="실제 Claude 데스크톱 앱의 SCV 창: 폴더와 브랜치, 컨텍스트와 사용 한도, 자동 비우기, 언어, 묻기 방식, 기어, 계획의 단계 흐름, 낱말 사전" /></p>
+<p align="center"><img src="docs/images/dashboard.png" width="380" alt="SCV 창 위쪽: 버전 · 폴더 · 브랜치 · 컨텍스트 · 사용 한도 · 자동 비우기 · 언어, 결정마다 물어보기와 시안 고르기 스위치, 기어, 지금 하는 계획" /> <img src="docs/images/dashboard-plan.png" width="380" alt="SCV 창 아래쪽: 계획의 단계 흐름, 갤러리, 낱말 사전" /></p>
 
 **설치** — 인자 없이 치고, 목록에서 `scv-dashboard` 를 고릅니다:
 

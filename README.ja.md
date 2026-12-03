@@ -131,7 +131,7 @@ Claude デスクトップアプリでは、チャットの横に **SCV ペイン
 進んだか、Claude が今何をしているか、何があなたを待っているかを、会話を読まずに
 見られます。ペインは別のモッド `scv-dashboard` です。
 
-<p align="center"><img src="docs/images/dashboard.png" width="420" alt="Claude デスクトップアプリの SCV ペイン: フォルダーとブランチ、コンテキストと利用上限、自動クリア、言語、質問のしかた、ギア、計画のステップの流れ、用語辞書" /></p>
+<p align="center"><img src="docs/images/dashboard.png" width="380" alt="SCV ペインの上部: バージョン · フォルダ · ブランチ · コンテキスト · 使用上限 · 自動クリア · 言語、決定ごとに尋ねる · 案を選ぶスイッチ、ギア、進行中の計画" /> <img src="docs/images/dashboard-plan.png" width="380" alt="SCV ペインの下部: 計画のステップの流れ、ギャラリー、言葉の辞書" /></p>
 
 <p align="center"><sub>実際のセッションの画面 (韓国語表示) — ペインは英語と日本語でも表示できます。</sub></p>
 
