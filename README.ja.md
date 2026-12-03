@@ -93,6 +93,10 @@ SCV は毎ターン、次のことも行います:
 - **尋ねる場所を選べます** — 最初 (要件 · 計画の概要) と最後 (検証)、取り消せない
   操作の前だけ尋ねるようにすると、残りはおすすめどおりに決めて最後の報告に残します
   (`/scv:ask-mode`, `SCV_ASK_MODE`);
+- **いくつかの案から選べます** — オンにすると、計画を実装するときに案をいくつか
+  (既定 3 つ) 並べて作り、計画の確認でふるいにかけて 1 枚にまとめて見せます。
+  最後に一つを選びます。トークンは案の数だけ多く使います。既定はオフ
+  (`SCV_VARIANTS`, `SCV_VARIANT_COUNT`);
 - **繰り返しに気づきます** — 似た依頼が繰り返されるとギア (再利用できる作業単位) に
   するかを尋ね、合うギアがすでにあれば知らせます (`/scv:gear`, `SCV_GEAR_DETECT`);
 - **決めた語で話します** — 用語辞書に書いた避けたい語を、その活用形まで決めた語に
@@ -154,7 +158,7 @@ Claude デスクトップアプリでは、チャットの横に **SCV ペイン
 | あなたを待っているもの | 返事 · 許可 · 失敗したテストのカードと通知 |
 | 残りの余裕 | コンテキスト · 利用上限 |
 | ギアを動かす | ギアの行の [実行] — モデルを通さない |
-| 尋ね方を切り替える | ボタン一つ |
+| 決定ごとに尋ねる · いくつかの案 | 一つの枠にスイッチ二つ |
 | 長い会話を短くする | 基準 (%) を超えると自動でクリア |
 | 用語辞書 | 追加 · 修正 · 削除 |
 | 言語 | 한국어 · English · 日本語 · 自分で入力 |
@@ -179,7 +183,8 @@ Claude デスクトップアプリでは、チャットの横に **SCV ペイン
 | 計画書が文字の壁 | 番号付きの図一枚 | `/scv:deck` · `FEATURE_ARCHITECTURE.md` |
 | 変更がどこまで届くか分からない | 一緒に変わるファイルを示す | `SCV_GRAPH` · `SCV_GRAFT` |
 | 同じ関数をまた作る | まず関数辞書を探す | [純粋関数の辞書](vendor/scv-core/core/contracts/purity.md) |
-| プロセスが回っているか分からない | 記録を数字で見せる | `metrics.sh` |
+| 結果が一つだけで比べられない | 案をいくつか作って選ばせる | `SCV_VARIANTS` |
+| プロセスが回っているか分からない | やり直し率 · 返事待ち時間 · 溜まった計画 | `/scv:status` · `metrics.sh` |
 
 ## 設定
 
@@ -195,7 +200,9 @@ Claude デスクトップアプリでは、チャットの横に **SCV ペイン
 | `SCV_RESUME_RECAP` | `on` | `/clear` · 圧縮 · 再開のあとに進捗を載せ直す |
 | `SCV_SHOW_REAL` | `on` | 成果物が変わると最小のものを実際に動かして結果を見せる; `off` で止める |
 | `SCV_FINISH_REPORT` | `on` | 最後の報告に確認したこと · できなかったこと · 代わりに決めたことを書く |
-| `SCV_ASK_MODE` | `all` | `all` 毎回尋ねる · `ends` 最初と最後だけ尋ねる |
+| `SCV_ASK_MODE` | `ends` | `ends` 最初と最後だけ尋ねる · `every` 決定ごとに尋ねる |
+| `SCV_VARIANTS` | `off` | `on` で計画をいくつかの案で実装し一つを選ぶ |
+| `SCV_VARIANT_COUNT` | `3` | 案の数 (2〜10) |
 | `SCV_GEAR_DETECT` | `on` | 繰り返される依頼に気づいてギアを勧める |
 | `SCV_WORDS` | `on` | 用語辞書の避けたい語を決めた語に言い換える |
 | `SCV_CATALOG_SOURCE` | `on` | コードのコメントを純粋関数辞書へ移し、新しいコメントを止める |
@@ -213,6 +220,7 @@ CORE="$HOME/.claude/plugins/cache/scv-claude-code/scv/<version>/vendor/scv-core/
 bash "$CORE/scripts/settings-set.sh" NOTIFIER_PROVIDER=slack
 bash "$CORE/scripts/settings-set.sh" SLACK_BOT_TOKEN=xoxb-...   # → secret ファイル
 bash "$CORE/scripts/metrics.sh"                                 # プロセスの数字
+bash "$CORE/scripts/metrics.sh" --signals                       # 信号 3 行
 ```
 
 ## コマンド一覧
