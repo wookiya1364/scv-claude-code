@@ -210,6 +210,20 @@ ACTIONS_RE="${SCV_GUARD_ACTIONS:-help|status|promote|work|codegen|deck|update|re
 _scv_mp_dir="${SCV_GUARD_SCRIPTS:-}"; _scv_mp_dir="${_scv_mp_dir%%:*}"
 [[ -n "$_scv_mp_dir" ]] || _scv_mp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" 2>/dev/null && pwd)"
 
+deny() {
+  # Collapse to one line, strip every remaining control character, then escape
+  # backslash and quote. Building the JSON by hand keeps this dependency-free —
+  # but the reason is NOT a fixed string: it embeds the payload's own path and
+  # environment-derived values, and a raw control character in either would
+  # make this output unparseable, which the host treats as no decision at all.
+  # An attacker who can name a file can name it with a control character, so
+  # the stripping is load-bearing, not cosmetic.
+  local msg
+  msg="$(printf '%s' "$1" | tr '\n' ' ' | LC_ALL=C tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$msg"
+  exit 0
+}
+
 # ---------- turn plan check (0.87.0+) ----------------------------------------
 # 턴 끝 계획 기록 검사(scripts/turn-check.sh)의 도구 앞 몫: (1) 명령이 계획 기록 명령이면 이번 턴 영수증을 남긴다,
 # (2) 쓰기 도구는 적힌 파일을, 셸 명령은 돌기 전 모습을 적어 이 세션이 쓴 파일만 세게 한다. 막지 않는다 — 어떤 실패도 그냥 넘어간다.
@@ -238,6 +252,11 @@ if [[ -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]] \
   _scv_tc_p1=""; [[ ${#_scv_tc_paths[@]} -gt 0 ]] && _scv_tc_p1="${_scv_tc_paths[0]}"
   _scv_tc_kind="$(scv_tc_tool_kind "$_scv_tc_cmd" "$_scv_tc_p1" "$_scv_tc_body")"
   (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" touch --session "$SESSION" --kind "$_scv_tc_kind" ${_scv_tc_paths[@]+"${_scv_tc_paths[@]}"} >/dev/null 2>&1) || true
+  # 0.118.0+ 단계 신호 먼저: 대시보드가 켜졌고 진행 중 계획이 있는데 이번 턴에 단계 신호가 없으면 scv 밖 파일의 첫 쓰기를 한 번 막는다.
+  if [[ "$_scv_tc_kind" == write && -n "$_scv_tc_p1" ]]; then
+    _scv_tc_why="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" write-gate --session "$SESSION" --transcript "$(field '.transcript_path')" "$_scv_tc_p1" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
+  fi
 fi
 # ---------- /turn plan check ---------------------------------------------------
 # A shell command that runs an SCV action's entry script (help.sh, work.sh, promote-helper.sh, ...)
@@ -303,19 +322,6 @@ is_exempt() {
   return 1
 }
 
-deny() {
-  # Collapse to one line, strip every remaining control character, then escape
-  # backslash and quote. Building the JSON by hand keeps this dependency-free —
-  # but the reason is NOT a fixed string: it embeds the payload's own path and
-  # environment-derived values, and a raw control character in either would
-  # make this output unparseable, which the host treats as no decision at all.
-  # An attacker who can name a file can name it with a control character, so
-  # the stripping is load-bearing, not cosmetic.
-  local msg
-  msg="$(printf '%s' "$1" | tr '\n' ' ' | LC_ALL=C tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$msg"
-  exit 0
-}
 
 PLAN_FILES='PLAN.md TESTS.md WRAPUP.md FEATURE_ARCHITECTURE.md'
 

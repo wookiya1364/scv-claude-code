@@ -45,6 +45,7 @@ core/tests/test-help-shape.sh	1
 core/tests/test-help-workspace.sh	3
 core/tests/test-hook-dedupe.sh	25
 core/tests/test-hooks-subfolder.sh	10
+core/tests/test-step-first.sh	12
 core/tests/test-instruction-conflicts.sh	0
 core/tests/test-instruction-diet.sh	9
 core/tests/test-journal.sh	14

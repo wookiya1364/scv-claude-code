@@ -9,6 +9,7 @@
 #   turn-check.sh end     --dir <턴 폴더> [--transcript <대화 기록 파일>]   → TURN_PLAN: pass|block|pass-unrecorded|off · TURN_PLAN_REASON: …
 #   turn-check.sh choice  --question <질문> --answer <답>
 #   turn-check.sh step    --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 단계 보고 도구면 표시)
+#   turn-check.sh write-gate --dir <턴 폴더> [--transcript <대화 기록>] <경로>   (쓰기 도구 앞: 단계 신호 전의 첫 쓰기면 거절할 이유 한 줄)
 #   turn-check.sh ask     --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 선택 도구면 — 일하는 중의 질문이면 거절할 이유 한 줄, 아니면 빈 값)
 #   turn-check.sh info                               → TURN_ID: … · TURN_REQ: … (plan-link 이 읽음)
 #   turn-check.sh close   --dir <턴 폴더> --kind startup|resume|clear|compact   (세션 시작 훅: 새로 열기 · 다시 열기면 앞 턴을 끝난 것으로 표시)
@@ -249,6 +250,28 @@ step_needed() {
   scv_tc_step_on "$(head -c 262144 "$f" 2>/dev/null)" "${SCV_STEP_TOOL_ON_MARK:-}"
 }
 
+# @effect detour_missing
+# 이유: 계획 파일들을 읽어, 이번 턴에 새로 생긴 계획(턴 시작 때의 계획 크기 목록에 없음)이 다른 열린 계획의 이름을 적었는데
+# 멈춤 기록이 없으면 "새 계획 열린 계획"을 낸다 — 판정은 순수 함수 scv_tc_detour_named
+detour_missing() {
+  local f d t open named before
+  before="$(cut -f1 "$S/plan-sizes" 2>/dev/null)"
+  [[ -f "$S/plan-sizes" ]] || return 0
+  open="$(for f in "$PROMOTE"/*/PLAN.md; do
+    [[ -f "$f" ]] || continue
+    case "$(scv_plan_fm_get "$(cat "$f")" status)" in in_progress|testing|planned|paused) basename "$(dirname "$f")" ;; esac
+  done)"
+  for f in "$PROMOTE"/*/PLAN.md; do
+    [[ -f "$f" ]] || continue
+    d="$(basename "$(dirname "$f")")"
+    printf '%s\n' "$before" | grep -qxF -- "$d" && continue
+    t="$(head -c 262144 "$f" 2>/dev/null)"
+    named="$(scv_tc_detour_named "$d" "$t" "$open")"
+    [[ -n "$named" ]] && { printf '%s %s' "$d" "$named"; return 0; }
+  done
+  return 0
+}
+
 # @effect orphan_return
 # 이유: 계획 파일들을 읽어, 보류시킨 계획(paused_by)이 이미 보관됐는데 아직 보류인 계획이 있으면 그 보관된 계획 이름을 낸다
 orphan_return() {
@@ -412,7 +435,7 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/ask-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/ask-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
     [[ -s "$S/id" ]] || printf '%08x' "$$" > "$S/id"
@@ -464,6 +487,30 @@ case "$CMD" in
     C="$(head -c 65536 2>/dev/null || true)"
     R="$(scv_tc_receipt "$C")"
     [[ -n "$R" ]] && printf '%s\n' "$R" >> "$S/receipts"
+    exit 0
+    ;;
+
+  write-gate)
+    # 쓰기 도구 앞(0.118.0+): 대시보드가 켜졌고 진행 중 계획이 있는데 이번 턴에 단계 신호가 아직 없으면, scv 밖 파일의 첫 쓰기에
+    # 거절할 이유 한 줄을 낸다(한 턴에 한 번). 판정은 순수 함수 scv_tc_write_gate, 여기는 읽기와 표시 하나.
+    enabled || exit 0
+    state_dir "$DIR" || exit 0
+    [[ -f "$S/id" ]] || exit 0
+    WREL="${PATHS[0]:-}"; [[ -n "$WREL" ]] || exit 0
+    # 프로젝트 경로는 두 꼴로 견준다: 실제 경로(pwd -P)와 셸이 아는 경로 — 임시 폴더처럼 연결을 거친 경로가 있다.
+    case "$WREL" in "$PROJECT"/*) WREL="${WREL#"$PROJECT"/}" ;; "$PWD"/*) WREL="${WREL#"$PWD"/}" ;; /*) exit 0 ;; esac
+    WACT="$(active_plans)"; WNPL=0; [[ -n "$WACT" ]] && WNPL="$(printf '%s\n' "$WACT" | wc -l | tr -d ' ')"
+    WNEED=no; (( WNPL > 0 )) && WNEED="$(step_needed)"
+    [[ "$WNEED" == yes ]] || exit 0
+    WSTEP="$(grep -c . "$S/steps" 2>/dev/null || true)"; WSTEP="${WSTEP:-0}"
+    if [[ "$WSTEP" == 0 && -n "$TRANSCRIPT" && -f "$TRANSCRIPT" ]]; then
+      WSTEP="$(scv_tc_step_calls "$(step_call_lines "$TRANSCRIPT" "$SCV_STEP_TOOL")" "$SCV_STEP_TOOL" "$(turn_started_at)")"
+    fi
+    WDEN=0; [[ -e "$S/write-denied" ]] && WDEN=1
+    if [[ "$(scv_tc_write_gate "$WNEED" "$WNPL" "${WSTEP:-0}" "$WDEN" "$WREL")" == deny ]]; then
+      : > "$S/write-denied" 2>/dev/null || true
+      printf '[SCV 단계 먼저] 진행 중 계획이 있는데 이번 턴에 단계 신호가 아직 없다 — 파일을 고치기 전에 지금 하는 계획의 단계를 %s 로 알려라(state doing). 그래야 SCV 창이 지금 하는 계획을 바로 보인다. 계획 밖의 일이면 먼저 계획에 적어라(plan-link.sh). 이 거절은 이번 턴에 한 번뿐이다.\n' "$SCV_STEP_TOOL"
+    fi
     exit 0
     ;;
 
@@ -589,6 +636,12 @@ case "$CMD" in
     fi
     ORPH="$(orphan_return)"
     V="$(scv_tc_judge "$NCH" "$NRC" "$NST" "$NRQ" "$EX" "$NPL" "$BL" "$NEED" "$NSTEP" "$ORPH")"
+    # 0.118.0+ 나온 계획: 이번 턴에 새로 만든 계획이 다른 열린 계획의 이름을 적었는데 멈춤 기록이 없으면 막는다(2번 막히면 통과).
+    DETOUR=""
+    if [[ "$V" == pass ]] && (( ${BL:-0} < 2 )); then
+      DETOUR="$(detour_missing)"
+      [[ -n "$DETOUR" ]] && V="block detour"
+    fi
     # 0.107.0+ 작은 일(계획 20261129-wookiya1364-one-shot-loop) — 한 줄 기록으로 끝내는 예외는 크기 한도 안에서만 받는다. 넘으면 막고
     # 계획을 만들게 한다(2번 막힌 뒤에는 다른 막힘과 같이 '기록 없음'으로 통과). 한도: 설정 SCV_SMALL_FILES(3) · SCV_SMALL_LINES(40).
     SMALLOVER=""
@@ -645,7 +698,7 @@ case "$CMD" in
         printf '%s' "$((BL + 1))" > "$S/blocks"
         echo "TURN_PLAN: block"
         slug="$(printf '%s\n' "$ACT" | head -n 1)"
-        case "$V" in "block step") slug="$SCV_STEP_TOOL" ;; "block return") slug="$ORPH" ;; "block small") slug="$SMALLOVER" ;; esac
+        case "$V" in "block detour") slug="$DETOUR" ;; "block step") slug="$SCV_STEP_TOOL" ;; "block return") slug="$ORPH" ;; "block small") slug="$SMALLOVER" ;; esac
         msg="$(scv_tc_block_msg "${V#block }" "$slug" "$NCH" "$SCRIPT_DIR/plan-link.sh")"
         printf 'TURN_PLAN_REASON: %s\n' "${msg//$'\n'/ / }"
         printf 'TURN_PLAN_FILES: %s\n' "$(printf '%s' "$CHANGED" | head -n 5 | tr '\n' ' ')"
