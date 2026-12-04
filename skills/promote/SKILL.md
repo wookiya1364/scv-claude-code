@@ -344,6 +344,13 @@ outline and costly once paragraphs exist (`contracts/writing.md`).
 
 ### Step 5 — Write scaffolds (only after the Step 4.5 approval per folder)
 
+**A plan that comes out of another plan (0.118.0+).** When this promote starts while another plan of this project is
+being worked on — or the user says the new plan comes out of one ("X 하다가 나온 것", "끝나면 돌아가") — record it right
+after the files are written: `bash ${CLAUDE_PLUGIN_ROOT}/scripts/plan-link.sh pause <that plan> --by <new folder> --resume-at <N>
+--why "<one line>"` (`<N>` is the step that plan resumes from; `/scv:work` Step 6b has the rest). A sentence in the new
+plan's body is not enough: the SCV pane reads the pause record (`paused_by` · `return_to`), and the turn-end check refuses
+a turn whose new plan names an open plan without one. When the two are unrelated, say so in one line instead.
+
 For each approved folder, create the directory and write **three files** — PLAN.md, TESTS.md, and the wrap-up report WRAPUP.md (below, after TESTS.md):
 
 **`scv/promote/<folder>/PLAN.md`**:

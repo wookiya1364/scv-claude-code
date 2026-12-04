@@ -580,11 +580,13 @@ scv_tc_judge() {
 # 예: "small" "파일 5개 · 12줄, 한도 파일 3개 · 40줄" 5 "/p/plan-link.sh" → $'[SCV 작은 일] 작은 일로 적었는데 한도를 넘었다(바뀐 것: 파일 5개 · 12줄, 한도 파일 3개 · 40줄) — 작은 일이 아니다. 계획을 만들어라(promote), 진행 중 계획의 일이면: bash /p/plan-link.sh progress 계획이름 --step 번호 --state doing --note "한 일"'
 # 예: "step" "tool_x" 2 "/p/plan-link.sh" → "[SCV 단계 보고] 대시보드가 켜져 있다 — 이번 턴에 한 단계를 tool_x 로 알려라(시작 · 끝 · 막힘)."
 # 예: "return" "b" 2 "/p/plan-link.sh" → "[SCV 되돌아가기] 계획 b 가 끝났는데 그것 때문에 보류한 계획이 아직 보류다 — bash /p/plan-link.sh resume b"
+# 예: "detour" "b a" 1 "/p/plan-link.sh" → "[SCV 나온 계획] 이번 턴에 만든 계획 b 가 열린 계획 a 를 적었는데 멈춤 기록이 없다 — a 를 하다가 나온 일이면: bash /p/plan-link.sh pause a --by b --resume-at 돌아갈단계번호 --why \"한 줄\" (창이 \"끝나면 돌아감\"을 그린다). 따로인 일이면 그렇다고 한 줄 적고 턴을 끝내라."
 scv_tc_block_msg() {
   local kind="${1:-}" slug="${2:-}" n="${3:-0}" pl="${4:-plan-link.sh}"
   case "$kind" in
     in-plan) printf '[SCV 계획 기록] 이번 턴에 파일 %s개가 바뀌었는데 계획 기록이 없다 — 계획 안 일이면: bash %s progress %s --step 번호 --state doing --note "한 일" (단계가 끝났을 때만 --state done)\n계획 밖 일이면: bash %s append %s --after 번호 --step "단계" --why "이유"' "$n" "$pl" "$slug" "$pl" "$slug" ;;
     step) printf '[SCV 단계 보고] 대시보드가 켜져 있다 — 이번 턴에 한 단계를 %s 로 알려라(시작 · 끝 · 막힘).' "$slug" ;;
+    detour) printf '[SCV 나온 계획] 이번 턴에 만든 계획 %s 가 열린 계획 %s 를 적었는데 멈춤 기록이 없다 — %s 를 하다가 나온 일이면: bash %s pause %s --by %s --resume-at 돌아갈단계번호 --why "한 줄" (창이 "끝나면 돌아감"을 그린다). 따로인 일이면 그렇다고 한 줄 적고 턴을 끝내라.' "${slug%% *}" "${slug#* }" "${slug#* }" "$pl" "${slug#* }" "${slug%% *}" ;;
     return) printf '[SCV 되돌아가기] 계획 %s 가 끝났는데 그것 때문에 보류한 계획이 아직 보류다 — bash %s resume %s' "$slug" "$pl" "$slug" ;;
     small) printf '[SCV 작은 일] 작은 일로 적었는데 한도를 넘었다(바뀐 것: %s) — 작은 일이 아니다. 계획을 만들어라(promote), 진행 중 계획의 일이면: bash %s progress 계획이름 --step 번호 --state doing --note "한 일"' "$slug" "$pl" ;;
     *) printf '[SCV 계획 기록] 이번 턴에 파일 %s개가 바뀌었는데 진행 중 계획이 없다 — 작은 일(파일 몇 개 · 몇십 줄)이면 한 줄 기록: bash %s exempt --kind small --why "한 일". 그보다 크면 계획을 만들어라(promote). 릴리스 · 동기화: bash %s exempt --kind release --why "이유"' "$n" "$pl" "$pl" ;;
@@ -630,4 +632,52 @@ scv_tc_new_lines() {
     printf '%s' "${out%$'\n'}"; return 0
   fi
   printf '%s\n\036\n%s\n' "${1:-}" "$2" | LC_ALL=C awk "$_SCV_TC_AWK_NEWL" | awk "$_SCV_TC_AWK_JOIN"
+}
+
+# @pure
+# 역할: 쓰기 도구 앞 판정 — 대시보드가 켜졌고 진행 중 계획이 있는데 이번 턴에 단계 신호가 아직 없으면, scv 밖 파일을 쓰는 첫 호출을 한 번 막는다
+# 종류: 판정/gate
+# 예: yes 1 0 0 "src/a.ts" → "deny"
+# 예: yes 1 1 0 "src/a.ts" → "allow"
+# 예: yes 1 0 1 "src/a.ts" → "allow"
+# 예: no 1 0 0 "src/a.ts" → "allow"
+# 예: yes 0 0 0 "src/a.ts" → "allow"
+# 예: yes 1 0 0 "scv/promote/x/PLAN.md" → "allow"
+# 예: yes 1 0 0 "/tmp/x" → "allow"
+# 예: yes 1 0 0 "" → "allow"
+# <단계 보고 필요 yes|no> <진행 중 계획 수> <이번 턴 단계 신호 수> <이번 턴에 이미 막음 0|1> <프로젝트 기준 경로> → deny | allow.
+# 턴 끝까지 신호를 미루면 그동안 SCV 창이 앞 계획을 "지금 하는 계획"으로 보인다(2026-12-04, 17분) — 일을 시작할 때 막는다.
+# 한 턴에 한 번만 막는다: 계획 밖의 작은 일이나 신호를 보낼 수 없는 경우에 끝없이 막지 않게.
+scv_tc_write_gate() {
+  local need="${1:-no}" plans="${2:-0}" steps="${3:-0}" denied="${4:-0}" rel="${5:-}"
+  case "$plans$steps" in *[!0-9]*) printf 'allow'; return 0 ;; esac
+  if [[ "$need" == yes && "$denied" != 1 && -n "$rel" && "$rel" != /* && "$rel" != scv/* ]] && (( plans > 0 && steps == 0 )); then
+    printf 'deny'
+  else
+    printf 'allow'
+  fi
+}
+
+# @pure
+# 역할: 이번 턴에 새로 만든 계획이 본문에 다른 열린 계획의 이름을 적었고 멈춤 기록이 없으면, 그 열린 계획의 이름을 낸다
+# 종류: 판정
+# 예: "b-new" $'---\ntitle: B\n---\n결제 계획(a-pay) 도중 나왔다' $'a-pay\nb-new' → "a-pay"
+# 예: "b-new" $'---\nreturn_to: a-pay\n---\n결제 계획(a-pay) 도중 나왔다' "a-pay" → ""
+# 예: "b-new" $'---\nsplit_with: a-pay\n---\na-pay' "a-pay" → ""
+# 예: "b-new" "본문만" "a-pay" → ""
+# 예: "b-new" "b-new 자신" "b-new" → ""
+# 예: "b-new" "a-pay" "" → ""
+# <새 계획 이름> <새 계획 글> <열린 계획 이름들(줄마다 하나)> → 적힌 열린 계획 이름 하나, 없으면 빈 글.
+# 다른 계획을 하다가 나온 일은 멈춤 기록(return_to · paused_by)이 있어야 SCV 창이 그 관계를 그린다 — 본문의 글만으로는 그리지 못한다.
+scv_tc_detour_named() {
+  local self="${1:-}" text="${2:-}" open="${3:-}" line s
+  while IFS= read -r line; do
+    case "$line" in
+      return_to:*|split_with:*|joined_with:*) [[ "${line#*:}" == *[![:space:]]* ]] && return 0 ;;
+    esac
+  done <<< "$text"
+  while IFS= read -r s; do
+    [[ -n "$s" && "$s" != "$self" && "$text" == *"$s"* ]] && { printf '%s' "$s"; return 0; }
+  done <<< "$open"
+  return 0
 }
