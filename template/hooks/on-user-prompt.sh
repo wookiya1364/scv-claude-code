@@ -21,7 +21,17 @@
 set -u
 
 # Un-hydrated / non-SCV project → nothing to journal.
-[[ -d scv ]] || exit 0
+# >>> scv-project-root — keep these lines the same in every hook (tests/test-hooks-subfolder.sh checks it)
+# The session's working directory may sit in a subfolder of the project (a `cd` that stayed there). Testing
+# `-d scv` against it alone silently switched this hook off: no turn record, no per-turn rules. Walk up to the
+# nearest folder that holds scv/ and run from it; stop at a repository's top (.git) or at /. None → exit 0.
+_scv_root="$PWD"
+while [[ ! -d "$_scv_root/scv" ]]; do
+  [[ -n "$_scv_root" && "$_scv_root" != "/" && ! -e "$_scv_root/.git" ]] || exit 0
+  _scv_root="${_scv_root%/*}"
+done
+cd "${_scv_root:-/}" 2>/dev/null || exit 0
+# <<< scv-project-root
 
 # Plain-language reminder (v0.31.0+). This hook's stdout is the one channel that
 # reaches the model on EVERY turn, commands or not — both hosts add it to the
