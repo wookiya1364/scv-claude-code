@@ -23,7 +23,17 @@
 # nothing written and nothing printed.
 set -u
 
-[[ -d scv ]] || exit 0
+# >>> scv-project-root — keep these lines the same in every hook (tests/test-hooks-subfolder.sh checks it)
+# The session's working directory may sit in a subfolder of the project (a `cd` that stayed there). Testing
+# `-d scv` against it alone silently switched this hook off: no turn record, no per-turn rules. Walk up to the
+# nearest folder that holds scv/ and run from it; stop at a repository's top (.git) or at /. None → exit 0.
+_scv_root="$PWD"
+while [[ ! -d "$_scv_root/scv" ]]; do
+  [[ -n "$_scv_root" && "$_scv_root" != "/" && ! -e "$_scv_root/.git" ]] || exit 0
+  _scv_root="${_scv_root%/*}"
+done
+cd "${_scv_root:-/}" 2>/dev/null || exit 0
+# <<< scv-project-root
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 _scv_mp="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}/scripts/model-prompting.sh"
 [[ -f "$_scv_mp" ]] || exit 0
