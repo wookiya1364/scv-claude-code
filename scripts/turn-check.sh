@@ -10,6 +10,7 @@
 #   turn-check.sh choice  --question <질문> --answer <답>
 #   turn-check.sh step    --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 단계 보고 도구면 표시)
 #   turn-check.sh write-gate --dir <턴 폴더> [--transcript <대화 기록>] <경로>   (쓰기 도구 앞: 단계 신호 전의 첫 쓰기면 거절할 이유 한 줄)
+#   turn-check.sh shell-gate --dir <턴 폴더>   (표준 입력: 셸 명령 — 코드 파일을 셸로 고치면 거절할 이유 한 줄, 같은 명령의 두 번째는 지나감)
 #   turn-check.sh ask     --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 선택 도구면 — 일하는 중의 질문이면 거절할 이유 한 줄, 아니면 빈 값)
 #   turn-check.sh info                               → TURN_ID: … · TURN_REQ: … (plan-link 이 읽음)
 #   turn-check.sh close   --dir <턴 폴더> --kind startup|resume|clear|compact   (세션 시작 훅: 새로 열기 · 다시 열기면 앞 턴을 끝난 것으로 표시)
@@ -435,7 +436,7 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/ask-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ask-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
     [[ -s "$S/id" ]] || printf '%08x' "$$" > "$S/id"
@@ -487,6 +488,24 @@ case "$CMD" in
     C="$(head -c 65536 2>/dev/null || true)"
     R="$(scv_tc_receipt "$C")"
     [[ -n "$R" ]] && printf '%s\n' "$R" >> "$S/receipts"
+    exit 0
+    ;;
+
+  shell-gate)
+    # 셸 명령 앞(0.119.0+): 프로젝트의 코드 파일을 셸로 고치려 하면 "쓰기 도구로 고쳐라"는 이유 한 줄을 낸다. 같은 명령을 다시 보내면
+    # 지나간다(생성 스크립트처럼 셸이어야 하는 일). 판정은 순수 함수 scv_tc_shell_write_target, 여기는 읽기와 표시 하나.
+    enabled || exit 0
+    state_dir "$DIR" || exit 0
+    [[ -f "$S/id" ]] || exit 0
+    SCMD="$(head -c 65536 2>/dev/null || true)"
+    [[ -n "$SCMD" ]] || exit 0
+    STGT="$(scv_tc_shell_write_target "$SCMD" "$PROJECT")"
+    [[ -z "$STGT" && "$PWD" != "$PROJECT" ]] && STGT="$(scv_tc_shell_write_target "$SCMD" "$PWD")"
+    [[ -n "$STGT" ]] || exit 0
+    SKEY="$(printf '%s' "$SCMD" | cksum | tr -cd '0-9 ' | tr ' ' '-')"
+    grep -qxF -- "$SKEY" "$S/shell-denied" 2>/dev/null && exit 0
+    printf '%s\n' "$SKEY" >> "$S/shell-denied" 2>/dev/null || true
+    printf '[SCV 쓰기 도구로] 셸 명령으로 코드 파일 %s 을(를) 고치려 한다 — 쓰기 도구(Edit · Write)로 고쳐라. 바뀐 줄이 화면에 보이고, SCV 검사가 고칠 파일을 미리 안다. 생성 스크립트처럼 셸이어야 하는 일이면 같은 명령을 그대로 한 번 더 보내라(두 번째는 지나간다).\n' "$STGT"
     exit 0
     ;;
 

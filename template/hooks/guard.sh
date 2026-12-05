@@ -252,6 +252,11 @@ if [[ -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]] \
   _scv_tc_p1=""; [[ ${#_scv_tc_paths[@]} -gt 0 ]] && _scv_tc_p1="${_scv_tc_paths[0]}"
   _scv_tc_kind="$(scv_tc_tool_kind "$_scv_tc_cmd" "$_scv_tc_p1" "$_scv_tc_body")"
   (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" touch --session "$SESSION" --kind "$_scv_tc_kind" ${_scv_tc_paths[@]+"${_scv_tc_paths[@]}"} >/dev/null 2>&1) || true
+  # 0.119.0+ 코드 파일은 쓰기 도구로: 셸 명령이 프로젝트의 코드 파일을 고치려 하면 막는다(같은 명령의 두 번째는 지나감).
+  if [[ "$_scv_tc_kind" == shell && -n "$_scv_tc_cmd" ]]; then
+    _scv_tc_why="$( (cd "$PROJECT_ROOT" && printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" shell-gate --session "$SESSION" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
+  fi
   # 0.118.0+ 단계 신호 먼저: 대시보드가 켜졌고 진행 중 계획이 있는데 이번 턴에 단계 신호가 없으면 scv 밖 파일의 첫 쓰기를 한 번 막는다.
   if [[ "$_scv_tc_kind" == write && -n "$_scv_tc_p1" ]]; then
     _scv_tc_why="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" write-gate --session "$SESSION" --transcript "$(field '.transcript_path')" "$_scv_tc_p1" 2>/dev/null | head -c 2048) || true)"

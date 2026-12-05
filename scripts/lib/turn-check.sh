@@ -681,3 +681,58 @@ scv_tc_detour_named() {
   done <<< "$open"
   return 0
 }
+
+# @pure
+# 역할: 경로를 프로젝트 기준 경로로 바꾼다 — 프로젝트 밖 · scv 안 · node_modules 면 빈 글
+# 종류: 다듬기
+# 예: "./src/a.ts" "/p" → "src/a.ts"
+# 예: "/p/src/a.ts" "/p" → "src/a.ts"
+# 예: "/tmp/a.ts" "/p" → ""
+# 예: "../o/a.ts" "/p" → ""
+# 예: "scv/x.json" "/p" → ""
+# 예: "web/node_modules/m/i.js" "/p" → ""
+# <경로> <프로젝트 경로> → 프로젝트 기준 경로 | 빈 글
+scv_tc_project_rel() {
+  local p="${1#./}" proj="${2:-}"
+  [[ -n "$proj" && "$p" == "$proj"/* ]] && p="${p#"$proj"/}"
+  case "$p" in /*|../*|~*|scv/*|node_modules/*|*/node_modules/*) return 0 ;; esac
+  printf '%s' "$p"
+}
+
+# @pure
+# 역할: 셸 명령이 고치려는 프로젝트의 코드 파일 하나를 낸다 — 그런 파일이 없으면 빈 글. 코드 파일은 쓰기 도구로 고친다
+# 종류: 판정/turn
+# 예: "sed -i '' 's/a/b/' src/a.ts" "/p" → "src/a.ts"
+# 예: "echo 1 > src/out.json" "/p" → "src/out.json"
+# 예: "sed -i '' 's/a/b/' /p/src/a.ts" "/p" → "src/a.ts"
+# 예: "cat src/a.ts" "/p" → ""
+# 예: "echo x > /tmp/a.ts" "/p" → ""
+# 예: "sed -i '' 's/a/b/' scv/x/PLAN.md" "/p" → ""
+# 예: "sed -n '1,5p' src/a.ts" "/p" → ""
+# <셸 명령 글> <프로젝트 경로> → 프로젝트 기준 경로 | 빈 글.
+# 셸로 고친 줄은 앱 화면에 보이지 않고, 도구 앞 검사는 무엇을 고칠지 미리 알지 못한다(2026-12-05 실제 세션: 셸 36번 · 쓰기 도구 3번).
+# 쓰기로 보는 것: sed -i · perl -i 의 대상, 리다이렉트(> · >>) · tee 의 대상, 파일을 쓰는 파이썬 · node 줄(.write( · write_text( · writeFile)에 적힌 경로.
+# 막지 않는 것: 프로젝트 밖(절대 경로 · ../), scv 안, node_modules, 코드가 아닌 파일. 글만 보고 가린다 — 드문 꼴은 놓칠 수 있다.
+scv_tc_shell_write_target() {
+  local cmd="${1:-}" proj="${2:-}" ext='\.(tsx|ts|jsx|js|mjs|cjs|rs|py|go|java|kt|swift|scss|css|html|vue|svelte|sh|json|yaml|yml|toml|cpp|c|h|rb)'
+  local rest cand marker=0 got gt=$'\x3e' lt=$'\x3c'
+  local re_redir="(${gt}${gt}?|tee([[:space:]]+-a)?)[[:space:]]*['\"]?([^[:space:]'\";&|${lt}${gt}()]+${ext})(['\"]|[[:space:];&|)]|$)"
+  local re_inplace="(^|[[:space:];&|(])(sed|perl)[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*)([[:space:]]|$)"
+  local re_path="([A-Za-z0-9_./@+-]+${ext})(['\"]|[[:space:];&|),]|$)"
+  rest="$cmd"
+  while [[ "$rest" =~ $re_redir ]]; do
+    cand="${BASH_REMATCH[3]}"
+    got="$(scv_tc_project_rel "$cand" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+  done
+  [[ "$cmd" =~ $re_inplace ]] && marker=1
+  case "$cmd" in *'.write('*|*'write_text('*|*'writeFileSync('*|*'writeFile('*|*'write_bytes('*) marker=1 ;; esac
+  (( marker )) || return 0
+  rest="$cmd"
+  while [[ "$rest" =~ $re_path ]]; do
+    cand="${BASH_REMATCH[1]}"
+    got="$(scv_tc_project_rel "$cand" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+    rest="${rest#*"${BASH_REMATCH[1]}"}"
+  done
+  return 0
+}
