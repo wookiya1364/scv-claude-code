@@ -160,6 +160,34 @@ scv_tc_mine_only() {
   printf '%s\n\036\n%s\n' "$2" "$1" | LC_ALL=C awk "$_SCV_TC_AWK_MINE" | awk "$_SCV_TC_AWK_JOIN"
 }
 
+# 내 파일 줄들 앞에 세 목록이 \036 한 글자 줄로 갈려 온다: 내가 쓰기 도구로 쓴 파일 · 남이 쓰기 도구로 쓴 파일 · 남의 집 파일.
+_SCV_TC_AWK_FOREIGN='$0 == "\036" && part < 3 { part++; next }
+    $0 == "" { next }
+    part == 0 { w[$0] = 1; next }
+    part == 1 { tw[$0] = 1; next }
+    part == 2 { th[$0] = 1; next }
+    ($0 in w) { print; next }
+    ($0 in tw) { next }
+    ($0 in th) && (proj == "" || index($0, proj "/") != 1) { next }
+    { print }'
+
+# @deterministic
+# 역할: 내 파일 목록에서 다른 세션의 파일을 뺀다 — 내가 쓰기 도구로 쓴 파일은 언제나 남기고, 남이 쓰기 도구로 쓴 파일과 남의 프로젝트 안에서 남이 제 것으로 적은 파일(내 프로젝트 밖)을 뺀다
+# 종류: 고르기
+# 예: $'/p/a\n/p/b' "/p/a" "/p/a" "" "/p" → $'/p/a\n/p/b'
+# 예: $'/p/a\n/p/b' "" "/p/b" "" "/p" → "/p/a"
+# 예: $'/q/x.ts\n/p/y.ts' "" "" $'/q/x.ts\n/p/y.ts' "/p" → "/p/y.ts"
+# 예: $'/q/x.ts\n/q/z.ts' "" "" "/q/x.ts" "/p" → "/q/z.ts"
+# 예: "/p/a" "" "" "" "/p" → "/p/a"
+# 예: "" "" "/p/a" "" "/p" → ""
+# <내 파일들> <내가 쓰기 도구로 쓴 파일들> <남이 쓰기 도구로 쓴 파일들> <남의 집 파일들> <내 프로젝트 경로> → 남은 내 파일들(순서 그대로, 한 줄에 하나).
+# 셸 명령 앞뒤 모습의 차이로 잡은 파일에는 그 사이 같은 저장소에서 다른 세션이 고친 파일이 섞인다(2026-12-06 실제 세션: 읽기만 한 턴이
+# 파일 9개로 막힘). 남의 집 파일은 그 세션도 같은 방식으로 잡은 것이라 내 프로젝트 안의 파일이면 빼지 않는다 — 내 변경일 수 있다.
+scv_tc_foreign_drop() {
+  [[ -n "${1:-}" ]] || return 0
+  printf '%s\n\036\n%s\n\036\n%s\n\036\n%s\n' "${2:-}" "${3:-}" "${4:-}" "$1" | LC_ALL=C awk -v proj="${5:-}" "$_SCV_TC_AWK_FOREIGN" | awk "$_SCV_TC_AWK_JOIN"
+}
+
 # @pure
 # 역할: 계획 글에서 새로 생긴 줄들 중 구조 줄(이력 머리: 추가 · 보류 · 연결 · 재개 · 다시 하기 · 진행 · 예외)의 수를 센다
 # 종류: 세기
@@ -847,7 +875,9 @@ scv_tc_shell_code_target() {
 # 예: "cat src/a.ts; sed -i '' 's/a/b/' notes.txt" "/p" → ""
 # 예: 'P=/tmp/w; echo 1 > "$P/out.json"' "/p" → ""
 # 예: 'bash tools/teeth/build.sh | bash tools/teeth/up.sh' "/p" → ""
-# <셸 명령 글> <프로젝트 경로> → 프로젝트 기준 경로 | 빈 글.
+# 예: "echo 1 > a.json; sed -i '' 's/a/b/' src/b.ts; echo 2 > a.json" "/p" all → $'a.json\nsrc/b.ts'
+# <셸 명령 글> <프로젝트 경로> [all] → 프로젝트 기준 경로 | 빈 글. 셋째 값을 주면 쓰는 코드 파일을 모두 낸다(한 줄에 하나, 겹침 없이).
+# 폴더를 옮긴 뒤 쓰는 파일을 지나가게 할 때는 모두를 본다 — 첫 파일만 보면 같은 명령의 다른 파일(프로젝트의 코드)을 놓친다.
 # 셸로 고친 줄은 앱 화면에 보이지 않고, 도구 앞 검사는 무엇을 고칠지 미리 알지 못한다(2026-12-05 실제 세션: 셸 36번 · 쓰기 도구 3번).
 # 쓰는 자리만 본다: 내보내기(> · >>)와 tee(낱말일 때)의 대상, sed -i · perl -i 가 있는 단순 명령 한 토막 안의 파일,
 # 파일을 쓰는 파이썬 · node 줄(.write( · write_text( · writeFile)이 있는 명령에서 따옴표째 적힌 코드 파일 이름.
@@ -856,8 +886,8 @@ scv_tc_shell_code_target() {
 # 막지 않는 것: 프로젝트 밖(절대 경로 · ../), scv 안, node_modules, 코드가 아닌 파일, 풀리지 않는 변수로 시작하는 경로.
 # 글만 보고 가린다 — 드문 꼴은 놓칠 수 있다.
 scv_tc_shell_write_target() {
-  local cmd="${1:-}" proj="${2:-}" ext='\.(tsx|ts|jsx|js|mjs|cjs|rs|py|go|java|kt|swift|scss|css|html|vue|svelte|sh|json|yaml|yml|toml|cpp|c|h|rb)'
-  local rest cand whole got seg gt=$'\x3e' lt=$'\x3c'
+  local cmd="${1:-}" proj="${2:-}" all="${3:-}" ext='\.(tsx|ts|jsx|js|mjs|cjs|rs|py|go|java|kt|swift|scss|css|html|vue|svelte|sh|json|yaml|yml|toml|cpp|c|h|rb)'
+  local rest cand whole got seg out="" nl=$'\n' gt=$'\x3e' lt=$'\x3c'
   local re_redir="(${gt}${gt}?|(^|[[:space:]|;&(])tee[[:space:]]+(-a[[:space:]]+)?)[[:space:]]*['\"]?([^[:space:]'\";&|${lt}${gt}()]+)(['\"]|[[:space:];&|)]|$)"
   local re_inplace="(^|[[:space:](])(sed|perl)[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*([[:space:]]|$)"
   local re_tok="(\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[A-Za-z0-9_./@+-]*|[A-Za-z0-9_./@+-]+${ext})(['\"]|[[:space:]),]|$)"
@@ -865,7 +895,11 @@ scv_tc_shell_write_target() {
   rest="$cmd"
   while [[ "$rest" =~ $re_redir ]]; do
     cand="${BASH_REMATCH[4]}"; whole="${BASH_REMATCH[0]}"
-    got="$(scv_tc_shell_code_target "$cand" "$cmd" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+    got="$(scv_tc_shell_code_target "$cand" "$cmd" "$proj")"
+    if [[ -n "$got" ]]; then
+      if [[ -z "$all" ]]; then printf '%s' "$got"; return 0; fi
+      [[ "${nl}${out}" == *"${nl}${got}${nl}"* ]] || out+="${got}${nl}"
+    fi
     rest="${rest#*"$whole"}"
   done
   if [[ "$cmd" =~ $re_inplace ]]; then
@@ -874,19 +908,210 @@ scv_tc_shell_write_target() {
       rest="$seg"
       while [[ "$rest" =~ $re_tok ]]; do
         cand="${BASH_REMATCH[1]}"
-        got="$(scv_tc_shell_code_target "$cand" "$cmd" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+        got="$(scv_tc_shell_code_target "$cand" "$cmd" "$proj")"
+        if [[ -n "$got" ]]; then
+          if [[ -z "$all" ]]; then printf '%s' "$got"; return 0; fi
+          [[ "${nl}${out}" == *"${nl}${got}${nl}"* ]] || out+="${got}${nl}"
+        fi
         rest="${rest#*"$cand"}"
       done
     done <<< "$(scv_tc_shell_segments "$cmd")"
   fi
-  case "$cmd" in *'.write('*|*'write_text('*|*'writeFileSync('*|*'writeFile('*|*'write_bytes('*) ;; *) return 0 ;; esac
+  case "$cmd" in *'.write('*|*'write_text('*|*'writeFileSync('*|*'writeFile('*|*'write_bytes('*) ;; *) printf '%s' "${out%"$nl"}"; return 0 ;; esac
   rest="$cmd"
   while [[ "$rest" =~ $re_lit ]]; do
     cand="${BASH_REMATCH[1]}"; whole="${BASH_REMATCH[0]}"
-    got="$(scv_tc_project_rel "$cand" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+    got="$(scv_tc_project_rel "$cand" "$proj")"
+    if [[ -n "$got" ]]; then
+      if [[ -z "$all" ]]; then printf '%s' "$got"; return 0; fi
+      [[ "${nl}${out}" == *"${nl}${got}${nl}"* ]] || out+="${got}${nl}"
+    fi
     rest="${rest#*"$whole"}"
   done
+  printf '%s' "${out%"$nl"}"
   return 0
+}
+
+# @pure
+# 역할: 글 안에서 파일 이름이 어떤 꼴로 적혔는지 가린다 — 그대로 적혔으면 bare, 따옴표 바로 안이면 quoted, 대입 값이면 assign, 프로젝트의 절대 경로나 변수 뒤면 unsure, 그런 곳이 없으면 빈 글. 여러 곳이면 unsure · assign · quoted · bare 순으로 앞의 것을 낸다
+# 종류: 판정/turn
+# 예: 'echo 1 > out.json' 'out.json' '/p' → "bare"
+# 예: 'echo 1 > ./out.json' 'out.json' '/p' → "bare"
+# 예: "open('out.json','w')" 'out.json' '/p' → "quoted"
+# 예: 'F=out.json; cat x' 'out.json' '/p' → "assign"
+# 예: 'F="out.json"; echo 1 > out.json' 'out.json' '/p' → "assign"
+# 예: 'echo 1 > /p/out.json' 'out.json' '/p' → "unsure"
+# 예: 'echo 1 > "$D/out.json"' 'out.json' '/p' → "unsure"
+# 예: 'cat /tmp/w/out.json' 'out.json' '/p' → ""
+# 예: 'cat sub/out.json' 'out.json' '/p' → ""
+# 예: 'cat out.jsonl' 'out.json' '/p' → ""
+# <글> <파일(프로젝트 기준 경로)> <프로젝트 경로> → bare | quoted | assign | unsure | 빈 글.
+# 다른 절대 경로(/tmp/w/out.json)나 더 긴 상대 경로(sub/out.json) 뒤에 적힌 것은 다른 파일이므로 세지 않는다.
+scv_tc_shell_path_use() {
+  local s="${1:-}" tgt="${2:-}" proj="${3:-}" pre tok d d2 out="" rank=0
+  local dl=$' \t\n\'"\x3c\x3e();&|=,`'
+  [[ -n "$tgt" ]] || return 0
+  while [[ "$s" == *"$tgt"* ]]; do
+    pre="${s%%"$tgt"*}"; s="${s#*"$tgt"}"
+    case "${s:0:1}" in ''|' '|$'\t'|$'\n'|\'|\"|$'\x3c'|$'\x3e'|'('|')'|';'|'&'|'|'|','|'`') ;; *) continue ;; esac
+    tok="${pre##*[$dl]}"; pre="${pre%"$tok"}"; tok="${tok#./}"
+    case "$tok" in
+      '')
+        d="${pre:${#pre}-1:1}"; d2=""; (( ${#pre} >= 2 )) && d2="${pre:${#pre}-2:1}"
+        [[ -n "$pre" ]] || d=""
+        if [[ "$d" == '=' ]] || { [[ "$d" == \" || "$d" == \' || "$d" == '(' ]] && [[ "$d2" == '=' ]]; }; then
+          (( rank < 3 )) && { rank=3; out=assign; }
+        elif [[ "$d" == \" || "$d" == \' ]]; then
+          (( rank < 2 )) && { rank=2; out=quoted; }
+        else
+          (( rank < 1 )) && { rank=1; out=bare; }
+        fi ;;
+      *'$'*|'~'*) printf unsure; return 0 ;;
+      /*) if [[ -n "$proj" && "$tok" == "$proj"/* ]]; then printf unsure; return 0; fi ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 스크립트 글(파이썬 · node 줄)이 파일 이름에 다른 폴더를 붙여 쓸 수 있는지 본다 — 폴더를 옮기거나(chdir) 경로를 잇거나(join) 바깥 값(환경 · 인자 · 변수)을 쓰거나 프로젝트 경로가 보이면 yes
+# 종류: 판정/turn
+# 예: "open('a.py','w').write('x')" "/p" → ""
+# 예: "open(os.path.join(d,'a.py'),'w').write('x')" "/p" → "yes"
+# 예: "os.chdir('/q'); open('a.py','w')" "/p" → "yes"
+# 예: "open('/p/src/a.py','w')" "/p" → "yes"
+# 예: 'open(f"$D/a.py","w")' "/p" → "yes"
+# <스크립트 글> <프로젝트 경로> → yes | 빈 글
+scv_tc_shell_script_risky() {
+  local s="${1:-}" proj="${2:-}"
+  case "$s" in *chdir*|*'join('*|*'resolve('*|*environ*|*argv*|*expanduser*|*__file__*|*__dirname*|*'cwd('*|*'$'*) printf yes; return 0 ;; esac
+  if [[ -n "$proj" && "$s" == *"$proj"* ]]; then printf yes; fi
+  return 0
+}
+
+# @pure
+# 역할: 셸 명령이 폴더를 옮긴 뒤(cd) 쓰는 파일이면 쓰는 자리에서의 폴더를 낸다 — 옮기지 않았으면 ".", 알 수 없으면 빈 글
+# 종류: 고르기/turn
+# 예: 'cd /tmp/w && echo 1 > out.json' 'out.json' '/p' → "/tmp/w"
+# 예: 'echo 1 > src/a.ts' 'src/a.ts' '/p' → "."
+# 예: 'cd build && echo 1 > gen.json' 'gen.json' '/p' → "./build"
+# 예: 'cd /tmp/w && cd sub && echo 1 > a.py' 'a.py' '/p' → "/tmp/w/sub"
+# 예: 'cd /tmp/w && echo 1 > /p/src/a.ts' 'src/a.ts' '/p' → ""
+# 예: 'cd "$D" && echo 1 > a.py' 'a.py' '/p' → ""
+# 예: '(cd /tmp/w && echo 1 > a.py)' 'a.py' '/p' → ""
+# 예: 'cd /tmp/w && echo 1 > a.py && cd /q && ls' 'a.py' '/p' → "/tmp/w"
+# 예: 'cd /tmp/w && echo 1 > a.py && cd /q && cat a.py' 'a.py' '/p' → ""
+# 예: 'F=a.py; cd /tmp/w; echo 1 > "$F"' 'a.py' '/p' → ""
+# <셸 명령 글> <쓰는 파일(프로젝트 기준 경로)> <프로젝트 경로> → 폴더 경로 | "." | 빈 글.
+# 실제 셸 명령 6973개의 측정(2026-12-07)에서 필요 없는 거절 가운데 30번이 "임시 폴더로 옮긴 뒤 그 안의 파일을 쓴" 명령이었다.
+# 모름(빈 글)이면 부르는 쪽이 지금처럼 막는다 — 틀리면 막는 쪽으로 기운다:
+#   - 따라가는 것은 명령의 맨 앞에 적힌 cd <글자 그대로의 경로> 뿐이다. 괄호 안 · then 뒤 · 따옴표 안의 cd, 변수 · ~ · - 로 옮긴 폴더, pushd · popd 는 모름.
+#   - 파일 이름이 적힌 자리마다 폴더가 같아야 한다. 다르면 모름.
+#   - 파일 이름을 변수에 담거나(대입 · for 목록 · 배열 · read · xargs) 그럴 수 있는 명령이면, 처음 적힌 자리 뒤에 폴더를 옮길 때 모름.
+#   - 파일이 프로젝트의 절대 경로나 변수 뒤에 적혔으면 모름. 스크립트(파이썬 · node) 안에 적혔는데 그 글이 다른 폴더를 붙일 수 있으면 모름(scv_tc_shell_script_risky).
+# 여기 문서(heredoc)의 몸통은 셸 글에서 빼고 본다 — 몸통의 파일 이름은 여기 문서가 시작된 자리에서 쓰는 것으로 본다.
+scv_tc_shell_cwd_at() {
+  local cmd="${1:-}" tgt="${2:-}" proj="${3:-}" nl=$'\n' tab=$'\t' mark=$'\x01' lt=$'\x3c'
+  local line t flat="" word="" dash="" hq="" body="" inbody=0 hit=0 bcd=0 seg cwd=. found="" arg use wcall=0 strict=0 moved=0 ended=0
+  local re_hd="(^|[^${lt}])${lt}${lt}(-?)[[:space:]]*(['\"\\\\]?)([A-Za-z_][A-Za-z0-9_]*)"
+  local re_cdw="(^|[[:space:];\"'!{]|[^\$]\\(|^\\()cd([[:space:]]|\$)"
+  local re_bcd='^[[:space:]]*cd([[:space:]]|$)'
+  [[ -n "$cmd" && -n "$tgt" ]] || return 0
+  case "$cmd" in *pushd*|*popd*) return 0 ;; esac
+  case "$cmd" in *'.write('*|*'write_text('*|*'writeFileSync('*|*'writeFile('*|*'write_bytes('*) wcall=1 ;; esac
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    ended=0
+    if (( inbody )); then
+      t="$line"; [[ -n "$dash" ]] && t="${t#"${t%%[!$tab]*}"}"
+      if [[ "$t" == "$word" ]]; then inbody=0; ended=1
+      else
+        body+="${line}${nl}"
+        if [[ "$line" == *"$tgt"* ]]; then
+          use="$(scv_tc_shell_path_use "$line" "$tgt" "$proj")"
+          [[ "$use" == unsure ]] && return 0
+          [[ -n "$use" ]] && hit=1
+        fi
+        [[ "$line" =~ $re_bcd ]] && bcd=1
+        continue
+      fi
+    fi
+    if (( ended )); then
+      # 몸통이 끝났다: 몸통에 파일 이름이 없으면 표시를 지우고, 있으면 몸통이 다른 폴더를 붙일 수 있는지 본다
+      if (( hit )); then
+        (( bcd )) && return 0
+        [[ -n "$hq" ]] && body="${body//\$/}"
+        [[ -z "$(scv_tc_shell_script_risky "$body" "$proj")" ]] || return 0
+      else
+        flat="${flat%"$mark"*}${flat##*"$mark"}"
+      fi
+      continue
+    fi
+    if [[ "$line" =~ $re_hd ]]; then
+      dash="${BASH_REMATCH[2]}"; hq="${BASH_REMATCH[3]}"; word="${BASH_REMATCH[4]}"; inbody=1; hit=0; bcd=0; body=""
+      line="${line%%"${lt}${lt}"*}${mark} ${lt}${lt}${line#*"${lt}${lt}"}"
+    fi
+    flat+="${line}${nl}"
+  done <<< "$cmd"
+  if (( inbody )); then
+    if (( hit )); then
+      (( bcd )) && return 0
+      [[ -n "$hq" ]] && body="${body//\$/}"
+      [[ -z "$(scv_tc_shell_script_risky "$body" "$proj")" ]] || return 0
+    else
+      flat="${flat%"$mark"*}${flat##*"$mark"}"
+    fi
+  fi
+  (( ${#flat} <= 16384 )) || return 0
+  case "$flat" in *"for "*" in "*|*'=('*|*"read "*|*xargs*|*"set -- "*) strict=1 ;; esac
+  while IFS= read -r seg || [[ -n "$seg" ]]; do
+    seg="${seg#"${seg%%[![:space:]]*}"}"
+    if [[ "$seg" == '{'[[:space:]]* ]]; then seg="${seg#\{}"; seg="${seg#"${seg%%[![:space:]]*}"}"; fi
+    [[ -n "$seg" ]] || continue
+    if [[ "$seg" == cd || "$seg" == cd[[:space:]]* ]]; then
+      [[ -z "$found" ]] || moved=1
+      arg="${seg#cd}"; arg="${arg#"${arg%%[![:space:]]*}"}"; arg="${arg%"${arg##*[![:space:]]}"}"
+      case "$arg" in
+        \"*\") arg="${arg#\"}"; arg="${arg%\"}" ;;
+        \'*\') arg="${arg#\'}"; arg="${arg%\'}" ;;
+        *[[:space:]]*) return 0 ;;
+      esac
+      case "$arg" in ''|-*|'~'*|*'$'*|*'`'*|*\"*|*\'*|*'*'*|*'?'*|*'('*|*')'*|*'{'*|*'}'*) return 0 ;; esac
+      [[ "$arg" == / ]] || arg="${arg%/}"
+      if [[ "$arg" == /* ]]; then cwd="$arg"; else cwd="${cwd}/${arg}"; fi
+      continue
+    fi
+    [[ "$seg" =~ $re_cdw ]] && return 0
+    use=""
+    [[ "$seg" == *"$tgt"* ]] && use="$(scv_tc_shell_path_use "$seg" "$tgt" "$proj")"
+    [[ "$use" == unsure ]] && return 0
+    [[ "$use" == assign ]] && strict=1
+    if (( wcall )) && [[ "$use" == quoted || "$use" == assign ]]; then
+      [[ -z "$(scv_tc_shell_script_risky "${seg//"$mark"/}" "$proj")" ]] || return 0
+    fi
+    if [[ -n "$use" || "$seg" == *"$mark"* ]]; then
+      if [[ -z "$found" ]]; then found="$cwd"; elif [[ "$found" != "$cwd" ]]; then return 0; fi
+    fi
+  done <<< "$(scv_tc_shell_segments "$flat")"
+  (( strict && moved )) && return 0
+  printf '%s' "$found"
+}
+
+# @pure
+# 역할: 폴더를 옮긴 뒤 쓰는 파일을 막지 않을지 정한다 — 파일이 놓일 폴더가 프로젝트 밖이고 깃 저장소 밖일 때만 pass
+# 종류: 판정/turn
+# 예: "/tmp/w" "/p" no → "pass"
+# 예: "/tmp/w" "/p" yes → "keep"
+# 예: "/p/build" "/p" no → "keep"
+# 예: "/p" "/p" no → "keep"
+# 예: "" "/p" no → "keep"
+# 예: "tmp/w" "/p" no → "keep"
+# <파일이 놓일 폴더의 실제 경로> <프로젝트의 실제 경로> <그 폴더가 깃 저장소 안인가 yes|no> → pass | keep.
+# 임시 폴더 안에 만든 깃 작업 폴더와 다른 저장소의 코드는 실제 코드다 — 지금처럼 막는다.
+scv_tc_shell_scratch_pass() {
+  local d="${1:-}" proj="${2:-}" ingit="${3:-yes}"
+  if [[ "$d" != /* || -z "$proj" || "$ingit" != no ]]; then printf keep; return 0; fi
+  if [[ "$d" == "$proj" || "$d" == "$proj"/* ]]; then printf keep; return 0; fi
+  printf pass
 }
 
 # @pure
