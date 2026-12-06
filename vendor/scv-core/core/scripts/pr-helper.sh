@@ -229,6 +229,19 @@ if [[ -n "$STRAY" && $DRY_RUN -eq 0 ]]; then
   exit 1
 fi
 
+# ---- PR 전 검사 — 설정 SCV_PR_PRECHECK 에 명령을 적은 저장소만 (pr-precheck.sh) ----
+# 아무것도 옮기거나 커밋하기 전에 돈다. 실패하면 실패한 시험 이름과 실패 줄을 보이고 여기서 멈춘다 — 올린 뒤에야
+# 원격 검사에서 실패를 보는 일을 막는다. 명령이 없는 저장소에서는 아무 글도 내지 않고 지나간다. 미리 보기(--dry-run)는
+# 돌리지 않는다. 설정 파일에서 올린 키는 넘기지 않는다 — 검사 스크립트가 설정을 스스로 읽고, 검사 명령에는 넘기지 않는다.
+if [[ $DRY_RUN -eq 0 ]]; then
+  _unset=(); while IFS= read -r _a; do _unset+=("$_a"); done < <(env_settings_unset_args)
+  if ! env ${_unset[@]+"${_unset[@]}"} bash "$SCRIPT_DIR/pr-precheck.sh"; then
+    echo "ERROR: the PR precheck failed (SCV_PR_PRECHECK in the project settings) — fix what it names, then re-run this step." >&2
+    echo "  Nothing was moved, committed, pushed or created." >&2
+    exit 1
+  fi
+fi
+
 # ---- collect screenshots + videos from test-results/ (SCV's standard folder) ----
 # SCV's standard E2E framework is Playwright (Step 5b). Playwright's default
 # output folder is test-results/. Other frameworks (Cypress, etc.) work too
