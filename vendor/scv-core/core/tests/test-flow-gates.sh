@@ -120,6 +120,69 @@ grep -q 'flow.sh" run ' "$WM" && grep -q 'flow.sh" replay ' "$WM" && grep -q 'UN
   && ok "G8b 구현: 시험과 실행을 기록기로 · 끝 질문 전에 재생 화면 · 지나지 않은 칸을 보고" || bad "G8b"
 grep -q 'SCV_REVIEW_VISUAL' "$CORE/scripts/lib/settings.sh" && jq -e '.SCV_REVIEW_VISUAL == "replay"' "$CORE/template/scv/scv_settings.example.json" >/dev/null 2>&1 \
   && ok "G8c 설정 목록과 예시 파일에 값이 있음(기본 replay)" || bad "G8c"
+grep -q 'A new plan is written through this action' "$PM" && grep -q 'call the action' "$PM" \
+  && ok "G8d 계획 쓰기: 표시 없는 새 계획 글은 한 번 거절되고 액션을 다시 부른다" || bad "G8d"
+
+# 계획 20261206-wookiya1364-new-plan-needs-review-mark: 계획 쓰기 액션을 거치지 않고 쓴 새 계획은 표시가 없어 위의 문들을 모두
+# 지나갔다 — 새 계획 글을 쓰는 자리에서 한 번 막는다. 막지 말아야 할 쓰기(이미 있는 계획 글 · 표시 있는 글 · 재전송 · 끔)가 더 많다.
+# shellcheck source=../scripts/lib/turn-check.sh
+source "$CORE/scripts/lib/turn-check.sh"
+
+echo "── G9 순수: 새 계획 글의 쓰기"
+r="$(scv_flow_plan_gate replay p-a no no 0) $(scv_flow_plan_gate flow p-a no no 0) $(scv_flow_plan_gate off p-a no no 0) $(scv_flow_plan_gate replay "" no no 0) $(scv_flow_plan_gate replay p-a yes no 0) $(scv_flow_plan_gate replay p-a no yes 0) $(scv_flow_plan_gate replay p-a no no 1)"
+[[ "$r" == "deny deny allow allow allow allow allow" ]] && ok "G9a 표시 없는 새 계획 글 → 막음 · 끔 · 계획 글 아님 · 이미 있음 · 표시 있음 · 이미 막음 → 지나감" || bad "G9a $r"
+r="[$(scv_flow_plan_path scv/promote/p-a/PLAN.md)] [$(scv_flow_plan_path ./scv/promote/p-a/PLAN.md)] [$(scv_flow_plan_path FE/scv/promote/p-a/PLAN.md FE/scv/promote)] [$(scv_flow_plan_path scv/promote/p-a/TESTS.md)] [$(scv_flow_plan_path scv/promote/p-a/sub/PLAN.md)] [$(scv_flow_plan_path scv/archive/p-a/PLAN.md)] [$(scv_flow_plan_path src/PLAN.md)]"
+[[ "$r" == "[p-a] [p-a] [p-a] [] [] [] []" ]] && ok "G9b 경로: 계획 폴더 바로 아래의 계획 글만 폴더 이름을 냄" || bad "G9b $r"
+r="$(scv_flow_plan_mark $'---\ntitle: a\nreview_visual: replay\n---\n# a') $(scv_flow_plan_mark $'---\nreview_visual: flow   # 흐름 그림만\n---') $(scv_flow_plan_mark $'---\ntitle: a\n---\n# a') $(scv_flow_plan_mark $'---\n# review_visual: replay\n---') $(scv_flow_plan_mark $'---\nreview_visual: off\n---') $(scv_flow_plan_mark "표시(review_visual: replay)가 있는 계획")"
+[[ "$r" == "yes yes no no no no" ]] && ok "G9c 표시: 줄의 처음에 있는 flow · replay 만 셈(주석 줄 · 다른 값 · 글 속 낱말은 아님)" || bad "G9c $r"
+r="[$(scv_tc_shell_plan_target "cat > scv/promote/p-a/PLAN.md <<'EOF'")] [$(scv_tc_shell_plan_target 'D=scv/promote/p-a; mkdir -p "$D" && cat > "$D/PLAN.md" <<EOF')] [$(scv_tc_shell_plan_target "printf x | tee -a /p/scv/promote/p-a/PLAN.md")] [$(scv_tc_shell_plan_target "cat scv/promote/p-a/PLAN.md")] [$(scv_tc_shell_plan_target "echo 'scv/promote/p-a/PLAN.md 를 고쳤음' > notes.txt")] [$(scv_tc_shell_plan_target "cat > scv/promote/p-a/TESTS.md <<EOF")]"
+[[ "$r" == "[scv/promote/p-a/PLAN.md] [scv/promote/p-a/PLAN.md] [/p/scv/promote/p-a/PLAN.md] [] [] []" ]] && ok "G9d 셸: 쓰는 자리의 계획 글만 냄(읽기만 · 메모 속 경로 · 다른 파일은 아님)" || bad "G9d $r"
+
+pgate() { printf '%s' "$2" | bash "$TC" plan-gate --session s1 ${1:+"$1"}; }
+NOMARK="$(plan "직접 쓴 계획" "")"; MARKED="$(plan "액션이 쓴 계획" replay)"
+
+echo "── G10 새 계획 글 앞 검사(쓰기 도구)"
+reset; start
+o="$(pgate "$R/scv/promote/p-x/PLAN.md" "$NOMARK")"
+[[ "$o" == "[SCV 계획은 액션으로]"*"scv/promote/p-x/PLAN.md"*"계획 쓰기 액션(promote)을 지금 다시 불러"* ]] && ok "G10a 표시 없는 새 계획 글 → 거절 글(계획 글 경로 · 액션 안내)" || bad "G10a [$o]"
+[[ -z "$(pgate "$R/scv/promote/p-x/PLAN.md" "$NOMARK")" ]] && ok "G10b 같은 계획 글을 다시 → 지나감(한 번만 막음)" || bad "G10b"
+[[ -z "$(pgate "$R/scv/promote/p-y/PLAN.md" "$MARKED")" ]] && ok "G10c 표시가 있는 새 계획 글 → 지나감" || bad "G10c"
+[[ -z "$(pgate "$R/scv/promote/p-old/PLAN.md" "$NOMARK")" ]] && ok "G10d 이미 있는 계획 글 → 지나감" || bad "G10d"
+[[ -z "$(pgate "$R/scv/promote/p-z/TESTS.md" "$NOMARK")" && -z "$(pgate "$R/scv/archive/p-z/PLAN.md" "$NOMARK")" && -z "$(pgate /tmp/scv/promote/p-z/PLAN.md "$NOMARK")" ]] \
+  && ok "G10e 계획 폴더의 다른 파일 · 보관 폴더 · 프로젝트 밖 → 지나감" || bad "G10e"
+reset; start
+mkdir -p scv; printf '{ "SCV_REVIEW_VISUAL": "off" }\n' > scv/scv_settings.json
+[[ -z "$(pgate "$R/scv/promote/p-x/PLAN.md" "$NOMARK")" ]] && ok "G10f 설정 off → 막지 않음" || bad "G10f"
+
+echo "── G11 새 계획 글 앞 검사(셸 명령)"
+reset; start
+SH1="mkdir -p scv/promote/p-s && cat > scv/promote/p-s/PLAN.md <<'EOF'"$'\n'"$NOMARK"$'\n'"EOF"
+o="$(pgate "" "$SH1")"
+[[ "$o" == "[SCV 계획은 액션으로]"*"scv/promote/p-s/PLAN.md"* ]] && ok "G11a 표시 없는 계획 글을 내보내는 명령 → 거절 글" || bad "G11a [$o]"
+[[ -z "$(pgate "" "$SH1")" ]] && ok "G11b 같은 명령을 다시 → 지나감" || bad "G11b"
+SH2="mkdir -p scv/promote/p-t && cat > scv/promote/p-t/PLAN.md <<'EOF'"$'\n'"$MARKED"$'\n'"EOF"
+[[ -z "$(pgate "" "$SH2")" ]] && ok "G11c 표시 줄이 든 명령 → 지나감" || bad "G11c"
+o="$(pgate "" 'D=scv/promote/p-u; mkdir -p "$D" && printf "# 계획\n" > "$D/PLAN.md"')"
+[[ "$o" == *"scv/promote/p-u/PLAN.md"* ]] && ok "G11d 폴더를 변수에 담아 쓰는 명령 → 거절 글" || bad "G11d [$o]"
+[[ -z "$(pgate "" "printf '\n- 덧붙임\n' >> scv/promote/p-old/PLAN.md")" ]] && ok "G11e 이미 있는 계획 글에 덧붙임 → 지나감" || bad "G11e"
+[[ -z "$(pgate "" "cat scv/promote/p-v/PLAN.md; grep -n title scv/promote/p-old/PLAN.md > /tmp/t.txt")" ]] && ok "G11f 계획 글을 읽기만 하는 명령 → 지나감" || bad "G11f"
+
+echo "── G12 도구 앞 훅(새 계획 글)"
+reset; start
+hook() { printf '%s' "$1" | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" bash "$GUARD" 2>/dev/null; }
+WIN="$(jq -cn --arg p "$R/scv/promote/p-h/PLAN.md" --arg d "$R" --arg c "$NOMARK" '{tool_name:"Write",session_id:"s1",cwd:$d,transcript_path:"",tool_input:{file_path:$p,content:$c}}')"
+o="$(hook "$WIN")"
+[[ "$o" == *'"permissionDecision":"deny"'*'SCV 계획은 액션으로'* ]] && ok "G12a 쓰기 도구로 표시 없는 새 계획 글 → 도구 앞 거절" || bad "G12a [$o]"
+BIN="$(jq -cn --arg c "mkdir -p scv/promote/p-i && cat > scv/promote/p-i/PLAN.md <<'EOF'"$'\n'"$NOMARK"$'\n'"EOF" --arg d "$R" '{tool_name:"Bash",session_id:"s1",cwd:$d,transcript_path:"",tool_input:{command:$c}}')"
+o="$(hook "$BIN")"
+[[ "$o" == *'"permissionDecision":"deny"'*'SCV 계획은 액션으로'* ]] && ok "G12b 셸 도구로 표시 없는 새 계획 글 → 도구 앞 거절" || bad "G12b [$o]"
+MIN="$(jq -cn --arg p "$R/scv/promote/p-j/PLAN.md" --arg d "$R" --arg c "$MARKED" '{tool_name:"Write",session_id:"s1",cwd:$d,transcript_path:"",tool_input:{file_path:$p,content:$c}}')"
+o="$(hook "$MIN")"
+[[ "$o" != *'SCV 계획은 액션으로'* ]] && ok "G12c 표시가 있는 새 계획 글 → 이 검사로 막지 않음" || bad "G12c [$o]"
+reset; start
+mkdir -p scv; printf '{ "SCV_REVIEW_VISUAL": "off" }\n' > scv/scv_settings.json
+o="$(hook "$WIN")"
+[[ "$o" != *'SCV 계획은 액션으로'* ]] && ok "G12d 설정 off → 도구 앞 훅도 이 검사로 막지 않음" || bad "G12d [$o]"
 
 echo
 [[ $fail -eq 0 ]] && echo "test-flow-gates: PASS" || echo "test-flow-gates: FAIL"
