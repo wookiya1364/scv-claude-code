@@ -700,39 +700,191 @@ scv_tc_project_rel() {
 }
 
 # @pure
+# 역할: 셸 명령을 따옴표 밖의 ; & | 줄바꿈에서 토막 낸다 — 한 줄에 한 토막. 따옴표 안의 줄바꿈은 빈칸으로 바꾼다
+# 종류: 다듬기
+# 예: "cat a.ts; sed -i '' 's/a|b/c;d/' b.ts" → $'cat a.ts\n sed -i \'\' \'s/a|b/c;d/\' b.ts'
+# 예: 'a && b' → $'a \n\n b'
+# 예: $'echo "x\ny" | wc' → $'echo "x y" \n wc'
+# 예: 'echo a\;b' → 'echo a\;b'
+# 예: "" → ""
+# <셸 명령 글> → 토막들(한 줄에 하나).
+# sed 식 안의 | ; & 에서 자르면 그 뒤의 파일이 다른 토막이 된다 — 측정(2026-12-06)에서 그렇게 자른 판정이 진짜 편집 106개를 놓쳤다.
+# 글을 한 글자씩이 아니라 덩어리(보통 글 · 따옴표 글 · 가르는 글자)로 읽는다. 앞의 16384자까지만 토막 내고, 그 뒤의 글은 자르지 않고
+# 한 토막으로 낸다 — 아주 긴 명령의 뒤쪽에 있는 편집을 놓치지 않으려는 것이다.
+# 긴 글을 다시 만들지 않는다: 자리 번호로 256바이트 창만 떼어 보고, 덩어리는 모으지 않고 바로 낸다 — 남은 글을 덩어리마다 다시 만들던
+# 첫 판은 2만 자 명령에 옛 bash 로 3.4초가 걸렸다(2026-12-06 측정). 바이트로 읽는다: 가르는 글자는 모두 한 바이트라 한글이 깨지지 않는다.
+scv_tc_shell_segments() {
+  local s="${1:0:16384}" tail="${1:16384}" w m q body part closed pass n off=0 nl=$'\n' bs='\'
+  local special="[';&|\"${bs}${bs}${nl}]*" to_sq="'*" to_dq="[\"${bs}${bs}]*"
+  local LC_ALL=C
+  n=${#s}
+  while (( off < n )); do
+    w="${s:off:256}"
+    m="${w%%$special}"
+    if [[ -n "$m" ]]; then printf '%s' "$m"; off=$((off + ${#m})); continue; fi
+    q="${w:0:1}"
+    case "$q" in
+      "'")
+        body="${w:1}"; part="${body%%$to_sq}"
+        if (( ${#part} == ${#body} )); then body="${s:off+1}"; part="${body%%$to_sq}"; fi
+        if (( ${#part} < ${#body} )); then m="'${part}'"; else m="${s:off}"; fi
+        printf '%s' "${m//$nl/ }" ;;
+      '"')
+        for pass in 1 2; do
+          if (( pass == 1 )); then body="${w:1}"; else body="${s:off+1}"; fi
+          m='"'; closed=0
+          while :; do
+            part="${body%%$to_dq}"; m+="$part"; body="${body:${#part}}"
+            case "${body:0:1}" in
+              '"') m+='"'; closed=1; break ;;
+              "$bs") m+="${body:0:2}"; body="${body:2}" ;;
+              *) break ;;
+            esac
+          done
+          (( closed )) && break
+        done
+        printf '%s' "${m//$nl/ }" ;;
+      "$bs") m="${w:0:2}"; printf '%s' "$m" ;;
+      *) m="$q"; printf '%s' "$nl" ;;
+    esac
+    off=$((off + ${#m}))
+  done
+  [[ -z "$tail" ]] || printf '%s%s' "$nl" "${tail//$nl/ }"
+}
+
+# @pure
+# 역할: 경로 앞의 변수를 같은 명령 글의 대입 값으로 바꾼다 — 대입이 없거나 값이 명령 치환이면 그대로 낸다
+# 종류: 변환
+# 예: '$F' "F=src/a.ts; sed -i '' 's/a/b/' \"\$F\"" → "src/a.ts"
+# 예: '$D/out.json' 'D=/tmp/w; echo 1 > "$D/out.json"' → "/tmp/w/out.json"
+# 예: '${D}/out.json' 'D="src"; echo 1 > "${D}/out.json"' → "src/out.json"
+# 예: '$D/out.json' 'D="$(mktemp -d)"; echo 1 > "$D/out.json"' → '$D/out.json'
+# 예: '$U/out.json' 'echo 1 > "$U/out.json"' → '$U/out.json'
+# 예: 'src/a.ts' 'cat src/a.ts' → "src/a.ts"
+# <경로> <셸 명령 글> → 경로.
+# 같은 명령 안의 글자 그대로의 대입(이름=값)만 본다. 세 번까지 이어서 푼다(A=…; B=$A/x).
+scv_tc_shell_resolve() {
+  local p="${1:-}" cmd="${2:-}" name val tail re i
+  local re_var='^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(.*)$'
+  for i in 1 2 3; do
+    [[ "$p" =~ $re_var ]] || break
+    name="${BASH_REMATCH[1]}"; tail="${BASH_REMATCH[2]}"
+    re="(^|[;&[:space:](])${name}=([^[:space:];&)]+)"
+    [[ "$cmd" =~ $re ]] || break
+    val="${BASH_REMATCH[2]}"; val="${val#[\"\']}"; val="${val%[\"\']}"
+    case "$val" in *'$('*|*'`'*) break ;; esac
+    p="${val}${tail}"
+  done
+  printf '%s' "$p"
+}
+
+# @pure
+# 역할: 반복문(for 이름 in 목록)의 목록을 한 줄에 하나씩 낸다 — 그런 반복문이 없으면 빈 글
+# 종류: 고르기
+# 예: f "for f in src/a.ts src/b.ts; do sed -i '' 's/a/b/' \"\$f\"; done" → $'src/a.ts\nsrc/b.ts'
+# 예: f 'for f in "a b.txt"; do cat "$f"; done' → $'a\nb.txt'
+# 예: f 'for g in x y; do echo $g; done' → ""
+# 예: f 'cat a.ts' → ""
+# <변수 이름> <셸 명령 글> → 낱말들(한 줄에 하나).
+# 낱말은 빈칸에서만 가른다. 별표 같은 글자는 펼치지 않는다 — 파일 시스템을 보지 않는다.
+scv_tc_shell_for_list() {
+  local name="${1:-}" cmd="${2:-}" re list w out="" nl=$'\n' tab=$'\t'
+  [[ -n "$name" ]] || return 0
+  re="for[[:space:]]+${name}[[:space:]]+in[[:space:]]+([^;]+)"
+  [[ "$cmd" =~ $re ]] || return 0
+  list="${BASH_REMATCH[1]//$nl/ }"; list="${list//$tab/ }"
+  while [[ -n "$list" ]]; do
+    w="${list%% *}"
+    if [[ "$list" == *" "* ]]; then list="${list#* }"; else list=""; fi
+    w="${w#[\"\']}"; w="${w%[\"\']}"
+    [[ -n "$w" ]] && out+="${w}${nl}"
+  done
+  printf '%s' "${out%"$nl"}"
+}
+
+# @pure
+# 역할: 쓰는 자리의 후보 하나가 프로젝트의 코드 파일이면 그 경로를 낸다 — 앞의 변수는 대입과 반복문 목록으로 풀고, 못 풀면 빈 글
+# 종류: 판정/turn
+# 예: 'src/a.ts' 'echo 1 > src/a.ts' "/p" → "src/a.ts"
+# 예: '$F' "F=src/a.ts; sed -i '' 's/a/b/' \"\$F\"" "/p" → "src/a.ts"
+# 예: '$f' "for f in notes.txt src/b.ts; do sed -i '' 's/a/b/' \"\$f\"; done" "/p" → "src/b.ts"
+# 예: '$D/out.json' 'D=/tmp/w; echo 1 > "$D/out.json"' "/p" → ""
+# 예: '$U/out.json' 'echo 1 > "$U/out.json"' "/p" → ""
+# 예: 'notes.txt' 'echo 1 > notes.txt' "/p" → ""
+# 예: 'scv/x.json' 'echo 1 > scv/x.json' "/p" → ""
+# <후보 경로> <셸 명령 글> <프로젝트 경로> → 프로젝트 기준 경로 | 빈 글
+scv_tc_shell_code_target() {
+  local cand="${1:-}" cmd="${2:-}" proj="${3:-}" r got w list nl=$'\n'
+  local ext='\.(tsx|ts|jsx|js|mjs|cjs|rs|py|go|java|kt|swift|scss|css|html|vue|svelte|sh|json|yaml|yml|toml|cpp|c|h|rb)$'
+  local re_lone='^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$'
+  r="$(scv_tc_shell_resolve "$cand" "$cmd")"
+  if [[ "$r" == \$* ]]; then
+    [[ "$r" =~ $re_lone ]] || return 0
+    list="$(scv_tc_shell_for_list "${BASH_REMATCH[1]}" "$cmd")"
+    while [[ -n "$list" ]]; do
+      w="${list%%"$nl"*}"
+      if [[ "$list" == *"$nl"* ]]; then list="${list#*"$nl"}"; else list=""; fi
+      [[ "$w" =~ $ext ]] || continue
+      got="$(scv_tc_project_rel "$w" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+    done
+    return 0
+  fi
+  [[ "$r" =~ $ext ]] || return 0
+  scv_tc_project_rel "$r" "$proj"
+}
+
+# @pure
 # 역할: 셸 명령이 고치려는 프로젝트의 코드 파일 하나를 낸다 — 그런 파일이 없으면 빈 글. 코드 파일은 쓰기 도구로 고친다
 # 종류: 판정/turn
 # 예: "sed -i '' 's/a/b/' src/a.ts" "/p" → "src/a.ts"
 # 예: "echo 1 > src/out.json" "/p" → "src/out.json"
 # 예: "sed -i '' 's/a/b/' /p/src/a.ts" "/p" → "src/a.ts"
+# 예: "sed -i '' 's/a|b/c;d/' src/a.ts" "/p" → "src/a.ts"
 # 예: "cat src/a.ts" "/p" → ""
 # 예: "echo x > /tmp/a.ts" "/p" → ""
 # 예: "sed -i '' 's/a/b/' scv/x/PLAN.md" "/p" → ""
 # 예: "sed -n '1,5p' src/a.ts" "/p" → ""
+# 예: "cat src/a.ts; sed -i '' 's/a/b/' notes.txt" "/p" → ""
+# 예: 'P=/tmp/w; echo 1 > "$P/out.json"' "/p" → ""
+# 예: 'bash tools/teeth/build.sh | bash tools/teeth/up.sh' "/p" → ""
 # <셸 명령 글> <프로젝트 경로> → 프로젝트 기준 경로 | 빈 글.
 # 셸로 고친 줄은 앱 화면에 보이지 않고, 도구 앞 검사는 무엇을 고칠지 미리 알지 못한다(2026-12-05 실제 세션: 셸 36번 · 쓰기 도구 3번).
-# 쓰기로 보는 것: sed -i · perl -i 의 대상, 리다이렉트(> · >>) · tee 의 대상, 파일을 쓰는 파이썬 · node 줄(.write( · write_text( · writeFile)에 적힌 경로.
-# 막지 않는 것: 프로젝트 밖(절대 경로 · ../), scv 안, node_modules, 코드가 아닌 파일. 글만 보고 가린다 — 드문 꼴은 놓칠 수 있다.
+# 쓰는 자리만 본다: 내보내기(> · >>)와 tee(낱말일 때)의 대상, sed -i · perl -i 가 있는 단순 명령 한 토막 안의 파일,
+# 파일을 쓰는 파이썬 · node 줄(.write( · write_text( · writeFile)이 있는 명령에서 따옴표째 적힌 코드 파일 이름.
+# 명령 글의 다른 곳에 보이는 파일 이름(읽기만 · 실행만 · 글 속)으로는 막지 않는다 — 실제 셸 명령 6973개의 측정(2026-12-06)에서
+# 글 전체를 보던 판정은 잘못 막음 215개, 쓰는 자리만 보는 판정은 21개였고 진짜 편집 1118개는 둘 다 모두 잡았다.
+# 막지 않는 것: 프로젝트 밖(절대 경로 · ../), scv 안, node_modules, 코드가 아닌 파일, 풀리지 않는 변수로 시작하는 경로.
+# 글만 보고 가린다 — 드문 꼴은 놓칠 수 있다.
 scv_tc_shell_write_target() {
   local cmd="${1:-}" proj="${2:-}" ext='\.(tsx|ts|jsx|js|mjs|cjs|rs|py|go|java|kt|swift|scss|css|html|vue|svelte|sh|json|yaml|yml|toml|cpp|c|h|rb)'
-  local rest cand marker=0 got gt=$'\x3e' lt=$'\x3c'
-  local re_redir="(${gt}${gt}?|tee([[:space:]]+-a)?)[[:space:]]*['\"]?([^[:space:]'\";&|${lt}${gt}()]+${ext})(['\"]|[[:space:];&|)]|$)"
-  local re_inplace="(^|[[:space:];&|(])(sed|perl)[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*)([[:space:]]|$)"
-  local re_path="([A-Za-z0-9_./@+-]+${ext})(['\"]|[[:space:];&|),]|$)"
+  local rest cand whole got seg gt=$'\x3e' lt=$'\x3c'
+  local re_redir="(${gt}${gt}?|(^|[[:space:]|;&(])tee[[:space:]]+(-a[[:space:]]+)?)[[:space:]]*['\"]?([^[:space:]'\";&|${lt}${gt}()]+)(['\"]|[[:space:];&|)]|$)"
+  local re_inplace="(^|[[:space:](])(sed|perl)[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*([[:space:]]|$)"
+  local re_tok="(\\\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[A-Za-z0-9_./@+-]*|[A-Za-z0-9_./@+-]+${ext})(['\"]|[[:space:]),]|$)"
+  local re_lit="['\"]([A-Za-z0-9_./@+-]+${ext})['\"]"
   rest="$cmd"
   while [[ "$rest" =~ $re_redir ]]; do
-    cand="${BASH_REMATCH[3]}"
-    got="$(scv_tc_project_rel "$cand" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
-    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    cand="${BASH_REMATCH[4]}"; whole="${BASH_REMATCH[0]}"
+    got="$(scv_tc_shell_code_target "$cand" "$cmd" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+    rest="${rest#*"$whole"}"
   done
-  [[ "$cmd" =~ $re_inplace ]] && marker=1
-  case "$cmd" in *'.write('*|*'write_text('*|*'writeFileSync('*|*'writeFile('*|*'write_bytes('*) marker=1 ;; esac
-  (( marker )) || return 0
+  if [[ "$cmd" =~ $re_inplace ]]; then
+    while IFS= read -r seg || [[ -n "$seg" ]]; do
+      [[ "$seg" =~ $re_inplace ]] || continue
+      rest="$seg"
+      while [[ "$rest" =~ $re_tok ]]; do
+        cand="${BASH_REMATCH[1]}"
+        got="$(scv_tc_shell_code_target "$cand" "$cmd" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
+        rest="${rest#*"$cand"}"
+      done
+    done <<< "$(scv_tc_shell_segments "$cmd")"
+  fi
+  case "$cmd" in *'.write('*|*'write_text('*|*'writeFileSync('*|*'writeFile('*|*'write_bytes('*) ;; *) return 0 ;; esac
   rest="$cmd"
-  while [[ "$rest" =~ $re_path ]]; do
-    cand="${BASH_REMATCH[1]}"
+  while [[ "$rest" =~ $re_lit ]]; do
+    cand="${BASH_REMATCH[1]}"; whole="${BASH_REMATCH[0]}"
     got="$(scv_tc_project_rel "$cand" "$proj")"; if [[ -n "$got" ]]; then printf '%s' "$got"; return 0; fi
-    rest="${rest#*"${BASH_REMATCH[1]}"}"
+    rest="${rest#*"$whole"}"
   done
   return 0
 }
