@@ -2,6 +2,22 @@
 
 All notable changes to SCV Core are documented here.
 
+## [0.120.0] - 2026-12-06
+
+### Added
+- **검토 자료 — 만들기 전에는 흐름 그림, 만든 뒤에는 재생 화면.** 사람이 모델이 만든 것을 검토하는 품을 줄인다. 계획의 동작을 칸과 화살표의 자료(계획 폴더의 `FLOW.json`)로 적으면, 같은 자료에서 두 페이지가 같은 틀로 나온다.
+  - **만들기 전**: `flow.sh page` 가 흐름 그림 페이지(`evidence/flow.html`)를 만든다. 계획 쓰기(promote)는 윤곽 질문에 이 그림을 함께 보인다. 흐름 그림이 없는 계획은 scv 밖의 코드 쓰기가 도구 앞에서 막힌다.
+  - **만든 뒤**: `flow.sh run … -- <명령>` 이 명령을 실제로 돌려 출력 · 끝 코드와 지난 칸을 `TRACE.jsonl` 에 적고, `flow.sh replay` 가 재생 화면(`evidence/replay.html`)을 만든다. 화면의 왼쪽은 단계별 로그, 오른쪽은 흐름 그림이고, 단계를 넘기면 그 단계가 지난 칸에 색이 칠해진다. 끝까지 색이 없는 칸은 한 번도 돌려 보지 않은 갈래다.
+  - 재생 화면이 없거나 기록보다 낡았으면 끝 확인 질문을 한 턴에 한 번 막고, 보관은 언제나 막는다.
+  - 기록 파일(`TRACE.jsonl`)은 기록기만 쓴다 — 쓰기 도구로 직접 쓰면 막는다. 출력의 비밀값 모양과 절대 경로는 가려서 적는다.
+- **설정 `SCV_REVIEW_VISUAL`** — `off`(끔) · `flow`(흐름 그림만) · `replay`(흐름 그림 + 재생 화면, 기본). 계획을 만들 때의 값이 계획 글머리의 `review_visual` 에 적힌다.
+- 순수 함수: `scv_review_mode`, `scv_flow_check`, `scv_flow_layout`, `scv_flow_svg`, `scv_flow_page`, `scv_flow_events`, `scv_flow_unvisited`, `scv_flow_replay_page`, `scv_flow_gate`, `scv_flow_end_gate`. 시험: `core/tests/test-flow.sh` F1 ~ F12, `core/tests/test-flow-gates.sh` G1 ~ G8.
+
+### 알아 둘 것
+- 이 판 전에 만든 계획(글머리에 `review_visual` 이 없는 계획)은 아무것도 막지 않는다 — 열려 있는 계획은 전과 같이 돈다. 설정이 `off` 여도 같다.
+- 훅은 자료가 있는지와 로그가 실제 명령에서 나왔는지를 본다. 그림이 실제 동작과 맞는지는 사람이 재생 화면에서 본다.
+- `jq` 가 있어야 한다. 새 명령(액션)은 없다 — 도구 앞 훅(`guard.sh`) · `turn-check.sh` · `work.sh` 가 바뀌었고 스크립트 `flow.sh` 가 새로 생겼다. 래퍼는 본체를 다시 싣기만 하면 된다.
+
 ## [0.119.0] - 2026-12-05
 
 ### Added

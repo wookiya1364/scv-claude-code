@@ -261,6 +261,9 @@ if [[ -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]] \
   if [[ "$_scv_tc_kind" == write && -n "$_scv_tc_p1" ]]; then
     _scv_tc_why="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" write-gate --session "$SESSION" --transcript "$(field '.transcript_path')" "$_scv_tc_p1" 2>/dev/null | head -c 2048) || true)"
     [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
+    # 0.120.0+ 흐름 그림 먼저: 표시(review_visual)가 있는 진행 중 계획에 만들기 전 흐름 그림이 없으면 scv 밖 파일의 쓰기를 막는다.
+    _scv_tc_why="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" flow-gate --session "$SESSION" "$_scv_tc_p1" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
   fi
 fi
 # ---------- /turn plan check ---------------------------------------------------
@@ -387,6 +390,15 @@ if [[ "$MODE" == "gate-any" ]]; then
   if [[ -n "$_scv_tool" && "${SCV_GUARD_RULE_Q:-}" != off && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
     _scv_qwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" ask --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_qwhy//[[:space:]]/}" ]] && deny "$_scv_qwhy"
+  fi
+  # ---------- Rule F (0.120.0+): the end question is asked with the replay page -------------------
+  # A plan that carries review_visual: replay is checked by a person on its replay page (the real log beside
+  # the flow picture). A call to the choice tool after this session changed files, while such a plan in
+  # progress has no replay page or one older than its run record, is refused once per turn with the two
+  # commands that make it. The decision is a pure function (lib/flow.sh). Off: SCV_REVIEW_VISUAL=off.
+  if [[ -n "$_scv_tool" && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
+    _scv_fwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" end-gate --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "${_scv_fwhy//[[:space:]]/}" ]] && deny "$_scv_fwhy"
   fi
   allow
 fi
@@ -533,6 +545,19 @@ fi
 
 # A session that began with a clear takes over the earlier session's receipt before the two receipt rules look.
 has_receipt || inherit_receipt || true
+
+# ---------- Rule T (0.120.0+): a plan's run record is written by the recorder only ----------------
+# TRACE.jsonl holds what a command really printed, tied to the boxes of the plan's flow picture; the replay
+# page a person checks is built from it. A record written by hand would show output that never ran, so an
+# editor-style write to it is refused — the recorder (flow.sh run) appends to it from a shell command.
+if [[ "$MODE" == "gate-write" ]]; then
+  while IFS= read -r raw; do
+    [[ -n "$raw" ]] || continue
+    abs="$(abspath "$raw")"
+    [[ "${abs##*/}" == TRACE.jsonl && "$abs" == "$SCV_ROOT/promote/"* ]] || continue
+    deny "SCV guard: TRACE.jsonl 은 기록기만 쓴다 — 명령을 flow.sh run <계획> --node <칸들> -- <명령> 으로 돌리면 실제 출력이 기록된다. 손으로 쓴 기록은 돌리지 않은 출력을 재생 화면에 보이게 한다."
+  done < <(targets)
+fi
 
 # ---------- Rule A: creating a plan file needs a receipt --------------------
 while IFS= read -r raw; do
