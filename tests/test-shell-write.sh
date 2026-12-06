@@ -98,6 +98,64 @@ EIN="$(jq -cn --arg p "$R/src/a.ts" --arg d "$R" '{tool_name:"Edit",session_id:"
 o="$(printf '%s' "$EIN" | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" bash "$GUARD" 2>/dev/null)"
 [[ "$o" != *'SCV 쓰기 도구로'* ]] && ok "W4b 쓰기 도구는 이 검사로 막지 않음" || bad "W4b [$o]"
 
+echo "── W11 순수: 폴더를 옮긴 뒤 쓰는 자리의 폴더 (계획 20261206-wookiya1364-shell-gate-write-position 7단계)"
+w() { scv_tc_shell_cwd_at "$1" "$2" "${3:-/p}"; }
+r="[$(w 'cd /tmp/w && echo 1 > out.json' out.json)] [$(w 'echo 1 > src/a.ts' src/a.ts)] [$(w 'cd build && echo 1 > gen.json' gen.json)] [$(w 'cd /tmp/w && cd sub && echo 1 > a.py' a.py)] [$(w '{ cd /tmp/w; echo 1 > a.py; }' a.py)] [$(w 'cd "/tmp/my w" && echo 1 > a.py' a.py)]"
+[[ "$r" == "[/tmp/w] [.] [./build] [/tmp/w/sub] [/tmp/w] [/tmp/my w]" ]] && ok "W11a 절대 경로 · 옮기지 않음 · 상대 경로 · 두 번 옮김 · 중괄호 · 빈칸 든 따옴표 경로" || bad "W11a $r"
+r="[$(w 'cd /tmp/w && echo 1 > /p/src/a.ts' src/a.ts)] [$(w 'cd "$D" && echo 1 > a.py' a.py)] [$(w '(cd /tmp/w && echo 1 > a.py)' a.py)] [$(w 'cd /tmp/w && echo 1 > a.py && cd /q && cat a.py' a.py)] [$(w 'F=a.py; cd /tmp/w; echo 1 > "$F"' a.py)] [$(w 'cd /tmp/w; if true; then cd /q; fi; echo 1 > a.py' a.py)] [$(w 'cd /tmp/w && bash -c "cd /q && echo 1 > a.py"' a.py)] [$(w 'pushd /tmp/w; echo 1 > a.py' a.py)] [$(w 'cd ~/w && echo 1 > a.py' a.py)] [$(w 'cd - && echo 1 > a.py' a.py)] [$(w 'cd /tmp/w && echo 1 > sub/a.py' a.py)]"
+[[ "$r" == "[] [] [] [] [] [] [] [] [] [] []" ]] && ok "W11b 프로젝트의 절대 경로 · 변수 폴더 · 괄호 안 · 옮긴 뒤 다른 폴더에서 같은 이름 · 변수에 담은 파일 · then 뒤 · 따옴표 안 · pushd · ~ · - · 다른 파일 → 모름" || bad "W11b $r"
+r="[$(w 'cd /tmp/w && echo 1 > a.py && cd /q && ls' a.py)] [$(w 'cd /tmp/w; F=a.py; echo 1 > "$F"' a.py)] [$(w 'cd /tmp/w && for f in a.py; do echo 1 > "$f"; done' a.py)] [$(w 'cd /tmp/w && for f in a.py; do echo 1 > "$f"; done; cd /q' a.py)]"
+[[ "$r" == "[/tmp/w] [/tmp/w] [/tmp/w] []" ]] && ok "W11g 쓴 뒤에 폴더를 옮겨도 그 파일이 다시 안 나오면 따라감 · 변수 · for 목록은 뒤에 옮기지 않을 때만" || bad "W11g $r"
+H1=$'cd /tmp/w\ncat > run.sh <<\'EOF\'\ncd /q\necho hi\nEOF\nbash run.sh'
+H2=$'cd /tmp/w && python3 - <<\'EOF\'\nopen(\'a.py\',\'w\').write(\'x\')\nEOF'
+H3=$'cd /tmp/w && python3 - <<\'EOF\'\nimport os\nos.chdir(\'/q\')\nopen(\'a.py\',\'w\').write(\'x\')\nEOF'
+H4=$'cd /tmp/w && python3 - <<\'EOF\'\nopen(\'/p/a.py\',\'w\').write(\'x\')\nEOF'
+H5=$'cd /tmp/w && bash <<\'EOF\'\ncd /q\necho 1 > a.py\nEOF'
+r="[$(w "$H1" run.sh)] [$(w "$H2" a.py)] [$(w "$H3" a.py)] [$(w "$H4" a.py)] [$(w "$H5" a.py)] [$(w 'cd /tmp/w; D="$(cd sub && pwd)"; echo 1 > a.py' a.py)]"
+[[ "$r" == "[/tmp/w] [/tmp/w] [] [] [] [/tmp/w]" ]] && ok "W11c 여기 문서: 몸통의 cd 는 옮김이 아님 · 몸통의 파일은 시작 자리의 폴더 · chdir · 프로젝트 경로 · 몸통이 옮기며 씀 → 모름 · 명령 치환 안의 cd 는 둠" || bad "W11c $r"
+H6=$'cd /tmp/w; python3 - <<\'EOF\'\np=\'a.py\'; s=open(p).read(); open(p,\'w\').write(s)\nEOF\ncp /p/art/x.webp .; ls'
+H7=$'cd /tmp/w && C=/p/scv/x python3 - <<\'EOF\'\nimport os\nc=os.environ["C"]\nopen(os.path.join(c,\'a.html\'),\'w\').write(\'x\')\nEOF'
+H8=$'cd /tmp/w && python3 - <<EOF\nopen(\'a.py\',\'w\').write(\'$X\')\nEOF'
+H9=$'cd /tmp/w && python3 - <<\'EOF\'\nimport re\nopen(\'a.py\',\'w\').write(re.sub(\'x$\',\'y\',\'x\'))\nEOF\ncd /p && git status'
+H10=$'cd /tmp/w\ncat > mk.py <<\'E\'\nopen(\'/p/data/in.json\').read()\nopen(\'out.txt\',\'w\').write(\'x\')\nE\npython3 mk.py'
+r="[$(w "$H6" a.py)] [$(w "$H7" a.html)] [$(w "$H8" a.py)] [$(w "$H9" a.py)] [$(w "$H10" mk.py)] [$(w "cd /tmp/w && python3 -c \"open('a.py', 'w').write('x')\"" a.py)] [$(w 'cd /tmp/w && python3 -c "import os; open(os.path.join(os.environ[\"R\"], '"'a.py'"'), '"'w'"').write(1)"' a.py)]"
+[[ "$r" == "[/tmp/w] [] [] [/tmp/w] [/tmp/w] [/tmp/w] []" ]] && ok "W11h 스크립트 안의 파일: 그대로 쓰면 따라감 · 경로를 잇거나 바깥 값을 쓰면 모름 · 따옴표 없는 여기 문서의 변수 → 모름 · 따옴표 친 여기 문서의 \$ 는 둠 · 셸이 쓰는 파일은 몸통과 무관" || bad "W11h $r"
+u() { scv_tc_shell_path_use "$1" "$2" /p; }
+r="[$(u 'echo 1 > out.json' out.json)] [$(u 'echo 1 > ./out.json' out.json)] [$(u "open('out.json','w')" out.json)] [$(u 'F=out.json; cat x' out.json)] [$(u 'F="out.json"; echo 1 > out.json' out.json)] [$(u 'echo 1 > /p/out.json' out.json)] [$(u 'echo 1 > "$D/out.json"' out.json)] [$(u 'cat /tmp/w/out.json' out.json)] [$(u 'cat sub/out.json' out.json)] [$(u 'cat out.jsonl' out.json)]"
+[[ "$r" == "[bare] [bare] [quoted] [assign] [assign] [unsure] [unsure] [] [] []" ]] && ok "W11d 파일 이름이 적힌 꼴: 그대로 · ./ → bare, 따옴표 안 → quoted, 대입 값 → assign, 프로젝트의 절대 경로 · 변수 뒤 → unsure, 다른 경로 · 더 긴 이름 → 빈 글" || bad "W11d $r"
+k() { scv_tc_shell_script_risky "$1" /p; }
+r="[$(k "open('a.py','w').write('x')")] [$(k "open(os.path.join(d,'a.py'),'w')")] [$(k "os.chdir('/q')")] [$(k "open('/p/src/a.py','w')")] [$(k 'open(f"$D/a.py","w")')] [$(k "sys.argv[1]")]"
+[[ "$r" == "[] [yes] [yes] [yes] [yes] [yes]" ]] && ok "W11i 스크립트 글이 다른 폴더를 붙일 수 있나: 그대로 쓰면 아님 · 잇기 · chdir · 프로젝트 경로 · 변수 · 인자 → yes" || bad "W11i $r"
+r="[$(scv_tc_shell_write_target "echo 1 > a.json; sed -i '' 's/a/b/' src/b.ts; echo 2 > a.json" /p all | tr '\n' ' ')] [$(scv_tc_shell_write_target "cat src/a.ts" /p all)] [$(t "echo 1 > a.json; sed -i '' 's/a/b/' src/b.ts")]"
+[[ "$r" == "[a.json src/b.ts] [] [a.json]" ]] && ok "W11j 쓰는 파일을 모두 낸다(겹침 없이) · 없으면 빈 글 · 셋째 값이 없으면 지금처럼 첫 파일만" || bad "W11j $r"
+p() { scv_tc_shell_scratch_pass "$1" /p "$2"; }
+r="[$(p /tmp/w no)] [$(p /tmp/w yes)] [$(p /p/build no)] [$(p /p no)] [$(p '' no)] [$(p tmp/w no)] [$(p /pp no)]"
+[[ "$r" == "[pass] [keep] [keep] [keep] [keep] [keep] [pass]" ]] && ok "W11e 통과 판정: 프로젝트 밖 · 깃 밖만 pass" || bad "W11e $r"
+LONGC="cd /tmp/w && "; i=0; while (( ${#LONGC} < 20000 )); do i=$((i+1)); LONGC+="echo \"step ${i}\" && "; done
+SECONDS=0; a="$(w "${LONGC}echo 1 > a.py" a.py)"; b="$(w "cd /tmp/w && echo 1 > a.py" a.py)"
+[[ -z "$a" && "$b" == /tmp/w && $SECONDS -le 3 ]] && ok "W11f 셸 글이 16384자를 넘으면 모름, 판정이 3초 안(${SECONDS}초)" || bad "W11f ${SECONDS}초 [$a] [$b]"
+
+echo "── W12 셸 쓰기 검사: 임시 폴더는 지나가고, 깃 작업 폴더와 프로젝트는 막는다"
+SC="$WORK/scratch"; WT="$WORK/wt"; mkdir -p "$SC" "$WT/src"; git init -q "$WT"
+reset; start
+o1="$(gate "cd $SC && echo 1 > gen.py")"
+o2="$(gate "cd $WT && echo 1 > src/gen.py")"
+o3="$(gate "cd $R/src && echo 1 > gen.py")"
+o4="$(gate "cd $SC && echo 1 > $R/src/a.ts")"
+o5="$(gate "cd $WORK/not-yet/sub && echo 1 > gen.py")"
+o6="$(gate "cd ../scratch && sed -i '' 's/a/b/' gen.py")"
+o7="$(gate "cd $SC && python3 - <<'EOF'"$'\n'"open('gen.py','w').write('x')"$'\nEOF')"
+o8="$(gate "cd $SC && echo 1 > gen.py && cd $R && echo 2 > src/gen2.py")"
+o9="$(gate "cd $SC && echo 1 > gen.py && sed -i '' 's/a/b/' $R/src/a.ts")"
+o10="$(gate "cd $SC && echo 1 > gen.py && cd $R && git status")"
+o11="$(gate "F=gen.py; cd $SC; echo 1 > \"\$F\"")"
+[[ -z "$o1" && -z "$o5" && -z "$o6" && -z "$o7" ]] && ok "W12a 프로젝트 밖 · 깃 밖 폴더로 옮긴 뒤 쓰기(내보내기 · 아직 없는 폴더 · 상대 경로로 옮김 · 파이썬 쓰기) → 거절 없음" || bad "W12a [$o1] [$o5] [$o6] [$o7]"
+[[ "$o2" == *"[SCV 쓰기 도구로]"* ]] && ok "W12b 임시 폴더 안의 깃 작업 폴더 → 거절" || bad "W12b [$o2]"
+[[ "$o3" == *"[SCV 쓰기 도구로]"* && "$o4" == *"[SCV 쓰기 도구로]"*"src/a.ts"* ]] && ok "W12c 프로젝트 안의 폴더로 옮김 · 임시 폴더에서 프로젝트의 절대 경로에 씀 → 거절" || bad "W12c [$o3] [$o4]"
+[[ "$o8" == *"[SCV 쓰기 도구로]"*"src/gen2.py"* && "$o9" == *"[SCV 쓰기 도구로]"*"src/a.ts"* ]] && ok "W12d 임시 폴더의 파일과 프로젝트의 파일을 한 명령이 함께 씀 → 프로젝트의 파일로 거절(첫 파일만 보지 않는다)" || bad "W12d [$o8] [$o9]"
+[[ -z "$o10" ]] && ok "W12e 임시 폴더에 쓴 뒤 프로젝트로 돌아와 읽기만 함 → 거절 없음" || bad "W12e [$o10]"
+[[ "$o11" == *"[SCV 쓰기 도구로]"* ]] && ok "W12f 파일 이름을 변수에 담은 뒤 폴더를 옮김(모름) → 거절" || bad "W12f [$o11]"
+
 echo
 [[ $fail -eq 0 ]] && echo "test-shell-write: PASS" || echo "test-shell-write: FAIL"
 exit $fail

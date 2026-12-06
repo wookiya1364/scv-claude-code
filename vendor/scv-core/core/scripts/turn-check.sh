@@ -337,6 +337,42 @@ add_mine() {
   { [[ -f "$S/mine" ]] && cat "$S/mine"; printf '\036\n%s\n' "$1"; } | LC_ALL=C awk "$_SCV_TC_AWK_NEWMINE" >> "$S/mine" 2>/dev/null || true
 }
 
+# @effect other_claims
+# 이유: 이 턴이 시작된 뒤 고쳐진 다른 세션의 목록 파일을 읽어 두 변수에 담는다 — OC_WROTE(남이 쓰기 도구로 쓴 파일)와 OC_HOME(이 턴에 들어간 다른 저장소가 집인 세션이 그 저장소 안에서 제 것으로 적은 파일). 내 턴 폴더와 끝난 세션의 옛 목록은 읽지 않는다
+other_claims() {
+  local me d root f g
+  OC_WROTE=""; OC_HOME=""
+  [[ -f "$S/id" ]] || return 0
+  me="$(cd "$S" 2>/dev/null && pwd -P)" || return 0
+  for d in "$JDIR"/.help-turns/*/.turn-plan "$JDIR/.turn-plan"; do
+    f="$d/wrote"
+    [[ "$f" -nt "$S/id" && ! -L "$d" ]] || continue
+    [[ "$(cd "$d" 2>/dev/null && pwd -P)" != "$me" ]] || continue
+    OC_WROTE+="$(cat "$f" 2>/dev/null)"$'\n'
+  done
+  [[ -s "$S/roots" ]] || return 0
+  while IFS= read -r root; do
+    [[ -n "$root" && "$root" != "$PROJECT" && -d "$root/scv/journal" ]] || continue
+    for d in "$root"/scv/journal/.help-turns/*/.turn-plan "$root/scv/journal/.turn-plan"; do
+      f="$d/wrote"; g="$d/mine"
+      [[ "$f" -nt "$S/id" || "$g" -nt "$S/id" ]] || continue
+      [[ ! -L "$d" && "$(cd "$d" 2>/dev/null && pwd -P)" != "$me" ]] || continue
+      [[ "$f" -nt "$S/id" ]] && OC_WROTE+="$(cat "$f" 2>/dev/null)"$'\n'
+      [[ "$g" -nt "$S/id" ]] && OC_HOME+="$(grep -F -- "$root/" "$g" 2>/dev/null)"$'\n'
+    done
+  done < "$S/roots"
+}
+
+# @effect mine_now
+# 이유: '내 파일' 목록 파일을 읽어, 다른 세션의 파일을 뺀 목록을 낸다 — 다른 세션의 목록이 없으면 파일을 그대로 낸다(지금과 같은 결과). 목록 파일은 고치지 않는다
+mine_now() {
+  [[ -s "$S/mine" ]] || return 0
+  other_claims
+  if [[ -z "${OC_WROTE//$'\n'/}" && -z "${OC_HOME//$'\n'/}" ]]; then cat "$S/mine" 2>/dev/null; return 0; fi
+  scv_tc_foreign_drop "$(cat "$S/mine" 2>/dev/null)" "$(cat "$S/wrote" 2>/dev/null)" "$OC_WROTE" "$OC_HOME" "$PROJECT"
+  printf '\n'
+}
+
 # @effect changed_lines
 # 이유: 이번 턴에 바뀐 파일들의 바뀐 줄 수를 git 과 파일에서 읽어 더한다(작은 일의 한도 검사) — 다른 저장소의 파일과 셀 수 없는 것은 0 으로 둔다
 changed_lines() {
@@ -372,6 +408,32 @@ root_of() {
   d="$p"; [[ -d "$d" ]] || d="$(dirname "$d")"
   while [[ -n "$d" && ! -d "$d" ]]; do d="$(dirname "$d")"; done
   git -C "$d" rev-parse --show-toplevel 2>/dev/null || true
+}
+
+# @effect write_place
+# 이유: 파일 시스템과 git 을 읽어, 쓰려는 파일이 놓일 폴더의 실제 경로와 그 폴더가 깃 저장소 안인지(yes|no)를 탭으로 이어 낸다 — 아직 없는 폴더는 있는 윗폴더로 본다. 알 수 없으면 빈 글
+write_place() {
+  local d; d="$(dirname "$1")"
+  if [[ ! -d "$d" ]]; then
+    case "$1" in *..*) return 0 ;; esac
+    while [[ -n "$d" && "$d" != / && ! -d "$d" ]]; do d="$(dirname "$d")"; done
+  fi
+  d="$(cd "$d" 2>/dev/null && pwd -P)" || return 0
+  [[ -n "$d" ]] || return 0
+  if git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then printf '%s\tyes' "$d"; else printf '%s\tno' "$d"; fi
+}
+
+# @effect shell_place_verdict
+# 이유: 셸 명령이 쓰는 파일 하나가 놓일 자리를 파일 시스템과 git 에서 확인해 pass(폴더를 옮긴 뒤 프로젝트 밖 · 깃 저장소 밖에 씀) 또는 keep 을 낸다 — 폴더를 알 수 없으면 keep
+shell_place_verdict() {
+  local cwd real ingit
+  cwd="$(scv_tc_shell_cwd_at "$1" "$2" "$PROJECT")"
+  [[ -n "$cwd" && "$cwd" != . ]] || { printf keep; return 0; }
+  # 프로젝트 경로는 두 꼴로 본다(실제 경로와 셸이 아는 경로) — 한 꼴에서라도 폴더가 다르거나 모름이면 막는다
+  if [[ "$PWD" != "$PROJECT" && "$(scv_tc_shell_cwd_at "$1" "$2" "$PWD")" != "$cwd" ]]; then printf keep; return 0; fi
+  [[ "$cwd" == /* ]] || cwd="$PROJECT/$cwd"
+  IFS=$'\t' read -r real ingit <<< "$(write_place "$cwd/$2")"
+  scv_tc_shell_scratch_pass "${real:-}" "$PROJECT" "${ingit:-yes}"
 }
 
 # @effect rec_choice_keep
@@ -437,7 +499,7 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ask-denied" "$S/end-denied""$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/wrote" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ask-denied" "$S/end-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
     [[ -s "$S/id" ]] || printf '%08x' "$$" > "$S/id"
@@ -466,6 +528,8 @@ case "$CMD" in
           [[ -z "$r" && "$a" == "$PROJECT"/* ]] && r="$PROJECT"
           [[ -n "$r" ]] && take_snap "$r"
           add_mine "$a"
+          # 쓰기 도구로 쓴 파일은 따로도 적는다(0.123.0+) — 확실한 내 파일이고, 다른 세션은 이 목록을 보고 제 변경에서 뺀다.
+          grep -qxF -- "$a" "$S/wrote" 2>/dev/null || printf '%s\n' "$a" >> "$S/wrote" 2>/dev/null || true
         done ;;
       shell)
         # 셸 명령: 이 프로젝트 · 이미 찍은 저장소(작업 공간 포함) · cd · -C 대상 저장소를 대기 사진으로 찍는다
@@ -503,6 +567,20 @@ case "$CMD" in
     STGT="$(scv_tc_shell_write_target "$SCMD" "$PROJECT")"
     [[ -z "$STGT" && "$PWD" != "$PROJECT" ]] && STGT="$(scv_tc_shell_write_target "$SCMD" "$PWD")"
     [[ -n "$STGT" ]] || exit 0
+    # 폴더를 옮긴 뒤(cd) 프로젝트 밖 · 깃 저장소 밖에 쓰는 파일은 막지 않는다(0.123.0+, 계획 20261206-wookiya1364-shell-gate-write-position 7단계).
+    # 폴더를 알 수 없으면(빈 글) 지금처럼 막는다. 임시 폴더 안의 깃 작업 폴더와 다른 저장소는 실제 코드이므로 막는다.
+    # 한 명령이 쓰는 코드 파일을 모두 본다 — 하나라도 지나갈 수 없으면 그 파일로 막는다(파일이 20개를 넘으면 보지 않고 막는다).
+    if [[ "$(shell_place_verdict "$SCMD" "$STGT")" == pass ]]; then
+      SN=0; SBAD=""; SALL="$(scv_tc_shell_write_target "$SCMD" "$PROJECT" all)"
+      [[ "$PWD" == "$PROJECT" ]] || SALL+=$'\n'"$(scv_tc_shell_write_target "$SCMD" "$PWD" all)"
+      while IFS= read -r ST; do
+        [[ -n "$ST" && "$ST" != "$STGT" ]] || continue
+        SN=$((SN + 1))
+        if (( SN > 20 )) || [[ "$(shell_place_verdict "$SCMD" "$ST")" != pass ]]; then SBAD="$ST"; break; fi
+      done <<< "$SALL"
+      [[ -n "$SBAD" ]] || exit 0
+      STGT="$SBAD"
+    fi
     SKEY="$(printf '%s' "$SCMD" | cksum | tr -cd '0-9 ' | tr ' ' '-')"
     grep -qxF -- "$SKEY" "$S/shell-denied" 2>/dev/null && exit 0
     printf '%s\n' "$SKEY" >> "$S/shell-denied" 2>/dev/null || true
@@ -598,7 +676,7 @@ case "$CMD" in
     source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || exit 0
     FMODE="$(scv_review_mode "$(setting SCV_REVIEW_VISUAL "")")"
     [[ "$FMODE" != off ]] || exit 0
-    EW="$(sed "s#^${PROJECT%/}/##" "$S/mine" 2>/dev/null || true)"
+    EW="$(mine_now | sed "s#^${PROJECT%/}/##" 2>/dev/null || true)"
     EW="$(scv_tc_filter "$EW" "$(cat "$S/host-exempt" 2>/dev/null)")"
     [[ -n "$EW" ]] || exit 0
     ED=0; [[ -e "$S/end-denied" ]] && ED=1
@@ -633,7 +711,7 @@ case "$CMD" in
     [[ -f "$S/id" ]] || exit 0
     [[ -n "${SCV_CHOICE_TOOL:-}" && "$TOOL" == "$SCV_CHOICE_TOOL" ]] || exit 0
     source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null || exit 0
-    AW="$(sed "s#^${PROJECT%/}/##" "$S/mine" 2>/dev/null || true)"
+    AW="$(mine_now | sed "s#^${PROJECT%/}/##" 2>/dev/null || true)"
     AW="$(scv_tc_filter "$AW" "$(cat "$S/host-exempt" 2>/dev/null)")"
     AN=0; [[ -n "$AW" ]] && AN="$(printf '%s\n' "$AW" | grep -c . || true)"
     AD=0; [[ -e "$S/ask-denied" ]] && AD=1
@@ -680,7 +758,8 @@ case "$CMD" in
     BUDGET="$(setting SCV_TURN_CHECK_BUDGET 30)"; [[ "$BUDGET" =~ ^[0-9]+$ ]] || BUDGET=30
     OVER=0
     settle
-    MINE="$(LC_ALL=C sort -u "$S/mine" 2>/dev/null)"   # 옛 버전이 쌓은 중복도 여기서 한 번 걷힌다
+    # 다른 세션이 고친 파일은 뺀다(0.123.0+, 계획 20261207-wookiya1364-other-session-changes-not-mine) — 다른 세션의 목록이 없으면 파일 그대로다.
+    MINE="$(mine_now | LC_ALL=C sort -u 2>/dev/null)"   # 옛 버전이 쌓은 중복도 여기서 한 번 걷힌다
     RREC="$(record_roots)"
     CHANGED=""
     while IFS= read -r root; do

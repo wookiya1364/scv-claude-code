@@ -28,6 +28,7 @@ core/tests/test-false-rejects.sh	2
 core/tests/test-finish-report.sh	54
 core/tests/test-flow-gates.sh	8
 core/tests/test-flow.sh	3
+core/tests/test-foreign-claims.sh	25
 core/tests/test-followups-five.sh	0
 core/tests/test-force-help.sh	7
 core/tests/test-graft-adapter.sh	6
