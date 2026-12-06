@@ -257,6 +257,15 @@ if [[ -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]] \
     _scv_tc_why="$( (cd "$PROJECT_ROOT" && printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" shell-gate --session "$SESSION" 2>/dev/null | head -c 2048) || true)"
     [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
   fi
+  # 0.122.0+ 계획은 액션으로: 아직 없는 계획 글(PLAN.md)을 검토 표시 없이 쓰려 하면 한 번 막는다 — 쓰기 도구도 셸 명령도.
+  # 계획 글을 건드리지 않는 도구 부름은 스크립트를 띄우지 않는다(글자 비교 하나).
+  if [[ "$_scv_tc_kind" == write && "$_scv_tc_p1" == */PLAN.md ]]; then
+    _scv_tc_why="$( (cd "$PROJECT_ROOT" && field '.tool_input.content' | bash "$_scv_tc_sh" plan-gate --session "$SESSION" "$_scv_tc_p1" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
+  elif [[ "$_scv_tc_kind" == shell && "$_scv_tc_cmd" == *PLAN.md* ]]; then
+    _scv_tc_why="$( (cd "$PROJECT_ROOT" && printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" plan-gate --session "$SESSION" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "$_scv_tc_why" ]] && deny "$_scv_tc_why"
+  fi
   # 0.118.0+ 단계 신호 먼저: 대시보드가 켜졌고 진행 중 계획이 있는데 이번 턴에 단계 신호가 없으면 scv 밖 파일의 첫 쓰기를 한 번 막는다.
   if [[ "$_scv_tc_kind" == write && -n "$_scv_tc_p1" ]]; then
     _scv_tc_why="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" write-gate --session "$SESSION" --transcript "$(field '.transcript_path')" "$_scv_tc_p1" 2>/dev/null | head -c 2048) || true)"

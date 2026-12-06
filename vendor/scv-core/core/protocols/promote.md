@@ -352,6 +352,11 @@ writes `evidence/flow.html`), and writes the setting's value into PLAN.md frontm
 or `review_visual: replay`. A plan that carries that mark and has no flow picture cannot write code: the guard
 refuses the write and names this command. With the setting `off`, none of this is done and no mark is written.
 
+**A new plan is written through this action (0.122.0+).** The guard refuses, once, a new PLAN.md that carries
+no `review_visual` mark — written with the write tool or by a shell command — and names this action. The text of
+this action that sits in a long conversation can be an older version's: when that refusal comes, call the action
+again and follow the text that arrives. An existing PLAN.md is never refused, and the same write sent again passes.
+
 ### Step 5 — Write scaffolds (only after the Step 4.5 approval per folder)
 
 **A plan that comes out of another plan (0.118.0+).** When this promote starts while another plan of this project is

@@ -11,6 +11,7 @@
 #   turn-check.sh step    --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 단계 보고 도구면 표시)
 #   turn-check.sh write-gate --dir <턴 폴더> [--transcript <대화 기록>] <경로>   (쓰기 도구 앞: 단계 신호 전의 첫 쓰기면 거절할 이유 한 줄)
 #   turn-check.sh shell-gate --dir <턴 폴더>   (표준 입력: 셸 명령 — 코드 파일을 셸로 고치면 거절할 이유 한 줄, 같은 명령의 두 번째는 지나감)
+#   turn-check.sh plan-gate --dir <턴 폴더> [<경로>]   (표준 입력: 쓰기 도구의 내용, 경로가 없으면 셸 명령 — 검토 표시 없는 새 계획 글이면 거절할 이유 한 줄, 한 턴에 한 번)
 #   turn-check.sh ask     --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 선택 도구면 — 일하는 중의 질문이면 거절할 이유 한 줄, 아니면 빈 값)
 #   turn-check.sh info                               → TURN_ID: … · TURN_REQ: … (plan-link 이 읽음)
 #   turn-check.sh close   --dir <턴 폴더> --kind startup|resume|clear|compact   (세션 시작 훅: 새로 열기 · 다시 열기면 앞 턴을 끝난 것으로 표시)
@@ -558,6 +559,33 @@ case "$CMD" in
         exit 0
       fi
     done
+    exit 0
+    ;;
+
+  plan-gate)
+    # 새 계획 글을 쓰는 자리(0.122.0+, 계획 20261206-wookiya1364-new-plan-needs-review-mark): 아직 없는 계획 글(PLAN.md)을 검토 표시
+    # (review_visual) 없이 쓰려 하면 거절할 이유 한 줄을 낸다 — 계획 하나에 한 턴에 한 번. 경로가 인자로 오면 쓰기 도구(표준 입력: 쓸 내용),
+    # 없으면 셸 명령(표준 입력: 명령 글)이다. 판정은 순수 함수 scv_flow_plan_gate, 여기는 읽기와 표시 하나.
+    # 설정 SCV_REVIEW_VISUAL=off, 이미 있는 계획 글, 표시가 있는 글, 계획 글이 아닌 파일은 모두 의견 없음(지나감).
+    state_dir "$DIR" || exit 0
+    [[ -f "$S/id" ]] || exit 0
+    source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || exit 0
+    FMODE="$(scv_review_mode "$(setting SCV_REVIEW_VISUAL "")")"
+    [[ "$FMODE" != off ]] || exit 0
+    PBODY="$(head -c 65536 2>/dev/null || true)"
+    PREL="${PATHS[0]:-}"
+    [[ -n "$PREL" ]] || PREL="$(scv_tc_shell_plan_target "$PBODY")"
+    [[ -n "$PREL" ]] || exit 0
+    case "$PREL" in "$PROJECT"/*) PREL="${PREL#"$PROJECT"/}" ;; "$PWD"/*) PREL="${PREL#"$PWD"/}" ;; /*) exit 0 ;; esac
+    PFOLD="$(scv_flow_plan_path "$PREL" "$PROMOTE")"
+    [[ -n "$PFOLD" ]] || exit 0
+    PHAS=no; [[ -e "$PROMOTE/$PFOLD/PLAN.md" ]] && PHAS=yes
+    PDEN=0; grep -qxF -- "$PFOLD" "$S/plan-denied" 2>/dev/null && PDEN=1
+    if [[ "$(scv_flow_plan_gate "$FMODE" "$PFOLD" "$PHAS" "$(scv_flow_plan_mark "$PBODY")" "$PDEN")" == deny ]]; then
+      printf '%s\n' "$PFOLD" >> "$S/plan-denied" 2>/dev/null || exit 0
+      printf '[SCV 계획은 액션으로] 새 계획 글 %s/%s/PLAN.md 에 검토 표시(review_visual)가 없다 — 계획 쓰기 액션(promote)을 지금 다시 불러 그 글대로 써라. 대화에 남아 있는 액션 글은 옛 판일 수 있다: 지금의 글은 윤곽 질문 전에 흐름 그림을 만들어 보이고, 승인 뒤 흐름 자료(FLOW.json) · 흐름 그림 · 표시를 함께 쓴다. 액션을 쓸 수 없는 일이면 같은 쓰기를 다시 보내라 — 두 번째는 지나가고, 그 계획은 흐름 그림 없는 계획으로 남는다.\n' \
+        "$PROMOTE" "$PFOLD"
+    fi
     exit 0
     ;;
 

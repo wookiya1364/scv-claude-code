@@ -888,3 +888,28 @@ scv_tc_shell_write_target() {
   done
   return 0
 }
+
+# @pure
+# 역할: 셸 명령이 쓰는 자리(내보내기 · tee 의 대상) 가운데 계획 글(PLAN.md) 경로 하나를 낸다 — 없으면 빈 글
+# 종류: 고르기/turn
+# 예: "cat > scv/promote/p-a/PLAN.md <<'EOF'" → "scv/promote/p-a/PLAN.md"
+# 예: 'D=scv/promote/p-a; mkdir -p "$D" && cat > "$D/PLAN.md" <<EOF' → "scv/promote/p-a/PLAN.md"
+# 예: "printf x | tee -a /p/scv/promote/p-a/PLAN.md" → "/p/scv/promote/p-a/PLAN.md"
+# 예: "cat scv/promote/p-a/PLAN.md" → ""
+# 예: "echo 'scv/promote/p-a/PLAN.md 를 고쳤음' > notes.txt" → ""
+# 예: "cat > scv/promote/p-a/TESTS.md <<EOF" → ""
+# <셸 명령 글> → 경로(명령에 적힌 꼴, 앞의 변수는 같은 명령의 대입으로 풂) | 빈 글.
+# 쓰는 자리만 본다(scv_tc_shell_write_target 과 같은 꼴). 어느 폴더의 계획 글인지는 부르는 쪽이 가린다(scv_flow_plan_path).
+scv_tc_shell_plan_target() {
+  local cmd="${1:-}" rest cand whole gt=$'\x3e' lt=$'\x3c'
+  local re_redir="(${gt}${gt}?|(^|[[:space:]|;&(])tee[[:space:]]+(-a[[:space:]]+)?)[[:space:]]*['\"]?([^[:space:]'\";&|${lt}${gt}()]+)(['\"]|[[:space:];&|)]|$)"
+  case "$cmd" in *PLAN.md*) ;; *) return 0 ;; esac
+  rest="$cmd"
+  while [[ "$rest" =~ $re_redir ]]; do
+    cand="${BASH_REMATCH[4]}"; whole="${BASH_REMATCH[0]}"
+    cand="$(scv_tc_shell_resolve "$cand" "$cmd")"
+    case "$cand" in PLAN.md|*/PLAN.md) printf '%s' "$cand"; return 0 ;; esac
+    rest="${rest#*"$whole"}"
+  done
+  return 0
+}

@@ -457,3 +457,63 @@ scv_flow_end_gate() {
   if [[ "$mode" == off || "$mark" != replay || "$state" == ok ]]; then printf 'allow'; return 0; fi
   if [[ "$where" == archive || "$denied" != 1 ]]; then printf 'deny'; else printf 'allow'; fi
 }
+
+# @pure
+# 역할: 경로가 계획 글(계획 폴더 바로 아래의 PLAN.md) 자리인지 읽어 계획 폴더 이름을 낸다 — 아니면 빈 글
+# 종류: 고르기/flow
+# 예: "scv/promote/p-a/PLAN.md" → "p-a"
+# 예: "./scv/promote/p-a/PLAN.md" → "p-a"
+# 예: "FE/scv/promote/p-a/PLAN.md" "FE/scv/promote" → "p-a"
+# 예: "scv/promote/p-a/TESTS.md" → ""
+# 예: "scv/promote/p-a/sub/PLAN.md" → ""
+# 예: "scv/archive/p-a/PLAN.md" → ""
+# 예: "src/PLAN.md" → ""
+# <프로젝트 기준 경로> [계획 폴더들의 자리, 기본 scv/promote] → 계획 폴더 이름 | 빈 글.
+scv_flow_plan_path() {
+  local rel="${1:-}" root="${2:-scv/promote}" name
+  rel="${rel#./}"; root="${root%/}"
+  [[ "$rel" == "$root"/*/PLAN.md ]] || return 0
+  name="${rel#"$root"/}"; name="${name%/PLAN.md}"
+  [[ -n "$name" && "$name" != */* ]] && printf '%s' "$name"
+  return 0
+}
+
+# @pure
+# 역할: 쓰려는 글에 검토 표시 줄(review_visual: flow | replay)이 있는지 읽는다
+# 종류: 판정/flow
+# 예: $'---\ntitle: a\nreview_visual: replay\n---\n# a' → "yes"
+# 예: $'---\nreview_visual: flow   # 흐름 그림만\n---' → "yes"
+# 예: $'cat > scv/promote/p/PLAN.md <<EOF\n---\nreview_visual: replay\n---\nEOF' → "yes"
+# 예: $'---\ntitle: a\n---\n# a' → "no"
+# 예: $'---\n# review_visual: replay\n---' → "no"
+# 예: $'---\nreview_visual: off\n---' → "no"
+# 예: "표시(review_visual: replay)가 있는 계획" → "no"
+# <글 — 쓰기 도구의 내용 또는 셸 명령 글> → yes | no. 줄의 처음에 있는 표시만 센다(주석 줄 · 글 속의 낱말은 세지 않는다).
+scv_flow_plan_mark() {
+  local nl=$'\n' re
+  re="(^|${nl})review_visual:[[:space:]]*(flow|replay)[[:space:]]*(#[^${nl}]*)?(${nl}|\$)"
+  if [[ "${1:-}" =~ $re ]]; then printf 'yes'; else printf 'no'; fi
+}
+
+# @pure
+# 역할: 새 계획 글의 쓰기를 막을지 정한다 — 검토 표시 없이 처음 쓰는 계획 글을 한 번 막아 계획 쓰기 액션을 다시 부르게 한다
+# 종류: 판정/flow
+# 예: replay p-a no no 0 → "deny"
+# 예: flow p-a no no 0 → "deny"
+# 예: off p-a no no 0 → "allow"
+# 예: replay "" no no 0 → "allow"
+# 예: replay p-a yes no 0 → "allow"
+# 예: replay p-a no yes 0 → "allow"
+# 예: replay p-a no no 1 → "allow"
+# <설정값 off|flow|replay> <계획 폴더 이름(계획 글 자리가 아니면 빈 글)> <그 파일이 이미 있음 yes|no> <쓰는 글에 표시 있음 yes|no> <이 계획을 이미 막음 0|1> → deny | allow.
+# 검토 자료(흐름 그림 · 표시)는 계획 쓰기 액션의 글이 만든다. 액션 없이 쓴 계획은 표시가 없어 흐름 그림 문을 그냥 지나갔다
+# (2026-12-06 실제 세션: 옛 판의 액션 글이 대화에 남은 채 계획을 직접 썼고, 열린 계획 40개에 흐름 그림이 0개였다).
+# 한 번만 막는 까닭: 액션을 쓸 수 없는 일(스크립트가 만드는 계획)까지 멈추면 안 된다. 이미 있는 계획 글의 고치기는 막지 않는다.
+scv_flow_plan_gate() {
+  local mode="${1:-replay}" folder="${2:-}" exists="${3:-no}" mark="${4:-no}" denied="${5:-0}"
+  if [[ "$mode" != off && -n "$folder" && "$exists" != yes && "$mark" != yes && "$denied" != 1 ]]; then
+    printf 'deny'
+  else
+    printf 'allow'
+  fi
+}
