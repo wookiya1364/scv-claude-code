@@ -436,7 +436,7 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ask-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ask-denied" "$S/end-denied""$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
     [[ -s "$S/id" ]] || printf '%08x' "$$" > "$S/id"
@@ -530,6 +530,62 @@ case "$CMD" in
       : > "$S/write-denied" 2>/dev/null || true
       printf '[SCV 단계 먼저] 진행 중 계획이 있는데 이번 턴에 단계 신호가 아직 없다 — 파일을 고치기 전에 지금 하는 계획의 단계를 %s 로 알려라(state doing). 그래야 SCV 창이 지금 하는 계획을 바로 보인다. 계획 밖의 일이면 먼저 계획에 적어라(plan-link.sh). 이 거절은 이번 턴에 한 번뿐이다.\n' "$SCV_STEP_TOOL"
     fi
+    exit 0
+    ;;
+
+  flow-gate)
+    # 쓰기 도구 앞(0.120.0+, 계획 20261206-wookiya1364-review-flow-replay-gallery): 표시(review_visual)가 있는 진행 중 계획에
+    # 만들기 전 흐름 그림이 없으면 scv 밖 파일의 쓰기에 거절할 이유 한 줄을 낸다 — 그림이 생길 때까지. 판정은 순수 함수
+    # scv_flow_gate, 여기는 읽기뿐. 설정 SCV_REVIEW_VISUAL=off, 표시 없는 계획, jq 없음은 모두 의견 없음(지나감).
+    WREL="${PATHS[0]:-}"; [[ -n "$WREL" ]] || exit 0
+    case "$WREL" in "$PROJECT"/*) WREL="${WREL#"$PROJECT"/}" ;; "$PWD"/*) WREL="${WREL#"$PWD"/}" ;; /*) exit 0 ;; esac
+    [[ "$WREL" == scv/* ]] && exit 0
+    source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || exit 0
+    FMODE="$(scv_review_mode "$(setting SCV_REVIEW_VISUAL "")")"
+    [[ "$FMODE" != off ]] || exit 0
+    for FP in $(active_plans); do
+      FMARK="$(scv_plan_fm_get "$(head -c 16384 "$PROMOTE/$FP/PLAN.md" 2>/dev/null)" review_visual)"
+      [[ "$FMARK" == flow || "$FMARK" == replay ]] || continue
+      FST="$(bash "$SCRIPT_DIR/flow.sh" state "$PROMOTE/$FP" 2>/dev/null | sed -n 's/^FLOW: //p')"
+      [[ -n "$FST" ]] || continue
+      FHAS=no; [[ "$FST" == ok ]] && FHAS=yes
+      if [[ "$(scv_flow_gate "$FMODE" "$FMARK" "$FHAS" "$WREL")" == deny ]]; then
+        if [[ "$FST" == bad ]]; then
+          printf '[SCV 흐름 그림 먼저] 계획 %s 의 흐름 자료(FLOW.json)가 틀렸다 — bash %s check %s 로 틀린 점을 보고 고친 뒤, bash %s page %s 로 흐름 그림을 만들어 사람에게 보여라. 그 뒤에 코드를 고친다.\n' "$FP" "$SCRIPT_DIR/flow.sh" "$FP" "$SCRIPT_DIR/flow.sh" "$FP"
+        else
+          printf '[SCV 흐름 그림 먼저] 계획 %s 에 만들기 전 흐름 그림이 없다 — 코드를 고치기 전에 계획 폴더에 FLOW.json(칸 nodes · 화살표 edges)을 쓰고, bash %s page %s 로 흐름 그림(evidence/flow.html)을 만들어 사람에게 보여라. 사람은 코드가 아니라 그 그림으로 검토한다.\n' "$FP" "$SCRIPT_DIR/flow.sh" "$FP"
+        fi
+        exit 0
+      fi
+    done
+    exit 0
+    ;;
+
+  end-gate)
+    # 선택 도구 앞(0.120.0+): 표시가 replay 인 진행 중 계획에 만든 뒤의 재생 화면이 없거나 기록보다 낡았으면, 이 세션이 파일을
+    # 바꾼 뒤의 질문을 한 턴에 한 번 거절할 이유를 낸다 — 끝 확인은 재생 화면을 보며 받는다. 보관은 work.sh 가 언제나 막는다.
+    state_dir "$DIR" || exit 0
+    [[ -f "$S/id" ]] || exit 0
+    [[ -n "${SCV_CHOICE_TOOL:-}" && "$TOOL" == "$SCV_CHOICE_TOOL" ]] || exit 0
+    source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || exit 0
+    FMODE="$(scv_review_mode "$(setting SCV_REVIEW_VISUAL "")")"
+    [[ "$FMODE" != off ]] || exit 0
+    EW="$(sed "s#^${PROJECT%/}/##" "$S/mine" 2>/dev/null || true)"
+    EW="$(scv_tc_filter "$EW" "$(cat "$S/host-exempt" 2>/dev/null)")"
+    [[ -n "$EW" ]] || exit 0
+    ED=0; [[ -e "$S/end-denied" ]] && ED=1
+    for FP in $(active_plans); do
+      FMARK="$(scv_plan_fm_get "$(head -c 16384 "$PROMOTE/$FP/PLAN.md" 2>/dev/null)" review_visual)"
+      [[ "$FMARK" == replay ]] || continue
+      FST="$(bash "$SCRIPT_DIR/flow.sh" state "$PROMOTE/$FP" 2>/dev/null | sed -n 's/^REPLAY: //p')"
+      [[ -n "$FST" ]] || continue
+      if [[ "$(scv_flow_end_gate "$FMODE" "$FMARK" "$FST" ask "$ED")" == deny ]]; then
+        : > "$S/end-denied" 2>/dev/null || exit 0
+        printf '[SCV 재생 화면 먼저] 계획 %s 의 재생 화면이 %s — 끝 확인은 재생 화면을 보며 받는다. 시험과 실행을 bash %s run %s --node <칸들> -- <명령> 으로 돌려 기록한 뒤 bash %s replay %s 로 재생 화면(evidence/replay.html)을 만들고, 질문 카드에 실어 다시 물어라. 이 질문이 끝 확인이 아니면(되돌릴 수 없는 일의 확인 등) 같은 질문을 다시 보내라 — 이 거절은 한 턴에 한 번뿐이다.\n' \
+          "$FP" "$([[ "$FST" == stale ]] && printf '기록보다 낡았다' || printf '없다')" "$SCRIPT_DIR/flow.sh" "$FP" "$SCRIPT_DIR/flow.sh" "$FP"
+        exit 0
+      fi
+    done
     exit 0
     ;;
 

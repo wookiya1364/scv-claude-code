@@ -210,6 +210,21 @@ if [[ "$MODE" == "archive" ]]; then
     echo "ERROR: not archived — fill every field of $TARGET_DIR/WRAPUP.md, then run the archive again" >&2
     exit 1
   fi
+  # 0.120.0+ 검토 자료(계획 20261206-wookiya1364-review-flow-replay-gallery): 표시가 replay 인 계획은 만든 뒤의 재생 화면이
+  # 있어야 보관된다 — 없거나 기록보다 낡았으면 아무것도 옮기지 않는다. 설정 off · 표시 없는 계획 · jq 없음은 지나간다.
+  if [[ -f "$SCRIPT_DIR/flow.sh" && -f "$SCRIPT_DIR/lib/flow.sh" ]] && command -v jq >/dev/null 2>&1; then
+    declare -F scv_flow_end_gate >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || true
+    declare -F settings_get >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
+    RV_SET=""; declare -F settings_get >/dev/null 2>&1 && RV_SET="$(settings_get SCV_REVIEW_VISUAL 2>/dev/null | tr -d '"[:space:]')"
+    RV_STATE="$(bash "$SCRIPT_DIR/flow.sh" state "$TARGET_DIR" 2>/dev/null)"
+    RV_MARK="$(printf '%s\n' "$RV_STATE" | sed -n 's/^MARK: //p')"
+    RV_REPLAY="$(printf '%s\n' "$RV_STATE" | sed -n 's/^REPLAY: //p')"
+    if declare -F scv_flow_end_gate >/dev/null 2>&1 && [[ -n "$RV_REPLAY" ]] \
+       && [[ "$(scv_flow_end_gate "$(scv_review_mode "$RV_SET")" "$RV_MARK" "$RV_REPLAY" archive 0)" == deny ]]; then
+      echo "ERROR: not archived — 재생 화면이 $([[ "$RV_REPLAY" == stale ]] && printf '기록보다 낡았다' || printf '없다'): 시험과 실행을 flow.sh run 으로 돌려 기록하고 flow.sh replay $NAME 로 만든 뒤 다시 보관한다" >&2
+      exit 1
+    fi
+  fi
   # 0.107.0+ 끝내는 문(계획 20261129-wookiya1364-one-shot-loop): 이번 일이 안 쓰게 만든 코드 · 없는 함수를 부르는 시험이 남았거나
   # 순수 함수 사전이 코드와 다르면 옮기지 않는다. 사전이 주석에서 만들어지는 프로젝트는 검사 앞에서 사전을 다시 만든다(사전이 원본인
   # 프로젝트는 만들지 않는다 — 원본을 고쳐 쓰지 않는다). 검사 스크립트나 사전이 없으면 그 검사는 건너뛴다.

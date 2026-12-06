@@ -502,6 +502,38 @@ A message the user sends while the turn is still running — or after stopping i
 record already made still counts, and files changed before the message still need one.
 Step 9c-2 brings A back when B is archived.
 
+### Step 6c — Record real runs on the flow picture (0.120.0+)
+
+Applies to a plan whose PLAN.md frontmatter carries `review_visual: replay`, unless the project setting
+`SCV_REVIEW_VISUAL` is `off`. The person checks the finished work on a **replay page**: the real log on one
+side, the plan's flow picture on the other, the boxes each run passed coloured step by step. Its log comes only
+from commands run through the recorder — so run the tests and the commands that show the thing working this way:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" run "<SCV_DIR>/promote/<slug>" --node <box>,<box>,… [--label "<name>"] -- <command…>
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" run "<SCV_DIR>/promote/<slug>" --mark '<text in an output line>=<box>,<box>' [--mark …] -- <command…>
+```
+
+`--node` records the whole run as one step that passed those boxes, in order. `--mark` makes one step of every
+output line that holds the text (a test file that prints one line per case) — repeat it per case. The recorder
+runs the command unchanged (same output, same exit code) and appends the real output to the plan's
+`TRACE.jsonl`; only the recorder writes that file (the guard refuses any other write). Name the boxes of the path the run
+really took — the page shows the command beside its output, so a reader sees what was run. Cover every branch
+of the picture you can: a box no run passed stays uncoloured on the page, and that is what the person will ask
+about. When the built behaviour no longer matches the picture, fix `FLOW.json` and run `flow.sh page` again —
+say so in the end report.
+
+Before the end question, build the page and put it on the question (the host's question card, a published page,
+or the file):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" replay "<SCV_DIR>/promote/<slug>"
+```
+
+It writes `evidence/replay.html` and prints `UNVISITED:` — the boxes no run passed; name them in the end report.
+Without a replay page, or with one older than the record, the end question is refused once per turn and the
+archive is refused until the page exists.
+
 ### Step 7 — Run TESTS
 
 Execute the command(s) from the TESTS.md run section via the `Bash` tool — through the evidence-recording wrapper (v0.35.0+), so the files this run produces are credited to this plan:

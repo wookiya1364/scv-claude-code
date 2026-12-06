@@ -324,6 +324,34 @@ That answer **is** the per-folder approval Step 5 needs — never a second confi
 files are written, so the user is not asked more often than before. Fixing a story is cheap in an
 outline and costly once paragraphs exist (`contracts/writing.md`).
 
+**The outline is shown with its flow picture (0.120.0+).** A person reviews how the thing will behave from a
+picture, not from prose or code. Unless the project setting `SCV_REVIEW_VISUAL` is `off` (values: `off` ·
+`flow` · `replay`; absent or unknown = `replay`), write the plan's behaviour as flow data **before** the outline
+question — a JSON file in a temporary place, nothing in the project yet:
+
+```json
+{ "title": "<what flows>",
+  "nodes": [ { "id": "start", "label": "<short text>", "kind": "start" },
+             { "id": "check", "label": "<a question?>", "kind": "decision" },
+             { "id": "done", "label": "<short text>", "kind": "end" } ],
+  "edges": [ { "from": "start", "to": "check" }, { "from": "check", "to": "done", "label": "예" } ] }
+```
+
+`kind` is `start` · `step` · `decision` · `end`; ids use letters, digits, `-` and `_`; a label has at most 24
+characters; every box is reached from the start. Boxes are what the built thing does — its branches included,
+because a branch nobody draws is a branch nobody checks. Then draw it and show it with the outline question
+(the host's question card, a published page, or the file itself):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" page --flow <temporary FLOW.json> --out <temporary flow.html>
+```
+
+The script draws the same data the same way every time; always let the script draw the picture. After the approval,
+Step 5 writes the data into the plan folder as `FLOW.json`, runs `flow.sh page "scv/promote/<folder>"` (it
+writes `evidence/flow.html`), and writes the setting's value into PLAN.md frontmatter as `review_visual: flow`
+or `review_visual: replay`. A plan that carries that mark and has no flow picture cannot write code: the guard
+refuses the write and names this command. With the setting `off`, none of this is done and no mark is written.
+
 ### Step 5 — Write scaffolds (only after the Step 4.5 approval per folder)
 
 **A plan that comes out of another plan (0.118.0+).** When this promote starts while another plan of this project is
@@ -370,6 +398,9 @@ refs: []
 # person picks (/scv:work Step 5d-2). A plan that carries this number uses it; the project setting SCV_VARIANTS is for plans without it. variant_hints: one approach line per variant, in order.
 # variants: 3
 # variant_hints: ["<approach of v1>", "<approach of v2>", "<approach of v3>"]
+# Written by this action when the project setting SCV_REVIEW_VISUAL is flow or replay (Step 4.5): the plan has a flow
+# picture before it is built (flow · replay) and a replay page after (replay). Never added to a plan written without one.
+# review_visual: replay
 ---
 
 # <TITLE>
