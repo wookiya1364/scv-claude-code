@@ -978,6 +978,7 @@ The helper picks the base branch — `epic/<epic>` when `archive/<slug>/PLAN.md`
 Failure cases:
 - Current branch equals the base branch (e.g., invoked on main) → tell the user to switch to a feature branch. SCV does NOT auto-switch (preserves the user's working context).
 - Uncommitted changes outside the SCV records (implementation code, etc.) → the helper lists them and exits 1 before re-running tests, moving, committing or pushing anything (v0.63.0+). Relay the list; the user commits them (or sets aside what does not belong), then re-invoke. `--dry-run` shows the same list as a warning.
+- The project's PR precheck fails (`scv/scv_settings.json` `SCV_PR_PRECHECK` names a command; no value means no precheck) → the helper shows the failed test names and the failing lines and exits 1 before moving, committing or pushing anything. Fix what it names, then re-invoke. Content that already passed is not run again; `--dry-run` never runs it.
 - gh CLI not authenticated → tell the user to run `gh auth login`.
 - No changes to commit (already committed/pushed) → just runs gh pr create.
 

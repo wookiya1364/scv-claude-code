@@ -145,3 +145,4 @@ core/tests/test-one-shot-loop.sh	15
 core/tests/test-resume-after-clear.sh	10
 core/tests/test-variants.sh	15
 core/tests/test-fan-out-work.sh	5
+core/tests/test-pr-precheck.sh	3

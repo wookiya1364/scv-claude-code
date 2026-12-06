@@ -39,6 +39,7 @@
     "SCV_PR_NOTIFY": "PR 생성/갱신 후 slug 증적(성공 포함)을 알림 채널에도 게시: on(기본) | off. NOTIFIER_PROVIDER 설정 시에만 동작.",
     "SCV_PR_PLATFORM": "PR/MR 플랫폼: github | gitlab. 비우면 원격 주소로 감지.",
     "SCV_PR_BASE": "PR 대상 브랜치 (예: develop). 에픽 계획은 epic/<slug> 가 먼저. 비우면 origin 기본 브랜치.",
+    "SCV_PR_PRECHECK": "PR 을 만들기 전에 돌릴 검사 명령 (예: bash tests/run.sh). 실패하면 PR 을 만들지 않음. 같은 내용으로 이미 통과했으면 다시 돌지 않음. 비우면 검사 없음.",
     "GITLAB_HOST": "GitLab 주소 (gitlab 일 때). 기본 https://gitlab.com.",
     "SCV_ATTACHMENTS_BACKEND": "PR 영상 저장 방식: git-orphan (기본). s3/r2 는 예정.",
     "SCV_ATTACHMENTS_BRANCH": "영상을 두는 고아 브랜치 이름. 기본 scv-attachments.",
@@ -98,6 +99,7 @@
 
   "SCV_PR_PLATFORM": "",
   "SCV_PR_BASE": "",
+  "SCV_PR_PRECHECK": "",
   "GITLAB_HOST": "https://gitlab.com",
 
   "SCV_ATTACHMENTS_BACKEND": "git-orphan",
