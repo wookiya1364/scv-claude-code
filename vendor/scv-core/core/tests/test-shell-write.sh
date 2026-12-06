@@ -31,6 +31,45 @@ echo "── W2 순수: 막지 않는 명령"
 r="[$(t 'cat src/a.ts')] [$(t 'grep -n foo src/a.ts > /dev/null')] [$(t 'bash core/tests/x.sh > /tmp/log.txt 2>&1')] [$(t "sed -i '' 's/a/b/' scv/promote/x/PLAN.md")] [$(t $'python3 - <<\'EOF\'\nopen(\'scv/x.json\',\'w\').write(\'1\')\nEOF')] [$(t 'echo x > /tmp/a.ts')] [$(t 'echo x > ../other/a.ts')] [$(t 'cat a.ts | tee -a notes.txt')] [$(t "sed -i '' 's/a/b/' node_modules/p/i.js")] [$(t "sed -n '1,5p' src/a.ts")]"
 [[ "$r" == "[] [] [] [] [] [] [] [] [] []" ]] && ok "W2 읽기 · 버리는 출력 · 임시 파일 · scv 안 · 프로젝트 밖 · 코드 아닌 파일 · node_modules · sed -n → 빈 글" || bad "W2 $r"
 
+echo "── W5 순수: 쓰는 자리가 아닌 곳의 파일 이름으로는 막지 않는다 (계획 20261206-wookiya1364-shell-gate-write-position)"
+NOTE=$'python3 - <<\'EOF\'\nopen(\'scv/raw/note.md\',\'a\').write(\'src/a.ts 를 고침\')\nEOF'
+r="[$(t "$NOTE")] [$(t "bash tools/build.sh && python3 -c \"open('/tmp/r.txt','w').write('ok')\"")] [$(t "grep -n x src/a.ts; sed -i '' 's/a/b/' scv/promote/x/PLAN.md")] [$(t 'P=/tmp/work; echo 1 > "$P/out.json"')] [$(t 'bash tools/teeth/build.sh | bash tools/teeth/up.sh')]"
+[[ "$r" == "[] [] [] [] []" ]] && ok "W5 글 속 파일 이름 · 실행만 하는 파일 · 읽기만 하는 파일 · 임시 폴더를 가리키는 변수 · 낱말 속 tee 글자 → 빈 글" || bad "W5 $r"
+
+echo "── W6 순수: 진짜 편집은 그대로 막는다"
+PW=$'python3 - <<\'EOF\'\nfrom pathlib import Path\nPath(\'lib/m.py\').write_text(\'x\')\nEOF'
+r="[$(t 'echo 1 >> src/log.json')] [$(t 'echo x | tee src/a.ts')] [$(t "sed -i 's/a/b/' src/a.ts")] [$(t "$PW")]"
+[[ "$r" == "[src/log.json] [src/a.ts] [src/a.ts] [lib/m.py]" ]] && ok "W6 덧붙여 내보내기 · tee · GNU 꼴의 sed -i · write_text → 그 파일" || bad "W6 $r"
+r="[$(t "sed -i '' 's/a|b/c;d/' src/a.ts")] [$(t 'sed -i -E "s/(x|y)&z/w/" src/b.ts')] [$(t "cd web && sed -i '' -e 's/a/b/' -e 's/c/d/' src/c.css")]"
+[[ "$r" == "[src/a.ts] [src/b.ts] [src/c.css]" ]] && ok "W6b sed 식 안에 | ; & 가 있어도 → 그 파일" || bad "W6b $r"
+
+echo "── W7 순수: 다른 토막의 파일은 보지 않는다"
+r="[$(t "cat src/a.ts; sed -i '' 's/a/b/' scv/promote/x/PLAN.md")] [$(t "sed -i '' 's/a/b/' /tmp/x.txt && node tools/run.js")] [$(t "git commit -m \"note\" && sed -i '' 's/a/b/' notes.txt")]"
+[[ "$r" == "[] [] []" ]] && ok "W7 sed -i 가 있는 토막에 프로젝트의 코드 파일이 없음 → 빈 글" || bad "W7 $r"
+
+echo "── W8 순수: 경로 앞의 변수를 푼다"
+r="[$(t "F=src/a.ts; sed -i '' 's/a/b/' \"\$F\"")] [$(t 'D=src; echo 1 > "$D/out.json"')] [$(t 'D=/tmp/w; echo 1 > "$D/out.json"')] [$(t "for f in src/a.ts src/b.ts; do sed -i '' 's/a/b/' \"\$f\"; done")] [$(t "for f in notes.txt log.md; do sed -i '' 's/a/b/' \"\$f\"; done")] [$(t 'echo 1 > "$UNKNOWN/out.json"')] [$(t 'D="$(mktemp -d)"; echo 1 > "$D/out.json"')]"
+[[ "$r" == "[src/a.ts] [src/out.json] [] [src/a.ts] [] [] []" ]] && ok "W8 대입 · for 목록으로 풀면 그 파일, 임시 폴더 · 코드 아닌 목록 · 못 푸는 변수 · 명령 치환 → 빈 글" || bad "W8 $r"
+r="[$(scv_tc_shell_for_list f 'for f in *.ts; do cat "$f"; done')]"
+[[ "$r" == "[*.ts]" ]] && ok "W8b for 목록의 별표는 펼치지 않는다(파일 시스템을 보지 않음)" || bad "W8b $r"
+
+echo "── W9 순수: 파일을 쓰는 스크립트 — 따옴표째 적힌 코드 파일 이름만 본다"
+S1=$'python3 - <<\'EOF\'\nopen(\'/tmp/r.txt\',\'w\').write(\'done: src/a.ts\')\nEOF'
+S2=$'python3 - <<\'EOF\'\nnames=[\'src/a.ts\']\nopen(\'/tmp/r.txt\',\'w\').write(str(names))\nEOF'
+r="[$(t "$S1")] [$(t "$S2")] [$(t "node -e \"require('fs').writeFileSync('src/gen.js','x')\"")]"
+[[ "$r" == "[] [src/a.ts] [src/gen.js]" ]] && ok "W9 글 속 이름 → 빈 글 · 따옴표째 적힌 이름 → 그 파일 · node 쓰기 → 그 파일" || bad "W9 $r"
+
+echo "── W10 순수: 토막 내기 — 따옴표 · 한글 · 긴 글"
+r="$(scv_tc_shell_segments "echo 가; sed -i '' 's/가|나/다;라/' 한글.ts && cat \"a;b\" | wc")"
+[[ "$r" == $'echo 가\n sed -i \'\' \'s/가|나/다;라/\' 한글.ts \n\n cat "a;b" \n wc' ]] && ok "W10a 따옴표 밖의 ; & | 에서만 자르고 한글이 깨지지 않음" || bad "W10a [$r]"
+k="가나다"; scv_tc_shell_segments "x; y" >/dev/null; [[ ${#k} -eq 3 ]] && ok "W10b 함수를 부른 뒤에도 글자 수 세기가 그대로(언어 설정을 남기지 않음)" || bad "W10b ${#k}"
+Q="sed -i '' 's/a/b/' src/long.ts \"$(printf 'x%.0s' {1..600})\"; cat notes.txt"
+[[ "$(t "$Q")" == "src/long.ts" ]] && ok "W10c 256바이트보다 긴 따옴표 글이 있어도 토막이 맞음" || bad "W10c [$(t "$Q")]"
+LONG=""; i=0; while (( ${#LONG} < 20000 )); do i=$((i+1)); LONG+="echo \"step ${i}: it's fine\" | grep -c 'x|y' && "; done
+SECONDS=0; a="$(t "${LONG}true")"; b="$(t "sed -i '' 's/a|b/c;d/' notes.txt; ${LONG}true")"; c="$(t "${LONG}sed -i '' 's/a/b/' src/a.ts")"
+[[ -z "$a" && -z "$b" && $SECONDS -le 3 ]] && ok "W10d 2만 자 명령 셋의 판정이 3초 안(${SECONDS}초)" || bad "W10d ${SECONDS}초 [$a] [$b]"
+[[ "$c" == "src/a.ts" ]] && ok "W10e 16384자 뒤에 있는 sed -i 의 파일도 잡는다(뒤의 글은 한 토막)" || bad "W10e [$c]"
+
 echo "── 저장소 준비"
 R="$WORK/repo"; mkdir -p "$R/scv/promote" "$R/src"; cd "$R" || exit 1
 git init -q . && git config user.email t@t && git config user.name t
