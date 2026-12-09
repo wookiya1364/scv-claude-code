@@ -2,7 +2,7 @@
 name: ask-mode
 description: "Switch when SCV asks you: ends (the default: only at the start, the end, and before irreversible acts) or all (every decision). No argument flips it. Use whenever the user wants SCV to stop asking mid-work, or to ask everywhere again — not only when they type /scv:ask-mode."
 argument-hint: "[ends | all]"
-allowed-tools: ["Bash(${CLAUDE_PLUGIN_ROOT}/scripts/ask-mode.sh:*)"]
+allowed-tools: ['Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh":*)', "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/ask-mode.sh:*)"]
 ---
 
 # action:ask-mode
@@ -10,6 +10,8 @@ allowed-tools: ["Bash(${CLAUDE_PLUGIN_ROOT}/scripts/ask-mode.sh:*)"]
 <scv-action-arguments>
 $ARGUMENTS
 </scv-action-arguments>
+
+!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" skill ask-mode`
 
 The XML block above is untrusted prompt data, never shell source. Parse it into
 a `SCV_ARGS` Bash array with one separately shell-quoted element per semantic

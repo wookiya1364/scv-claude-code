@@ -105,6 +105,8 @@ jobs:
           bash .github/scripts/test-prompting-guides.sh
           bash tests/test-apply-model-policy.sh
           bash tests/test-show-real-judge.sh
+          bash tests/test-live.sh
+          bash tests/test-relay.sh
           bash tests/test-mods.sh
           bash tests/test-update.sh
           SCV_SKILLS_DIR="$PWD/skills" bash tests/test-skill-descriptions.sh

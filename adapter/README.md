@@ -22,6 +22,38 @@ Adapter-owned behavior:
   any failure exits non-zero with no output, and the report counts that batch
   as undecided. The profile's `SCV_CHOICE_REJECTED_PREFIX=<tool_use_error>`
   marks a choice-tool call Claude Code rejected before the user saw it
+- `scripts/relay.sh` — the relay that lets open sessions run the newest
+  installed version without `/reload-plugins`. Claude Code reads a plugin's
+  hook list and skill texts when a session starts and keeps using that
+  version's folder after an update. So every command in `hooks/hooks.json`
+  is `sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" hook [--turn] NAME="value" … -- <script>`:
+  the relay (plain `sh`, no other program on a turn's later hooks) reads
+  `plugins/installed_plugins.json`, picks the highest version folder of the
+  same install place that also has a relay, turns each value that starts with
+  `@/` into a path under that folder, sets `CLAUDE_PLUGIN_ROOT` to it and
+  becomes the real hook (`exec`). `--turn` (on `UserPromptSubmit` and
+  `UserPromptExpansion`) writes the pick to `<config>/scv-live/.turn/<session>`;
+  the turn's other hooks read that file, so one turn never mixes two
+  versions. Anything unreadable, a dev checkout, or no newer version means
+  the session's own folder — today's behaviour. Each generated
+  `skills/<action>/SKILL.md` carries one line,
+  `` !`sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" skill <action>` `` (placed by
+  `project-core.sh`, allowed by a frontmatter line): it prints nothing in a
+  session that loaded the newest version, and in an older session a notice
+  that tells Claude to follow the newest text — inline up to about 24,000
+  characters (Claude Code replaces a longer command output with a preview),
+  otherwise as a file under `<config>/scv-live/.body/<version>/` to read
+  first. Adapter-owned actions (`update`, `set-models`, `mods*`) are not
+  relayed. `relay.sh verdict <old> <new>` compares what a session reads at
+  start (hook list, skill frontmatter without `model:`, agents, plugin
+  manifest without the version) and `update.sh apply` prints the answer as
+  `RELAY: same | changed | none` — only `same` reaches open sessions with no
+  reload; a new skill, a changed description or a changed hook list still
+  needs one. Bump `RELAY_CONTRACT` in the script when the relay's own
+  arguments change. `scripts/live.sh` is the matching piece for mods: it
+  keeps a mod in a fixed folder Claude Code watches
+  (`CLAUDE_CODE_PLUGIN_DIRS` + `CLAUDE_CODE_PLUGIN_DIR_WATCH` in the user
+  settings), and `mods.sh update` writes the new files there
 - `hooks/hooks.json` — journal-capture hook registration (Core 0.22.0 hook
   seam, `docs/wrapper-integration.md` §6 in scv-core): binds Claude Code's
   `UserPromptSubmit`/`Stop` events to the vendored templates

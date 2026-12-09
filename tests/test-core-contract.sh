@@ -95,7 +95,9 @@ cmds = [x.get("command", "") for e in h.get("PreToolUse", []) if "matcher" not i
 cmds = [c for c in cmds if "SCV_GUARD_MODE=gate-any" in c]
 assert cmds, "no gate-any entry without a matcher"
 for c in cmds:
-    assert 'SCV_GUARD_SCRIPTS="${CLAUDE_PLUGIN_ROOT}/vendor/scv-core/core/scripts"' in c, c
+    # The relay (scripts/relay.sh hook) turns a value that starts with @/ into a path under the version it picked.
+    assert c.startswith('sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" hook '), c
+    assert 'SCV_GUARD_SCRIPTS="@/vendor/scv-core/core/scripts"' in c, c
     assert "SCV_BACKGROUND_FIRST=" not in c, c
     for key, want in (("SCV_WAIT_FIELD", "wait_for_output_ms"), ("SCV_BACKGROUND_FIELD", "run_in_background")):
         m = re.search(key + r'="?([^" ]*)', c)

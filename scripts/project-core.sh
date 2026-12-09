@@ -189,11 +189,13 @@ ADAPTER_SCRIPTS='
 apply-model-policy.sh
 hydrate.sh
 project-core.sh
+relay.sh
 set-wrapper-version.sh
 show-real-judge.sh
 sync-core-paths.py
 sync-core.sh
 sync.sh
+live.sh
 mods.sh
 update.sh
 verify-core.sh
@@ -211,7 +213,9 @@ test-core-contract.sh
 test-show-real-judge.sh
 test-sync-core-atomicity.sh
 test-state-adapter.sh
+test-live.sh
 test-mods.sh
+test-relay.sh
 test-update.sh
 '
 FAILURES=0
@@ -473,7 +477,18 @@ for protocol in "$CORE_ROOT"/protocols/*.md; do
     in_frontmatter { print; if ($0 == "---") exit }
   ' "$command" > "$expected"
   printf '\n' >> "$expected"
-  cat "$protocol" >> "$expected"
+  # The relay line (scripts/relay.sh skill <action>) goes right under the action's head — the arguments block, or
+  # the title when there is none. It prints nothing in a session that loaded the newest installed version; in a
+  # session that loaded an older one it tells Claude to follow the newest version's text instead.
+  has_arguments=$(grep -c '^</scv-action-arguments>$' "$protocol" || true)
+  awk -v action="$action" -v has="$has_arguments" '
+    { print }
+    !done && ((has != 0 && $0 == "</scv-action-arguments>") || (has == 0 && NR == 1)) {
+      print ""
+      print "!`sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" skill " action "`"
+      done = 1
+    }
+  ' "$protocol" >> "$expected"
   python3 - "$command" "$expected" <<'PY'
 import os
 import stat
