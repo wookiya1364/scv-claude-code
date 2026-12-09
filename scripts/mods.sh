@@ -38,6 +38,10 @@ CLAUDE_BIN="${SCV_CLAUDE_BIN:-claude}"
 MKT_SOURCE="${SCV_MODS_MARKETPLACE:-wookiya1364/scv-mods}"
 MKT_NAME="${MKT_SOURCE##*/}"; MKT_NAME="${MKT_NAME%.git}"
 
+# 고정 폴더의 엔진 — 업데이트 뒤 고정 폴더에 놓인 모드를 새 버전의 파일로 맞춘다(열린 세션이 스스로 다시 읽는다).
+# shellcheck source=live.sh
+source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/live.sh"
+
 usage() { echo 'usage: mods.sh [list | candidates | install <mod> | update [<mod>] | remove <mod>]' >&2; exit 2; }
 
 # ── 순수 단계 ────────────────────────────────────────────────────────────────
@@ -303,9 +307,14 @@ main() {
   local moved=""
   [[ -n "$split" && -z "$failed" ]] && moved="$(mods_moved "$split" "$after")"
   # 옮겨진 모드만 있었으면 "설치된 모드 없음" 대신 그 결과만 낸다.
+  local sum="" live=""
   if [[ -n "$failed" || -n "$kept" || -z "$moved" ]]; then
-    mods_summary "$op" "$mod" "$kept" "$(mods_drop_moved "$after" "$split")" "$failed" "$ftext"
+    sum="$(mods_summary "$op" "$mod" "$kept" "$(mods_drop_moved "$after" "$split")" "$failed" "$ftext")"
   fi
+  # 고정 폴더가 있는 모드는 새 버전의 파일로 맞춘다 — 올라간 모드가 모두 맞춰졌으면 "다시 불러오라"는 안내를 내지 않는다.
+  if [[ "$op" == update && -z "$failed" ]]; then live="$(live_sync_all "$mod")" || true; fi
+  [[ -n "$sum" ]] && live_next_filter "$sum" "$live"
+  [[ -n "$live" ]] && printf '%s\n' "$live"
   [[ -n "$moved" ]] && printf '%s\n' "$moved"
   [[ -z "$failed" ]] || return 1
   if [[ -n "$relist" ]]; then print_list "$present" "$after"; fi

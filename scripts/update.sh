@@ -133,6 +133,24 @@ update_plan() {
           for (i = 1; i != n + 1; i++) print "update " p "@" m ((S[i] == "-" || S[i] == "") ? "" : " -s " S[i]) }'
 }
 
+# @pure
+# 역할: 열린 세션에 그대로 닿는 릴리스(RELAY: same)면 "새 세션을 열라"는 안내 줄을 "다음 턴부터 돈다"로 바꾼다 — 그 밖에는 그대로
+# 종류: 조립
+# 예: ("RESULT: scv updated 0.1.0 -> 0.2.0 [user]\nNEXT: 새 세션을 열면 …", "RELAY: same") → "RESULT: scv updated 0.1.0 -> 0.2.0 [user]\nNEXT: 열린 세션은 다음 턴부터 올라간 버전으로 돈다 — 할 일 없음"
+# update_relay_next <요약 줄들> <RELAY 줄|빈 값> → 요약 줄들
+update_relay_next() {
+  UPDATE_SUM="${1:-}" UPDATE_RELAY="${2:-}" awk '
+    BEGIN {
+      same = (ENVIRON["UPDATE_RELAY"] == "RELAY: same")
+      n = split(ENVIRON["UPDATE_SUM"], S, "\n")
+      for (i = 1; i != n + 1; i++) {
+        if (S[i] == "" && i == n) continue
+        if (same && S[i] ~ /^NEXT: 새 세션을 열면/) print "NEXT: 열린 세션은 다음 턴부터 올라간 버전으로 돈다 — 할 일 없음"
+        else print S[i]
+      }
+    }'
+}
+
 # @deterministic
 # 역할: 본체의 범위별 앞뒤 버전을 견줘 결과 줄과 다음 행동 줄을 정한다
 # 종류: 판정
@@ -198,6 +216,26 @@ read_installed() {
   local inst
   inst="$("$UPDATE_CLAUDE_BIN" plugin list --json 2>/dev/null)" || return 1
   plugin_lines "$inst" "=$1@$2" "$(here_dirs)" | awk 'NF { print $3, $2 }'
+}
+
+# @effect read_install_path
+# 이유: claude plugin list 를 실행해 설치 폴더를 읽는다
+# read_install_path <플러그인> <마켓> → 설치 폴더 한 줄 (사용자 범위 먼저). 없거나 못 읽으면 빈 출력.
+read_install_path() {
+  "$UPDATE_CLAUDE_BIN" plugin list --json 2>/dev/null | jq -r --arg id "$1@$2" '
+    ((if type == "object" then .installed else . end) // [])
+    | map(select(.id == $id and ((.installPath // "") != "")))
+    | (map(select(.scope == "user")) + .) | .[0].installPath // empty' 2>/dev/null
+}
+
+# @effect update_relay_line
+# 이유: 새 설치 폴더의 넘김 스크립트를 돌려, 옛 · 새 버전의 훅 목록과 명령 머리말이 같은지 읽는다
+# update_relay_line <옛 폴더> <새 폴더> → "RELAY: same"(열린 세션에 그대로 닿음) | "RELAY: changed"(다시 불러와야 함) |
+#   "RELAY: none"(넘김이 없는 버전). 폴더가 같거나 비면 빈 출력.
+update_relay_line() {
+  [[ -n "$1" && -n "$2" && "$1" != "$2" ]] || return 0
+  if [[ -f "$2/scripts/relay.sh" ]]; then sh "$2/scripts/relay.sh" verdict "$1" "$2" 2>/dev/null || echo "RELAY: none"
+  else echo "RELAY: none"; fi
 }
 
 # @effect read_marketplace_ref
@@ -313,6 +351,8 @@ update_main() {
     *) echo "FOLLOWS: $ref"; steps=""; pinned="$ref" ;;
   esac
   after="$before"
+  local old_path="" relay=""
+  [[ -n "$steps" ]] && old_path="$(read_install_path "$plugin" "$mkt")"
   if [[ -n "$steps" ]]; then
     if out="$(update_run_steps "$steps")"; then
       printf '%s\n' "$out"
@@ -324,7 +364,13 @@ update_main() {
     fi
   fi
   out="$(update_summary "$plugin" "$before" "$after" "$failed" "$latest" "$mkt" "$remaining" "$pinned" "$url")"
+  # 올라갔으면, 열린 세션에 그대로 닿는 릴리스인지 알린다(창의 업데이트 단추가 이 줄로 다시 불러오기를 건너뛴다).
+  if [[ -z "$failed" && "$after" != "$before" ]]; then relay="$(update_relay_line "$old_path" "$(read_install_path "$plugin" "$mkt")")"; fi
+  out="$(update_relay_next "$out" "$relay")"
   printf '%s\n' "$out"
+  [[ -n "$relay" ]] && printf '%s\n' "$relay"
+  # 넘김이 세션마다 적어 둔 옛 표시를 치운다(있을 때만, 실패해도 결과는 그대로).
+  [[ -f "$UPDATE_ROOT/scripts/relay.sh" ]] && { sh "$UPDATE_ROOT/scripts/relay.sh" prune >/dev/null 2>&1 || true; }
   printf '%s\n' "$out" | grep -qE '^RESULT: [^ ]+ (failed|not-installed)' && rc=1
 
   # 본체가 어떻게 끝났든 모드는 올린다 — 두 결과는 따로 보고하고, 한쪽이라도 실패면 종료 코드는 실패.

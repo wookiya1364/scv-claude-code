@@ -50,7 +50,8 @@ case "$*" in
   "marketplace list --json")
     { [[ -f "$FC_DIR/mkts" ]] && awk 'NF { if ($2 == "-" || $2 == "") printf "{\"name\":\"%s\"}\n", $1; else printf "{\"name\":\"%s\",\"ref\":\"%s\"}\n", $1, $2 }' "$FC_DIR/mkts"; echo '{"name":"other"}'; } | jq -cs . ;;
   "list --json")
-    { inst | awk 'NF { p = ($4 != "") ? ",\"projectPath\":\"" $4 "\"" : ""; printf "{\"id\":\"%s\",\"version\":\"%s\",\"scope\":\"%s\"%s}\n", $1, $2, $3, p }'; echo '{"id":"x@other","version":"1","scope":"user"}'; } | jq -cs . ;;
+    # $FC_CACHE 가 있으면 설치 폴더도 답한다 — <FC_CACHE>/<플러그인 이름>/<버전>
+    { inst | awk -v cache="${FC_CACHE:-}" 'NF { p = ($4 != "") ? ",\"projectPath\":\"" $4 "\"" : ""; name = $1; sub(/@.*$/, "", name); if (cache != "") p = p ",\"installPath\":\"" cache "/" name "/" $2 "\""; printf "{\"id\":\"%s\",\"version\":\"%s\",\"scope\":\"%s\"%s}\n", $1, $2, $3, p }'; echo '{"id":"x@other","version":"1","scope":"user"}'; } | jq -cs . ;;
   "list --json --available") echo '{"installed":[],"available":[]}' ;;
   "marketplace update "*) : ;;
   "marketplace remove "*)
@@ -90,7 +91,7 @@ FG
 chmod +x "$W/bin/git"
 
 # gh 가 없는 PATH — 필요한 도구만 이어 붙인다 (gh 는 넣지 않는다).
-for t in bash sh env cat sed grep awk jq sort head tail tr mktemp rm mv mkdir dirname basename pwd printf cut wc date uname; do
+for t in bash sh env cat sed grep awk jq sort head tail tr mktemp rm mv mkdir dirname basename pwd printf cut wc date uname cksum; do
   p="$(command -v "$t" 2>/dev/null)" && [[ -n "$p" && "$p" == /* ]] && ln -sf "$p" "$W/nogh/$t"
 done
 NOGH="$W/nogh"
@@ -373,6 +374,39 @@ printf 'scv@scv-claude-code 0.85.2 user\nscv-dashboard@scv-mods 0.2.19 user\n' >
 O="$(run)"
 [[ -z "$(calls)" ]] && ok "바꾸는 명령 0줄" || fail "호출: $(calls | tr '\n' '|')"
 grep -qE '^(MODS_|MOD:|STEP:|RESULT:)' <<<"$O" && fail "진단에 올리기 줄이 나옴: $O" || ok "진단 출력에 모드 · 단계 줄 없음"
+
+echo "── [T21] 올린 뒤, 열린 세션에 그대로 닿는 릴리스인지 한 줄로 알린다 ──"
+# 가짜 설치 자리: 버전 폴더마다 진짜 넘김 스크립트와 훅 목록 · 명령 머리말을 둔다.
+RL="$ROOT/scripts/relay.sh"
+relay_ver() { # relay_ver <버전> <훅 명령> [<넘김 없음이면 1>]
+  local d="$W/cache/scv/$1"; rm -rf "$d"; mkdir -p "$d/scripts" "$d/hooks" "$d/skills/a" "$d/.claude-plugin"
+  [[ -n "${3:-}" ]] || cp "$RL" "$d/scripts/relay.sh"
+  printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"%s"}]}]}}\n' "$2" > "$d/hooks/hooks.json"
+  printf -- '---\nname: a\ndescription: "d"\n---\nbody %s\n' "$1" > "$d/skills/a/SKILL.md"
+  printf '{"name":"scv","version":"%s"}\n' "$1" > "$d/.claude-plugin/plugin.json"
+}
+runr() { ( cd "$W/proj" && PATH="$NOGH" FC_DIR="$W/fc" FG_DIR="$W/fc" FC_CACHE="$W/cache" SCV_CLAUDE_BIN="$W/bin/claude" SCV_UPDATE_GIT_BIN="$W/bin/git" \
+    SCV_UPDATE_PLUGIN_ROOT="$W/root" "$BASH" "$U" "$@" 2>&1 ); }
+relay_case() { plugin_root 0.85.2; case_dir; tags v0.94.0; printf 'scv@scv-claude-code 0.85.2 user\n' > "$W/fc/inst"; echo 0.94.0 > "$W/fc/next.scv"; }
+if [[ -f "$RL" ]]; then
+  relay_case; relay_ver 0.85.2 x; relay_ver 0.94.0 x; O="$(runr apply)"
+  grep -q '^RESULT: scv updated 0.85.2 -> 0.94.0' <<<"$O" && grep -q '^RELAY: same$' <<<"$O" && ok "훅 목록과 명령 머리말이 같으면 same" || fail "same: $O"
+  grep -q '^NEXT: 열린 세션은 다음 턴부터' <<<"$O" && ! grep -q '^NEXT: 새 세션을 열면' <<<"$O" && ok "안내가 '다음 턴부터 돈다'로 바뀐다" || fail "안내: $O"
+  relay_case; relay_ver 0.85.2 x; relay_ver 0.94.0 y; O="$(runr apply)"
+  grep -q '^RELAY: changed$' <<<"$O" && grep -q '^NEXT: 새 세션을 열면' <<<"$O" && ok "훅 목록이 바뀌면 changed — 안내는 그대로" || fail "changed: $O"
+  relay_case; relay_ver 0.85.2 x 1; relay_ver 0.94.0 x; O="$(runr apply)"
+  grep -q '^RELAY: none$' <<<"$O" && grep -q '^NEXT: 새 세션을 열면' <<<"$O" && ok "옛 버전에 넘김이 없으면 none — 안내는 그대로" || fail "none: $O"
+  relay_case; echo 0.85.2 > "$W/fc/next.scv"; plugin_root 0.85.2; tags v0.85.2; O="$(runr apply)"
+  grep -q '^RELAY:' <<<"$O" && fail "올라간 것이 없는데 RELAY 줄이 나옴: $O" || ok "올라간 것이 없으면 줄이 없다"
+  relay_case; O="$(run apply)"
+  grep -q '^RELAY:' <<<"$O" && fail "설치 폴더를 모르는데 RELAY 줄이 나옴: $O" || ok "설치 폴더를 읽지 못하면 줄이 없다(지금과 같은 출력)"
+  SUM=$'RESULT: scv updated 1 -> 2 [user]\nNEXT: 새 세션을 열면 올라간 버전이 적용된다'
+  next_of() { "$BASH" -c 'source "$1"; update_relay_next "$2" "$3"' _ "$U" "$1" "$2"; }
+  [[ "$(next_of "$SUM" 'RELAY: changed')" == "$SUM" && "$(next_of "$SUM" '')" == "$SUM" ]] && ok "same 이 아니면 요약 줄은 글자까지 같다" || fail "요약 줄이 바뀜: $(next_of "$SUM" 'RELAY: changed')"
+  [[ "$(next_of "$SUM" 'RELAY: same')" == $'RESULT: scv updated 1 -> 2 [user]\nNEXT: 열린 세션은 다음 턴부터 올라간 버전으로 돈다 — 할 일 없음' ]] && ok "same 이면 안내 줄만 바뀐다" || fail "same 안내: $(next_of "$SUM" 'RELAY: same')"
+else
+  fail "넘김 스크립트가 없음: $RL"
+fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

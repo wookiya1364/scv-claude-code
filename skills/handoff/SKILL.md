@@ -2,10 +2,12 @@
 name: handoff
 description: "Declare that another repo needs corresponding development: write a handoff (+ decision + conversation) into the workspace root scv repo. Multi-repo (nested) only. Use whenever work in this repo implies a change another repo must make — not only when they type /scv:handoff. Never leave that dependency in prose; this command records it where the other repo will see it."
 argument-hint: "[module] [to-repo and what they must build]"
-allowed-tools: ["Bash(${CLAUDE_PLUGIN_ROOT}/scripts/handoff.sh:*)", "Write", "AskUserQuestion"]
+allowed-tools: ['Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh":*)', "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/handoff.sh:*)", "Write", "AskUserQuestion"]
 ---
 
 # /scv:handoff
+
+!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" skill handoff`
 
 Producer side of the nested multi-repo loop. Use it AFTER you (in this child repo)
 have made or planned a change that **requires corresponding development in another

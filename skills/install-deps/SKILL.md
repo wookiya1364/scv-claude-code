@@ -3,11 +3,14 @@ name: install-deps
 description: "Detect missing SCV system dependencies (git, gh, glab, curl, jq, ffmpeg, python3) and either show OS-specific install commands or run them. Use whenever a command reports a missing external tool, or the user asks what SCV needs installed — not only when they type /scv:install-deps."
 argument-hint: ""
 allowed-tools:
+  - 'Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh":*)'
   - "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/install-deps.sh:*)"
   - "AskUserQuestion"
 ---
 
 # /scv:install-deps
+
+!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" skill install-deps`
 
 Detect SCV's external CLI dependencies on the current machine and help the user install whatever is missing.
 
