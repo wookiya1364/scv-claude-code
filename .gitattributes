@@ -35,6 +35,7 @@ ralph-template-scv.md linguist-generated=true
 template/** linguist-generated=true
 assets/** linguist-generated=true
 protocols/** linguist-generated=true
+contracts/** linguist-generated=true
 tests/fixtures/** linguist-generated=true
 tests/run-dry.sh linguist-generated=true
 tests/test-deck-doc.sh linguist-generated=true

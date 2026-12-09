@@ -158,6 +158,7 @@ TRANSACTION_PATHS=(
   template
   assets
   protocols
+  contracts
   ralph-template-scv.md
   TEMPLATE_VERSION
   host-profile.env
@@ -460,6 +461,7 @@ scopes = (
     "template",
     "assets",
     "protocols",
+    "contracts",
     "ralph-template-scv.md",
     "TEMPLATE_VERSION",
     "host-profile.env",

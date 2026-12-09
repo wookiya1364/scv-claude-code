@@ -178,7 +178,7 @@ jobs:
           git switch -c "$branch"
           git add \
             vendor/scv-core core.lock TEMPLATE_VERSION host-profile.env \
-            scripts template assets protocols skills tests \
+            scripts template assets protocols contracts skills tests \
             ralph-template-scv.md \
             VERSION .claude-plugin/plugin.json .claude-plugin/marketplace.json \
             "docs/releases/${WRAPPER_VERSION}.md"
@@ -188,7 +188,7 @@ jobs:
 
           # There is deliberately NO "refuse to delete files outside the vendored
           # payload" guard here. This wrapper materialises core into template/,
-          # skills/, protocols/, assets/, scripts/ and tests/, and
+          # skills/, protocols/, contracts/, assets/, scripts/ and tests/, and
           # sync-core.sh swaps each of those trees wholesale — so a core release
           # that drops a file legitimately deletes its projection too. The
           # v0.22.0 sync removed 14 files, 7 of them outside vendor/. Such a

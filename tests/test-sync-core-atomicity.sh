@@ -123,7 +123,7 @@ copy_fixture() {
   mkdir -p "$destination"
   cp -p "$REPO_ROOT/.gitignore" "$destination/.gitignore"
   for directory in \
-    .claude-plugin adapter scripts skills tests template protocols assets vendor; do
+    .claude-plugin adapter scripts skills tests template protocols contracts assets vendor; do
     cp -R -p "$REPO_ROOT/$directory" "$destination/$directory"
   done
   for file in VERSION TEMPLATE_VERSION core.lock host-profile.env ralph-template-scv.md; do
