@@ -177,6 +177,7 @@ for required in \
   "$CORE_ROOT/assets" \
   "$CORE_ROOT/integrations/loop-runner.md" \
   "$CORE_ROOT/protocols" \
+  "$CORE_ROOT/contracts" \
   "$CORE_ROOT/tests" \
   "$VENDOR_ROOT/TEMPLATE_VERSION"; do
   [[ -e "$required" ]] || {
@@ -412,6 +413,9 @@ compare_or_replace_tree "$CORE_ROOT/template" "$DESTINATION/template" template
 check_no_root_deckui
 compare_or_replace_tree "$CORE_ROOT/assets" "$DESTINATION/assets" assets
 compare_or_replace_tree "$CORE_ROOT/protocols" "$DESTINATION/protocols" protocols
+# Projected scripts read Core contracts beside scripts/ (pure-catalog.sh reads
+# contracts/purity.md), so the contracts travel with them.
+compare_or_replace_tree "$CORE_ROOT/contracts" "$DESTINATION/contracts" contracts
 
 # Shared tests are projected too; wrapper-contract and Claude model-policy tests
 # remain adapter-owned.

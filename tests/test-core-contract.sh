@@ -277,6 +277,24 @@ for version_file in VERSION .claude-plugin/plugin.json .claude-plugin/marketplac
 done
 rm -rf "$version_probe"
 
+# A projected script reads Core files beside scripts/ ("$CORE_DIR/<folder>/..."), so a
+# folder it reads there has to be projected as well. The pure-function catalog check
+# read contracts/purity.md from the plugin root, found nothing there, and stopped every
+# plan archive of a project in catalog-source mode (0.107.0 to 0.123.1). Run the
+# archive's own command in a scratch repository: it must get past reading the contract
+# (exit 2 is "could not read the kinds table"; 0 and 1 are real check results).
+[[ -f contracts/purity.md ]] ||
+  fail "contracts/ is not projected — scripts/pure-catalog.sh reads contracts/purity.md beside scripts/"
+catalog_probe="$(mktemp -d)"
+git -C "$catalog_probe" init -q
+mkdir -p "$catalog_probe/scv"
+catalog_status=0
+catalog_output="$(cd "$catalog_probe" && bash "$REPO_ROOT/scripts/pure-catalog.sh" check --project 2>&1)" ||
+  catalog_status=$?
+rm -rf "$catalog_probe"
+[[ "$catalog_status" -ne 2 && "$catalog_output" != *"No such file or directory"* ]] ||
+  fail "scripts/pure-catalog.sh check --project cannot read its contract (exit $catalog_status): $catalog_output"
+
 bash tests/test-state-adapter.sh
 
 echo "PASS: Claude wrapper/core contract"

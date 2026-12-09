@@ -116,7 +116,8 @@ conflict implementation.
 `scripts/sync-core.sh` materializes a checksummed immutable core release with
 `adapter/claude-code.env`, pins it in `core.lock`, and refreshes the legacy
 root paths used by existing Claude commands plus the test-facing `protocols/`
-projection. Those root paths are generated compatibility projections, not
+projection and the `contracts/` projection that root-level scripts read (the
+catalog check reads `contracts/purity.md` beside `scripts/`). Those root paths are generated compatibility projections, not
 independent sources of truth. Wrapper and Core releases are independently
 versioned: the sync leaves root `VERSION`, the Claude plugin manifest, and the
 marketplace catalog entry unchanged. `TEMPLATE_VERSION` is independently
