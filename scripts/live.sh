@@ -216,12 +216,14 @@ live_listing() {
 # @effect live_installed
 # 이유: claude plugin list 를 실행해 설치본의 버전과 폴더를 읽는다
 # live_installed <모드> → "<버전> <폴더>" 한 줄 (켜진 설치본, 사용자 범위 먼저). 없으면 빈 출력, 못 읽으면 1.
+#   모드 목록의 설치본과 scv 목록의 설치본(scv 가 의존으로 함께 깐 대시보드 — 0.123.3+)을 모두 읽고, scv 목록의 것을 먼저 고른다.
 live_installed() {
   local inst
   inst="$("$LIVE_CLAUDE_BIN" plugin list --json 2>/dev/null)" || return 1
-  printf '%s' "$inst" | jq -r --arg id "$1@$LIVE_MKT" '
+  printf '%s' "$inst" | jq -r --arg m "$1" --arg old "$1@$LIVE_MKT" '
     ((if type == "object" then .installed else . end) // [])
-    | map(select(.id == $id and .enabled != false and ((.installPath // "") != "")))
+    | map(select(((.id // "") | startswith($m + "@")) and .enabled != false and ((.installPath // "") != "")))
+    | (map(select(.id != $old)) + map(select(.id == $old)))
     | (map(select(.scope == "user")) + .) | .[0] // empty | "\(.version // "unknown") \(.installPath)"' 2>/dev/null
 }
 

@@ -37,6 +37,7 @@ set -uo pipefail
 CLAUDE_BIN="${SCV_CLAUDE_BIN:-claude}"
 MKT_SOURCE="${SCV_MODS_MARKETPLACE:-wookiya1364/scv-mods}"
 MKT_NAME="${MKT_SOURCE##*/}"; MKT_NAME="${MKT_NAME%.git}"
+MODS_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
 
 # 고정 폴더의 엔진 — 업데이트 뒤 고정 폴더에 놓인 모드를 새 버전의 파일로 맞춘다(열린 세션이 스스로 다시 읽는다).
 # shellcheck source=live.sh
@@ -229,9 +230,32 @@ read_catalog() {
 }
 
 # read_available → "<mod>" 줄들 (이 마켓에서 설치 가능한, 아직 안 깐 모드)
+#   다른 목록에서 깐 같은 이름(scv 가 함께 깐 대시보드 — 0.123.3+)도 깐 것으로 본다 — 두 벌이 되지 않게.
 read_available() {
   "$CLAUDE_BIN" plugin list --json --available 2>/dev/null \
-    | jq -r --arg n "$MKT_NAME" '(.available // [])[] | select(.marketplaceName == $n) | .name' 2>/dev/null
+    | jq -r --arg n "$MKT_NAME" '[(.installed // [])[] | (.id // "") | sub("@.*$"; "")] as $have
+        | (.available // [])[] | select(.marketplaceName == $n) | .name | select(. as $m | $have | index($m) | not)' 2>/dev/null
+}
+
+# @effect read_home_dashboard
+# 이유: claude plugin list 를 실행해 scv 목록에서 깐 대시보드를 읽는다
+# read_home_dashboard → "scv-dashboard <버전> <범위|->" 줄들 (scv 목록에 대시보드가 없거나 깔리지 않았으면 빈 출력)
+read_home_dashboard() {
+  local home
+  home="$(jq -r '.name // empty' "$MODS_ROOT/.claude-plugin/marketplace.json" 2>/dev/null)"
+  [[ -n "$home" && "$home" != "$MKT_NAME" ]] || return 0
+  plugin_lines "$("$CLAUDE_BIN" plugin list --json 2>/dev/null)" "=scv-dashboard@$home" "$(here_dirs)"
+}
+
+# @effect run_dashboard
+# 이유: 대시보드 엔진(dashboard-move.sh)을 돌린다 — scv 목록에 대시보드가 없는 버전에서는 아무 줄도 내지 않는다
+# run_dashboard <op> → DASHBOARD 줄들. 엔진의 종료 코드를 그대로 돌려준다.
+run_dashboard() {
+  local out rc=0
+  out="$(SCV_CLAUDE_BIN="$CLAUDE_BIN" "${BASH:-bash}" "$MODS_ROOT/scripts/dashboard-move.sh" "$1" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | grep -qE '^DASHBOARD: skipped' && return 0
+  [[ -n "$out" ]] && printf '%s\n' "$out"
+  return $rc
 }
 
 # print_list <present> <installed_lines> → MOD: 줄들
@@ -264,8 +288,21 @@ main() {
   echo "MODS_MARKETPLACE: $MKT_NAME ($MKT_SOURCE) $([[ $present -eq 1 ]] && echo present || echo absent)"
 
   if [[ "$op" == list ]]; then
-    print_list "$present" "$before"
+    print_list "$present" "$(printf '%s\n%s' "$before" "$(read_home_dashboard)")"
     return 0
+  fi
+  # 대시보드는 scv 목록에 있으면 거기서 깔고 지운다 — 모드 목록에서 또 깔면 두 벌이 된다(0.123.3+).
+  if [[ "$mod" == scv-dashboard && ( "$op" == install || "$op" == remove ) ]]; then
+    local dout drc=0 dbefore dafter
+    dbefore="$(printf '%s\n%s' "$(printf '%s\n' "$before" | awk '$1 == "scv-dashboard"')" "$(read_home_dashboard)" | awk 'NF')"
+    dout="$(run_dashboard "$op")" || drc=1
+    if [[ -n "$dout" ]]; then
+      printf '%s\n' "$dout"
+      dafter="$(printf '%s\n%s' "$(read_state | sed -n '2,$p' | awk '$1 == "scv-dashboard"')" "$(read_home_dashboard)" | awk 'NF')"
+      if [[ $drc -ne 0 ]]; then mods_summary "$op" "$mod" "" "" "$(printf '%s\n' "$dout" | sed -n 's/^DASHBOARD_STEP: \(.*\) fail$/\1/p' | tail -1)" ""
+      else mods_summary "$op" "$mod" "$dbefore" "$dafter" "" ""; fi
+      return $drc
+    fi
   fi
   if [[ "$op" == candidates ]]; then
     # 마켓이 있어도 새로 받는다 — 받아 둔 옛 목록에서 고르면 새 모드 · 바뀐 이름이 보이지 않는다.
@@ -317,8 +354,11 @@ main() {
   [[ -n "$live" ]] && printf '%s\n' "$live"
   [[ -n "$moved" ]] && printf '%s\n' "$moved"
   [[ -z "$failed" ]] || return 1
-  if [[ -n "$relist" ]]; then print_list "$present" "$after"; fi
-  return 0
+  # scv 목록의 대시보드: 옛 판(모드 목록)이 있으면 새 판을 깔고 옛 판을 지워 하나만 남기고, 없으면 새 판을 올린다.
+  local drc=0
+  if [[ "$op" == update && ( -z "$mod" || "$mod" == scv-dashboard ) ]]; then run_dashboard apply || drc=1; fi
+  if [[ -n "$relist" ]]; then print_list "$present" "$(printf '%s\n%s' "$(read_state | sed -n '2,$p')" "$(read_home_dashboard)")"; fi
+  return $drc
 }
 
 # source 될 때는(시험) 함수만 싣는다.
