@@ -188,6 +188,7 @@ done
 
 ADAPTER_SCRIPTS='
 apply-model-policy.sh
+dashboard-move.sh
 hydrate.sh
 project-core.sh
 relay.sh
@@ -211,6 +212,7 @@ update
 ADAPTER_TESTS='
 test-apply-model-policy.sh
 test-core-contract.sh
+test-dashboard-move.sh
 test-show-real-judge.sh
 test-sync-core-atomicity.sh
 test-state-adapter.sh

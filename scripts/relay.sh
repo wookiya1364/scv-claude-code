@@ -283,7 +283,13 @@ relay_main() {
     hook) relay_hook "$@" ;;
     skill) relay_skill "$@" ;;
     shape) [ -n "${1:-}" ] && relay_shape "$1" ;;
-    verdict) [ -n "${2:-}" ] && relay_verdict "$1" "$2" ;;
+    verdict) [ -n "${2:-}" ] || return 2
+             # 옛 버전의 업데이트 엔진이 새 버전에서 부르는 단 하나의 스크립트가 이것이다 — 그래서 대시보드를 scv 목록의
+             # 판 하나로 옮기는 일(옛 판이 있을 때만)도 여기서 한다. 출력은 버리고, 판정 줄만 낸다(0.123.3+).
+             if [ -f "$2/scripts/dashboard-move.sh" ] && [ -z "${SCV_RELAY_NO_DASHBOARD:-}" ]; then
+               bash "$2/scripts/dashboard-move.sh" move >/dev/null 2>&1 || :
+             fi
+             relay_verdict "$1" "$2" ;;
     prune) relay_prune ;;
     *) echo 'usage: relay.sh root | hook [--turn] [NAME=VALUE …] -- <script> [args] | skill <action> | shape <dir> | verdict <old> <new> | prune' >&2; return 2 ;;
   esac

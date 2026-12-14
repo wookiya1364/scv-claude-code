@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "scv",
-      "version": "0.123.2",
+      "version": "0.123.3",
       "description": "Claude Code plugin for team workflows. Every change becomes a plan + tests before merging; archived tests accumulate into a self-running regression suite. Run /scv:help to start. 15 slash commands, no flags to memorize.",
       "source": "./",
       "category": "productivity",
@@ -26,6 +26,19 @@
         "ralph-loop"
       ],
       "homepage": "https://github.com/wookiya1364/scv-claude-code"
+    },
+    {
+      "name": "scv-dashboard",
+      "version": "0.34.0",
+      "description": "SCV dashboard pane: plan progress, stage flow, blocks, tests, live work and ETA — installed together with scv",
+      "source": {
+        "source": "git-subdir",
+        "url": "wookiya1364/scv-mods",
+        "path": "marketplace/mods/scv-dashboard",
+        "ref": "scv-dashboard--v0.34.0"
+      },
+      "category": "productivity",
+      "homepage": "https://github.com/wookiya1364/scv-mods"
     }
   ]
 }

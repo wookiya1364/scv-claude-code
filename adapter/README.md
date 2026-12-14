@@ -54,6 +54,18 @@ Adapter-owned behavior:
   keeps a mod in a fixed folder Claude Code watches
   (`CLAUDE_CODE_PLUGIN_DIRS` + `CLAUDE_CODE_PLUGIN_DIR_WATCH` in the user
   settings), and `mods.sh update` writes the new files there
+- `scripts/dashboard-move.sh` — keeps exactly one SCV pane (`scv-dashboard`).
+  Since 0.123.3 the scv marketplace lists `scv-dashboard` (a `git-subdir`
+  entry pinned to a scv-mods release tag) and `plugin.json` names it in
+  `dependencies`, so installing scv installs the pane. Someone who installed
+  the pane earlier from scv-mods would get two copies after an update (an
+  update does not install a new dependency, and the engine keeps both), so
+  the script installs the scv-list copy first and uninstalls the scv-mods
+  copy only after that install worked; with only the new copy it runs no
+  install or uninstall. `mods.sh update` runs it (`apply`), and so does
+  `relay.sh verdict` (`move`) — the one new-version script an older
+  `update.sh` runs. `bump-ref <marketplace.json> <version>` moves the pinned
+  tag after a pane release
 - `hooks/hooks.json` — journal-capture hook registration (Core 0.22.0 hook
   seam, `docs/wrapper-integration.md` §6 in scv-core): binds Claude Code's
   `UserPromptSubmit`/`Stop` events to the vendored templates
