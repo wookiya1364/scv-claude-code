@@ -26,11 +26,11 @@ inst() { [[ -f "$FC_DIR/inst" ]] && cat "$FC_DIR/inst"; }
 json() { inst | awk 'NF { printf "{\"id\":\"%s\",\"version\":\"%s\",\"scope\":\"%s\",\"enabled\":true,\"installPath\":\"/x/%s\"}\n", $1, $2, $3, $1 }' | jq -cs .; }
 case "$*" in
   "marketplace list --json")
-    mkdir -p "$FC_DIR/home/.claude-plugin" "$FC_DIR/mods/.claude-plugin"
+    mkdir -p "$FC_DIR/scvlist/.claude-plugin" "$FC_DIR/mods/.claude-plugin"
     if [[ -f "$FC_DIR/listed" ]]; then echo '{"name":"scv-claude-code","plugins":[{"name":"scv"},{"name":"scv-dashboard"}]}'
-    else echo '{"name":"scv-claude-code","plugins":[{"name":"scv"}]}'; fi > "$FC_DIR/home/.claude-plugin/marketplace.json"
+    else echo '{"name":"scv-claude-code","plugins":[{"name":"scv"}]}'; fi > "$FC_DIR/scvlist/.claude-plugin/marketplace.json"
     echo '{"name":"scv-mods","plugins":[{"name":"scv-dashboard"}]}' > "$FC_DIR/mods/.claude-plugin/marketplace.json"
-    echo '[{"name":"scv-claude-code","installLocation":"'"$FC_DIR/home"'"},{"name":"scv-mods","installLocation":"'"$FC_DIR/mods"'"}]' ;;
+    echo '[{"name":"scv-claude-code","installLocation":"'"$FC_DIR/scvlist"'"},{"name":"scv-mods","installLocation":"'"$FC_DIR/mods"'"}]' ;;
   "list --json") json ;;
   "list --json --available") jq -cn --argjson i "$(json)" '{installed: $i, available: [{name:"scv-dashboard",marketplaceName:"scv-mods"},{name:"other-mod",marketplaceName:"scv-mods"}]}' ;;
   "marketplace update "*) : ;;
