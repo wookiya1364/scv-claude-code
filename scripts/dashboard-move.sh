@@ -170,6 +170,20 @@ dash_run() {
 
 # ── 진입 ────────────────────────────────────────────────────────────────────
 
+# @effect dash_wait_update
+# 이유: 프로세스 목록을 읽고 기다린다
+# dash_wait_update <옛 폴더> → 그 폴더의 update.sh 가 끝날 때까지(최대 DASH_WAIT_MAX 초) 기다린다.
+#   옛 업데이트는 넘김 판정 뒤에 옛 모드 단계를 돌며 옛 판(@scv-mods)을 찾는다 — 그 전에 지우면 결과 끝에
+#   "실패" 한 줄이 남는다(0.123.3). 그래서 옮기기는 옛 업데이트가 끝난 뒤에 한다.
+#   pgrep 은 쓰지 않는다 — macOS(BSD) 의 pgrep 은 부른 쪽의 조상 프로세스를 빼고 찾는데, 옛 업데이트가 바로 그 조상이다.
+#   찾을 글은 환경으로 넘겨 awk 자신의 명령 줄에 나오지 않게 한다.
+dash_wait_update() {
+  local n=0 max=${DASH_WAIT_MAX:-170}
+  while ps ax -o command= 2>/dev/null | DASH_P="$1/scripts/update.sh" awk 'index($0, ENVIRON["DASH_P"]) { f = 1 } END { exit !f }' \
+        && (( n < max )); do sleep 1; n=$((n + 1)); done
+  return 0
+}
+
 # @effect dash_main
 # 이유: 설치 상태를 읽고 명령을 돌린 뒤 고정 폴더를 남은 판으로 맞춘다
 dash_main() {
@@ -179,8 +193,12 @@ dash_main() {
       [[ -f "${2:-}" && -n "${3:-}" ]] || { echo 'usage: dashboard-move.sh bump-ref <marketplace.json> <version>' >&2; return 2; }
       local text; text="$(cat "$2")"; dash_bump_ref "$text" "$3" > "$2.tmp" && mv -f "$2.tmp" "$2"
       return $? ;;
+    move-after)
+      # 넘김 판정이 뒤에서 띄운다: 옛 업데이트가 끝나기를 기다린 뒤 move 와 같다.
+      [[ -n "${2:-}" ]] || return 2
+      dash_wait_update "$2"; dash_main move; return $? ;;
     plan|apply|move|install|remove) ;;
-    *) echo 'usage: dashboard-move.sh plan|apply|move|install|remove [<marketplace>] | bump-ref <marketplace.json> <version>' >&2; return 2 ;;
+    *) echo 'usage: dashboard-move.sh plan|apply|move|install|remove [<marketplace>] | move-after <old folder> | bump-ref <marketplace.json> <version>' >&2; return 2 ;;
   esac
   local mkt=${2:-}
   [[ -n "$mkt" ]] || mkt="$(jq -r '.name // empty' "$DASH_ROOT/.claude-plugin/marketplace.json" 2>/dev/null)"

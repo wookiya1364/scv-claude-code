@@ -146,11 +146,23 @@ echo "── [T7] 옛 버전의 업데이트가 새 버전의 넘김(verdict)을
 case_dir; echo "scv-dashboard@scv-mods 0.34.0 user" > "$W/fc/inst"
 mkdir -p "$W/v1/scripts" "$W/v2/scripts" "$W/v2/.claude-plugin"
 cp "$RL" "$D" "$ROOT/scripts/live.sh" "$W/v2/scripts/"; cp "$MJ" "$W/v2/.claude-plugin/"
-O="$(FC_DIR="$W/fc" SCV_CLAUDE_BIN="$W/bin/claude" SCV_LIVE_CONFIG_DIR="$W/cfg" sh "$W/v2/scripts/relay.sh" verdict "$W/v1" "$W/v2" 2>&1)"
+# 옛 업데이트(옛 폴더의 update.sh)가 아직 도는 동안: 판정은 곧바로 돌아오고, 옮기기는 그것이 끝난 뒤에 돈다.
+# 실제와 같이 옛 update.sh 가 판정을 부른다 — 옮기기 쪽에서 보면 옛 업데이트는 조상 프로세스다(macOS pgrep 은 이것을 못 찾았다).
+cat > "$W/v1/scripts/update.sh" <<'UPD'
+T0=$SECONDS
+sh "$2/scripts/relay.sh" verdict "$1" "$2" > "$3/verdict.out" 2>&1
+echo $((SECONDS - T0)) > "$3/verdict.sec"
+sleep 3
+UPD
+FC_DIR="$W/fc" SCV_CLAUDE_BIN="$W/bin/claude" SCV_LIVE_CONFIG_DIR="$W/cfg" bash "$W/v1/scripts/update.sh" "$W/v1" "$W/v2" "$W" & UPD=$!
+sleep 1; O="$(cat "$W/verdict.out")"
+[[ "$(cat "$W/verdict.sec")" -le 1 ]] && ok "판정은 기다리지 않고 돌아온다" || fail "판정이 $(cat "$W/verdict.sec") 초 걸림"
 [[ "$O" == "RELAY: none" ]] && ok "판정 줄만 나온다 ($O)" || fail "출력: $O"
-[[ "$(ids)" == "scv-dashboard@scv-claude-code " ]] && ok "옛 판이 지워지고 새 판 하나" || fail "남은 판: $(ids)"
+sleep 1; [[ -z "$(calls)" ]] && ok "옛 업데이트가 도는 동안은 아무 명령도 돌지 않는다" || fail "명령: $(calls | tr '\n' '|')"
+wait "$UPD"; for _ in 1 2 3 4 5 6 7 8 9 10; do [[ "$(ids)" == "scv-dashboard@scv-claude-code " ]] && break; sleep 1; done
+[[ "$(ids)" == "scv-dashboard@scv-claude-code " ]] && ok "옛 업데이트가 끝난 뒤 옛 판이 지워지고 새 판 하나" || fail "남은 판: $(ids)"
 case_dir; echo "scv-dashboard@scv-claude-code 0.34.0 user" > "$W/fc/inst"
-FC_DIR="$W/fc" SCV_CLAUDE_BIN="$W/bin/claude" sh "$W/v2/scripts/relay.sh" verdict "$W/v1" "$W/v2" >/dev/null 2>&1
+FC_DIR="$W/fc" SCV_CLAUDE_BIN="$W/bin/claude" sh "$W/v2/scripts/relay.sh" verdict "$W/v1" "$W/v2" >/dev/null 2>&1; sleep 2
 [[ -z "$(calls)" ]] && ok "새 판만 있으면 넘김은 아무 명령도 돌지 않는다" || fail "명령: $(calls | tr '\n' '|')"
 
 echo
