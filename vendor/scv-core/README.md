@@ -196,6 +196,12 @@ read. Every key and its default:
   `core/scripts/fan-out.sh` runs the plan's checks on each draft, puts the ones
   that pass on one page, and records in the decision log why the others were
   dropped once you pick one. Off by default: tokens grow with the number of drafts.
+- **Lead session** — on a host with background agents, `action:work` hands a
+  plan's steps to a worker in the background, and the session you talk to only
+  receives and routes: a message sent mid-work no longer cuts the work. A
+  worker's "finished" is checked against its evidence and shown to you first;
+  a PR, a push, a release or a delete waits for your yes. On by default
+  (`SCV_LEAD=off` turns it off); each worker costs about 70,000 tokens.
 - **Evidence** — PR attachments follow the recorded test run rather than file
   names, one PR per branch, and the same evidence can go to the team channel.
 

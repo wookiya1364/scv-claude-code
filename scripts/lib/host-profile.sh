@@ -60,6 +60,14 @@ SCV_DRAW_TOOL=""
 # 권장 effort 요청(scripts/model-prompting.sh prompt)이 기록의 마지막 "<키>":"<값>" 을 지금 값으로 읽는다. 비면 도움말이
 # 받은 값(--effort)만 쓰고, 그것도 없으면 묻지 않는다.
 SCV_EFFORT_LOG_KEY=""
+# 0.124.0+ 선택 키: 뒤에서 도는 하위 에이전트를 띄우는 호스트 도구 이름. 있으면 지휘 방식(설정 SCV_LEAD, 기본 켜짐)이 돈다 —
+# 계획의 단계를 이 도구로 띄운 에이전트가 하고, 이 세션은 말을 받아 보낸다(scripts/lead.sh). 비면 지휘 방식의 글과 검사가 하나도 없다.
+SCV_LEAD_AGENT_TOOL=""
+# 0.124.0+ 선택 키 둘(지휘 방식의 전용 세션 기준): 뒤에서 도는 에이전트에게 막을 화면 조작 도구의 이름들(쉼표로 나눔, 끝의 * 는
+# "그 앞 글로 시작") — 에이전트의 그 호출은 첫 번째에서 거절되고 그 범위는 전용 세션에 맡기라는 글이 실린다. 그리고 세션을 여는
+# 호스트 도구 이름 — 있으면 그 글이 이 도구로 전용 세션을 열라고 하고, 비면 이 세션이 직접 하라고 한다. 둘 다 비면 그 검사와 글이 없다.
+SCV_LEAD_SCREEN_TOOLS=""
+SCV_LEAD_SESSION_TOOL=""
 
 _scv_profile_assign() {
   local key="$1" value="$2"
@@ -90,6 +98,9 @@ _scv_profile_assign() {
     SCV_STEP_TOOL_ON_MARK) SCV_STEP_TOOL_ON_MARK="$value" ;;
     SCV_DRAW_TOOL) SCV_DRAW_TOOL="$value" ;;
     SCV_EFFORT_LOG_KEY) SCV_EFFORT_LOG_KEY="$value" ;;
+    SCV_LEAD_AGENT_TOOL) SCV_LEAD_AGENT_TOOL="$value" ;;
+    SCV_LEAD_SCREEN_TOOLS) SCV_LEAD_SCREEN_TOOLS="$value" ;;
+    SCV_LEAD_SESSION_TOOL) SCV_LEAD_SESSION_TOOL="$value" ;;
   esac
 }
 

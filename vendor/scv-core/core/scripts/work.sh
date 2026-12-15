@@ -385,6 +385,10 @@ if [[ -f "$PLAN" ]]; then
   fi
 fi
 
+# 지휘 방식(0.124.0+, protocols/work.md "Lead session"): 켜져 있고 호스트에 뒤에서 도는 에이전트 도구가 있으며 남은 단계가
+# 2개 이상이면 LEAD: 한 줄 — 에이전트에게 맡길 단계 묶음 · 드는 토큰 · 끄는 명령. 그 밖에는 아무 줄도 없다(이 기능 전과 같다).
+[[ -f "$PLAN" ]] && { bash "$SCRIPT_DIR/lead.sh" header "$TARGET_DIR" 2>/dev/null || true; }
+
 # Each Suggested path line says what it does (0.70.4): " — `단계`" names pipeline-table rows, a
 # plain " — <한 줄>" says it in words. A line with neither, or a name the table lacks, shows
 # nothing under 하는 일 in a step view — warn per line; never block.

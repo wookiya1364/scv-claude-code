@@ -8,6 +8,7 @@
 #   plan-link.sh append <A> --redo <N> --why "<이유>"
 #   plan-link.sh check-before <A> <B>
 #   plan-link.sh pause <A> --by <B> --resume-at <N> --why "<이유>" [--accept-conflict]
+#   plan-link.sh origin <B> --from <A> --why "<이유>"     (A 를 멈추지 않는다 — A 와 B 가 함께 돌 때 B 에 나온 곳만 적는다)
 #   plan-link.sh check-after <B> --changed <파일> [--changed <파일> …]
 #   plan-link.sh resume <B> [--changed <파일> …] [--accept-overlap]
 #   plan-link.sh split <A> --with <B> --at <N> --files <B 가 고칠 파일> [--files …] [--own <A 가 고칠 파일> …] --why "<이유>"
@@ -63,7 +64,7 @@ utf8_locale
 # @effect usage
 # 이유: 사용법을 표준 오류에 쓰고 끝낸다
 usage() {
-  sed -n '6,15p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  sed -n '6,16p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
   exit 2
 }
 
@@ -247,6 +248,30 @@ case "$CMD" in
     leave_receipt pause
     echo "PAUSED: $A (by $B · ${AT}단계에서 재개)"
     echo "LINKED: $B → return_to $A"
+    ;;
+
+  origin)
+    B="$1"; shift; A=""; WHY=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --from) A="${2:-}"; shift 2 ;;
+        --why) WHY="${2:-}"; shift 2 ;;
+        *) usage ;;
+      esac
+    done
+    [[ -n "$A" && -n "$WHY" && "$A" != "$B" ]] || usage
+    [[ -z "$TAG" ]] || WHY="$WHY"$'\n'"$TAG"
+    FA="$(find_plan "$A")" || exit 1; FB="$(find_plan "$B")" || exit 1
+    TA="$(read_plan "$FA"; printf x)"; TA="${TA%x}"; TB="$(read_plan "$FB"; printf x)"; TB="${TB%x}"
+    HAD="$(scv_plan_fm_get "$TB" came_from)"; [[ -n "$HAD" ]] || HAD="$(scv_plan_fm_get "$TB" return_to)"
+    if [[ -n "$HAD" ]]; then
+      echo "✖ $B 에는 이미 이어진 계획이 적혀 있다: $HAD" >&2; exit 1
+    fi
+    NB="$(scv_plan_link_origin "$TB" "$A" "$(plan_title "$TA" "$A")" "$DAY" "$WHY"; printf x)"; NB="${NB%x}"
+    NA="$(scv_plan_note_offshoot "$TA" "$(plan_title "$TB" "$B")" "$DAY" "$WHY"; printf x)"; NA="${NA%x}"
+    write_plan "$FB" "$TB" "$NB"; write_plan "$FA" "$TA" "$NA"
+    leave_receipt origin
+    echo "LINKED: $B → came_from $A (멈추지 않음)"
     ;;
 
   check-after|resume)

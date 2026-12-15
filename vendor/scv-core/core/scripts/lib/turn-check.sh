@@ -692,6 +692,7 @@ scv_tc_write_gate() {
 # 예: "b-new" $'---\ntitle: B\n---\n결제 계획(a-pay) 도중 나왔다' $'a-pay\nb-new' → "a-pay"
 # 예: "b-new" $'---\nreturn_to: a-pay\n---\n결제 계획(a-pay) 도중 나왔다' "a-pay" → ""
 # 예: "b-new" $'---\nsplit_with: a-pay\n---\na-pay' "a-pay" → ""
+# 예: "b-new" $'---\ncame_from: a-pay\n---\na-pay 를 하다가 나왔다' "a-pay" → ""
 # 예: "b-new" "본문만" "a-pay" → ""
 # 예: "b-new" "b-new 자신" "b-new" → ""
 # 예: "b-new" "a-pay" "" → ""
@@ -701,7 +702,7 @@ scv_tc_detour_named() {
   local self="${1:-}" text="${2:-}" open="${3:-}" line s
   while IFS= read -r line; do
     case "$line" in
-      return_to:*|split_with:*|joined_with:*) [[ "${line#*:}" == *[![:space:]]* ]] && return 0 ;;
+      return_to:*|came_from:*|split_with:*|joined_with:*) [[ "${line#*:}" == *[![:space:]]* ]] && return 0 ;;
     esac
   done <<< "$text"
   while IFS= read -r s; do
