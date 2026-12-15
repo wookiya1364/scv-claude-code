@@ -12,6 +12,17 @@
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_CORE_ROOT=\"@/vendor/scv-core/core\" -- vendor/scv-core/core/template/hooks/on-agent-end.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
@@ -36,6 +47,16 @@
       }
     ],
     "PreToolUse": [
+      {
+        "matcher": "mcp__computer-use__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_CORE_ROOT=\"@/vendor/scv-core/core\" -- vendor/scv-core/core/template/hooks/on-lead-tool.sh",
+            "timeout": 5
+          }
+        ]
+      },
       {
         "matcher": "Skill",
         "hooks": [
@@ -83,6 +104,16 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_CORE_ROOT=\"@/vendor/scv-core/core\" -- vendor/scv-core/core/template/hooks/on-choice-answer.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_CORE_ROOT=\"@/vendor/scv-core/core\" -- vendor/scv-core/core/template/hooks/on-agent-launch.sh",
             "timeout": 10
           }
         ]

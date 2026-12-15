@@ -285,10 +285,28 @@ if [[ $rc == 0 && $((n1 - n0)) == 1 && $rc2 == 2 ]] && grep -q '2단계 확인 �
   ok "T10 progress --state review → 변경 이력 한 줄(종료 0) · 모르는 상태는 종료 2"
 else bad "T10 rc=$rc lines=${n0}→${n1} rc2=$rc2"; fi
 
+# T27 — 나온 곳: A 는 멈추지 않고 B 에 came_from, 두 계획에 이력 한 사건씩(계획 20261215-wookiya1364-lead-session-routes-work · 38단계)
+reset
+mk a in_progress "결제 화면" "" "" "[x] 준비 — 폴더" "화면 만들기 — x"
+mk b planned "로그 정리" "" "로그 줄이기"
+rc=0; out="$(bash "$PL" origin b --from a --why "함께 돈다" 2>&1)" || rc=$?
+A="$PROMOTE_DIR/a/PLAN.md"; B="$PROMOTE_DIR/b/PLAN.md"
+if [[ $rc == 0 && "$(fm "$A" status)" == in_progress && -z "$(fm "$A" paused_by)" && "$(fm "$B" came_from)" == a \
+      && -z "$(fm "$B" return_to)" && "$(fm "$B" status)" == planned ]] \
+   && grep -qx -- '- \*\*2026-11-09 연결\*\* — 나온 곳: 결제 화면' "$B" \
+   && grep -qx -- '- \*\*2026-11-09 갈래\*\* — 여기서 나온 계획: 로그 정리' "$A" && grep -qx '  - 이유: 함께 돈다' "$A"; then
+  ok "T27 B came_from a with 연결 entry, A still in_progress with 갈래 entry (not paused)"
+else bad "T27 rc=$rc out=$out"; fi
+rc=0; bash "$PL" origin b --from a --why x >/dev/null 2>&1 || rc=$?
+[[ $rc == 1 ]] && ok "T27 a second origin on the same plan is refused (exit 1)" || bad "T27 second origin rc=$rc"
+rc=0; bash "$PL" origin b --from b --why x >/dev/null 2>&1 || rc=$?
+[[ $rc == 2 ]] && ok "T27 a plan cannot come from itself (exit 2)" || bad "T27 self origin rc=$rc"
+
 # 덧붙임 — 절차 글이 스크립트를 부른다
 w="$CORE/protocols/work.md"; h="$CORE/scripts/lib/rules-plan.sh"; p="$CORE/template/scv/PROMOTE.md"
 if grep -q 'plan-link.sh resume' "$w" && grep -q 'plan-link.sh pause' "$w" && grep -q 'plan-link.sh append' "$w" \
-   && grep -q 'plan-link.sh split' "$w" && grep -q 'plan-link.sh join' "$w" \
+   && grep -q 'plan-link.sh split' "$w" && grep -q 'plan-link.sh join' "$w" && grep -q 'plan-link.sh origin' "$w" \
+   && grep -q 'plan-link.sh origin' "$CORE/protocols/promote.md" && grep -q 'came_from' "$p" \
    && grep -q '계획 밖의 요청은 계획에 남긴다' "$h" && grep -q 'paused_by' "$p" && grep -q 'return_to' "$p" && grep -q '변경 이력' "$p"; then
   ok "protocols — work (pause · append · resume · split · join), 세션에 한 번 싣는 계획 안내, PROMOTE.md (paused_by · return_to · 변경 이력)"
 else bad "protocols do not call plan-link.sh / document the fields"; fi

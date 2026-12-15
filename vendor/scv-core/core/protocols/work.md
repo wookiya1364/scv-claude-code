@@ -274,6 +274,112 @@ Core decides what is built, how it is filtered, what is shown and what is discar
 
    It prints `KEEP:` / `KILL:` lines and appends the decision entry (`core/contracts/decisions.md`): the pick as `adopted`, every other variant under `discarded alternatives` with its reason — not picked, or failed the check and why. A name that is not on a `LIVE:` line and a second pick are refused. Then (host) merge the `KEEP:` variant's branch into the work branch, remove the folder and branch of every `KILL:` line, and go on with Step 7 on the merged result. The Step 9b.0 archive entry names the pick entry in `refs:` instead of repeating it. After `none` nothing is merged: all folders and branches are removed and the plan stays in `promote/`.
 
+### Step 5d-3 — Lead session (`LEAD:`, 0.124.0+)
+
+When the helper header carries a `LEAD:` line, this plan is worked the lead way: **this session receives the
+person's messages and routes them; the plan's steps are done by a worker — a background subagent started with the
+host's agent tool.** A message the person sends while a worker runs then no longer cuts the work. The line names the
+step bundles (`1-3 4-6 7-8`), what a worker costs (about 70,000 tokens each) and the command that turns this off.
+Tell the person the cost and the off command once, in one sentence, before the first worker starts.
+
+No `LEAD:` line — the setting is off (`SCV_LEAD=off`), the host names no background agent tool, or fewer than two
+steps are left — and nothing in this step applies: the plan runs exactly as before. Short questions and a change of
+a line or two are never delegated. A sub-session is used in place of a subagent only when the person says so; say
+first what `lead.sh session-notice <seconds>` prints (a message sent mid-turn reaches a session only when its turn ends).
+
+**Steps a background worker cannot finish go to a dedicated session.** A worker's input through a screen-control
+tool (a tool that clicks and types in another app) is cut off when this session ends its turn, so such a step never
+finishes in a worker however often it is started again. Three signs send a step to a dedicated session instead:
+
+- **The step line carries the mark `[전용 세션]` (or `[dedicated]`).** The header then carries a `LEAD_DEDICATED:` line
+  with those step numbers, and they are left out of the `LEAD:` bundles. Write the mark on a step when the plan is
+  written and the step is known to need another app's screen.
+- **A worker called a screen-control tool.** Where the host names those tools (host profile `SCV_LEAD_SCREEN_TOOLS`),
+  the first such call by a worker is refused, the worker is told to stop and report, and the ledger notes the scope.
+  This session's own calls are never refused.
+- **Two workers ended on the same scope without an end report.**
+
+For the last two the per-turn text names the scope and the reason under `[SCV 지휘 · 전용 세션]`. Do not start another
+worker for that scope. Open one dedicated session with the tool the text names (`SCV_LEAD_SESSION_TOOL`; when the
+person has not asked for a session, propose it the way that tool proposes), give it the text `brief` prints for those
+steps, and write `row launch … --note session` with the session's name as the agent — the pane then shows it as a
+dedicated-session box under this session. Treat its end notice like a worker's end report (item 3); when it could not
+finish, write `row end --agent <name> --note "<why>"`. No session tool on this host: this session does those steps itself.
+
+**One worker, one name.** When a worker is started with the agent tool, core's hook writes its `launch` row itself, under
+the id the agent tool returned. Write `row launch` for a background worker only when the hook could not (the plan folder
+did not exist yet), and then with that same id as `--agent` — not a name of your own: the hook's end row is written under
+the id, so a worker written under another name stays "running" after it ended. A scope launched under two names while it
+runs is read as one worker (the first name), in the ledger's readers and in the pane; a dedicated session keeps the name
+you give it.
+
+Everything below goes through one script; it does the judging and keeps the lead ledger (append-only, in the journal folder):
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" brief "<SCV_DIR>/promote/<slug>" --bundle <4-6>
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" row launch --session <this session> --agent <worker id> --plan <slug> --steps <4-6> --scope "<what the worker may change>"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" route "<SCV_DIR>/promote/<slug>" --session <this session> --kind <add|change|delete> [--step <N>] [--files "<files to delete>"] --note "<the person's words>"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" row forward --session <this session> --agent <worker id> --note "<the forwarded words>"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" report-check --session <this session> --agent <worker id> <evidence file…>
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" row shown|close --session <this session> --agent <worker id>
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" ask-route <first|end|bundle|question|irreversible> [0|1]
+```
+
+1. **Start a worker per bundle, in order.** Give it the text `brief` prints, unchanged — the plan's Guardrails and
+   Exit criteria, the bundle's step lines, and the working rules (report each step with the step tool, leave evidence
+   a person can look at, ask the person nothing, stop and report before an act that cannot be undone). Then write the
+   `launch` row with the id the agent tool returned and the scope the worker may change. That scope is what the
+   write gate holds the worker to while it runs — this session's own registration no longer stops it, so the person
+   can talk about something else meanwhile. This session's own write gate is unchanged.
+2. **A message while a worker runs** — the per-turn text names the running workers and the three ways. This
+   session only routes: it never does the work itself and never waits for a worker, so the next message is taken at once.
+   - **A feature is added, changed or deleted** → `route`, with the kind, the plan step the feature belongs to
+     (`--step`) and the person's words. It picks the **one related worker** — the worker whose bundle holds that
+     step, else the last worker started for that plan — writes the ledger row and prints `ROUTE:` and `SAY:`.
+     Forward the `SAY:` text to that worker only, unchanged, and return. **No other worker is told anything and
+     none is stopped.** An addition (`after`): the worker finishes the step in hand, then builds it. A change or a
+     deletion (`first`): that worker puts its work down, does it first, then goes back. Nothing is killed — the
+     worker reads the forwarded words after the tool call it is in.
+     `ROUTE: plan` (no worker holds the step and it has not started): change the plan text only — the worker that
+     takes the step later reads it. `ROUTE: launch` (no worker of that plan is running): start a new background
+     worker, write its `launch` row, and run the same `route` again. For an addition also add the step to the plan.
+   - **Other work** is added to its plan or gets its own worker (`row forward` records a plain forward).
+   - **A question** is answered at once; no worker is stopped.
+3. **A worker says it is finished — never take its word.** Run `report-check` with the evidence files it named.
+   `back:<reason>` (no file, a file that is not a picture · video · page, a file older than the bundle): send the
+   reason back to the worker and do not ask the person. `ok`: show the evidence in this conversation, write
+   `row shown`, and only then go on.
+4. **When to ask follows the ask mode** — `ask-route` answers it. `ask`: ask now, with the choice tool, from this
+   session. `show` (a bundle's end, ask mode "ends"): show the result and start the next bundle; the steps stay
+   awaiting a look until the one end question. `pick` (a worker's question, ask mode "ends"): the worker goes on with
+   the recommended option and it is listed at the end as decided on the person's behalf. `defer` (an act that cannot be
+   undone, ask mode "ends", the remaining steps can go on without it): it rides in the end question. A worker never
+   asks the person, and a question is never put as plain text.
+5. **Acts that cannot be undone** (a PR, a push, a release, deleting): a worker may do them — after the person's yes.
+   The guard refuses such a command from a worker until the ledger holds a permit for that worker and that act. The
+   worker stops and reports; write `row stop --act <pr|push|release|delete>`, ask the person with the choice tool,
+   then `row permit --act <act> --answer "<the person's answer, word for word>"` — it is written only when a
+   choice answer newer than the stop exists — and forward the line it prints. When it wrote nothing it says why in
+   one line and exits 3: there is no permit, so forward nothing as one. One permit lets one such command through.
+   A no is `row refuse --act <act>`.
+   **A delete request is its own permit, for the files it names.** `route --kind delete --files "<paths>"` writes one
+   delete grant per file (a folder is named with a trailing `/`) for the related worker, and the guard lets that
+   worker's plain remove command through for exactly those paths, once each — no second question. A pattern, a
+   variable, a path outside the project, a folder change before the remove, or a file the request did not name is
+   not covered: the worker stops and reports as above. Only `route` writes a grant, and a worker cannot run `route`.
+   A PR, a push and a release are asked as before.
+6. **Close** a bundle with `row close` once the person has confirmed it (ask mode "every") or it was shown
+   (ask mode "ends"). After a compaction, a clear or a reopened session the hook loads the lead state again from the
+   ledger — running workers, acts awaiting a permit, the last closed step — so nothing has to be remembered.
+7. **A plan that comes out of a plan a worker is on.** When the person's words call for a new plan B while a worker or
+   a dedicated session still works on plan A, neither plan stops. B is written through `/scv:promote` — by this
+   session or by a worker — and whoever wrote it records where it came from right after its files exist:
+   `plan-link.sh origin <B> --from <A> --why "<one line>"`. A keeps its status and its worker; B carries
+   `came_from: A`, and the SCV pane draws B as coming out of A. `<A>` is the plan the person was talking about when B
+   came up, else the plan this session routed last. A worker that is started to write a plan that does not exist yet
+   gets its `launch` row with the full folder name the plan will have (`<YYYYMMDD>-<author>-<slug>`), and its brief
+   says to run the `origin` line — a short name in the ledger is a name the pane cannot find.
+
 ### Step 5e — Effort governor (v0.29.0+)
 
 The session's effort setting belongs to the user and is never changed here.
@@ -479,6 +585,9 @@ makes the plan look stalled with no reason. Decide first, then record with `plan
     here. When the script says the check prints no `name: value` line, tell the user: only pass or fail
     will be compared.
   - **Anything else** (no background agent on this host, not a git repository) — pause, as in the first way.
+  - **A goes on in a worker or a dedicated session (the lead way, Step 5d-3)** — neither stops and nothing is
+    split: `plan-link.sh origin <B> --from <A> --why "<one line>"`. A keeps its status; B gets `came_from: A`.
+    Nothing is resumed when B is archived, because A never stopped.
 - **Both finished after a split** — `plan-link.sh join <A>` brings the separate folder's work into this
   one without a commit, runs A's check again and compares it with the kept result. Exit 3: both sides
   changed the same lines and nothing was changed — show the files and ask (`contracts/choices.md`). A

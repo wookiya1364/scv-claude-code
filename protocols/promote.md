@@ -365,6 +365,10 @@ after the files are written: `bash ${CLAUDE_PLUGIN_ROOT}/scripts/plan-link.sh pa
 --why "<one line>"` (`<N>` is the step that plan resumes from; `/scv:work` Step 6b has the rest). A sentence in the new
 plan's body is not enough: the SCV pane reads the pause record (`paused_by` · `return_to`), and the turn-end check refuses
 a turn whose new plan names an open plan without one. When the two are unrelated, say so in one line instead.
+When that plan does not stop — a worker or a dedicated session goes on with it (the lead way, `/scv:work` Step 5d-3) —
+record only where the new plan came from: `plan-link.sh origin <new folder> --from <that plan> --why "<one line>"`. It
+writes `came_from` on the new plan and leaves the other plan's status as it is; the pane and the turn-end check read it
+the same way.
 
 For each approved folder, create the directory and write **three files** — PLAN.md, TESTS.md, and the wrap-up report WRAPUP.md (below, after TESTS.md):
 

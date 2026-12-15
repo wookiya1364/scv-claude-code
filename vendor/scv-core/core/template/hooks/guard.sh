@@ -416,6 +416,16 @@ fi
 if [[ "$MODE" == "gate-bash" ]]; then
   cmd="$(field '.tool_input.command')"
   [[ -n "$cmd" ]] || allow
+  # 0.124.0+ — 지휘 방식: 하위 에이전트의 되돌릴 수 없는 명령(PR · 푸시 · 릴리스 · 지우기)은 사람의 허가가 지휘 장부에
+  # 적힌 뒤에만 돈다. 사람의 삭제 요청으로 받은 지울 허가의 파일만 지우는 명령은 지나간다(에이전트의 폴더를 함께 넘긴다).
+  # 지휘 장부가 없으면 프로그램을 띄우지 않는다. 판정과 글은 scripts/lead.sh gate-cmd 가 한다.
+  _scv_lagent="$(field '.agent_id')"
+  if [[ -n "$_scv_lagent" && -f "$_scv_mp_dir/lead.sh" && -d "$PROJECT_ROOT" \
+        && -s "$PROJECT_ROOT/${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]]; then
+    _scv_lwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" gate-cmd --session "$SESSION" --agent "$_scv_lagent" \
+      --transcript "$(field '.transcript_path')" --cwd "$CWD" --command "$cmd" 2>/dev/null | head -c 2048) || true)"
+    [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
+  fi
   # Colon-separated list; each entry keeps the original fixed-string match.
   # One directory was not enough in the field: an adapter's own action scripts
   # live outside the vendored core/scripts, and with a single value the

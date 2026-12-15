@@ -312,6 +312,7 @@ Kinds: 추가 · 다시 하기 · 보류 · 연결 · 재개. Read from a phone,
 | `paused_by` | — | (0.86.0+) Set with `status: paused`: the slug of the plan this one waits for. Written by `plan-link.sh pause`, removed by `plan-link.sh resume` (`action:work` Step 6b · 9c-2) |
 | `resume_at` | — | (0.86.0+) Set with `status: paused`: the `## Suggested path` step number this plan resumes from |
 | `return_to` | — | (0.86.0+) On a plan made for a request outside another plan: the slug to go back to when this one is archived (`action:work` Step 9c-2) |
+| `came_from` | — | (0.124.0+) On a plan that came out of another plan which did not stop: that plan's slug. Written by `plan-link.sh origin`; nothing is resumed when this plan is archived (`action:work` Step 5d-3 · 6b) |
 | `raw_sources` | — | Array of related raw file paths (for traceability) |
 | `refs` | — | Array of external references (Jira / Linear / Confluence / PR, etc.). See spec below |
 | `supersedes` | — | Array of **past slugs** this plan retires (supersedes). `action:regression` permanently skips those archived TESTS. See §8b |

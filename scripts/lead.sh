@@ -1,0 +1,455 @@
+#!/usr/bin/env bash
+# lead.sh — 지휘 세션의 입구. 이 세션은 말을 받아 보내고, 계획의 단계는 뒤에서 도는 하위 에이전트가 한다.
+#
+#   lead.sh header <계획 폴더>                         /scv:work 머리말의 LEAD: 한 줄(맡길 때만)
+#   lead.sh brief <계획 폴더> --bundle <4-6>            에이전트에게 줄 글(지킬 것 · 끝 조건 · 맡은 단계 · 일하는 규칙)
+#   lead.sh turn --session <S>                         에이전트가 도는 동안 매 턴에 실을 글
+#   lead.sh row <종류> --session <S> [--agent · --plan · --steps · --scope · --act · --note · --answer · --evidence]
+#                                                      지휘 장부에 한 줄을 덧붙인다(launch · forward · report · stop · shown · permit · refuse · close)
+#   lead.sh report-check --session <S> --agent <A> <증거 파일…>   끝 보고의 증거를 판정한다 — ok 면 끝 보고 줄을 적는다
+#   lead.sh route <계획 폴더> --session <S> --kind <add|change|delete> [--step <번호>] [--files "<지울 파일들>"] --note "<받은 말>"
+#                                                      일하는 중에 온 추가 · 변경 · 삭제를 연관 에이전트 하나에게 넘긴다 — 전달 줄(삭제면 지울 허가도)을
+#                                                      적고 ROUTE: · SAY: · NEXT: 줄을 낸 뒤 바로 끝난다(에이전트를 기다리지 않는다)
+#   lead.sh forward-done --session <S> --agent <A> [--kind <add|change|delete>]
+#                                                      에이전트가 넘겨받은 일을 마쳤다 — 그 에이전트의 열린 전달이 있으면 끝 줄(finish)을 한 번 적는다(없으면 종료 코드 3)
+#   lead.sh gate-cmd --session <S> --agent <A> [--transcript <T>] [--cwd <에이전트의 폴더>] --command <명령>
+#                                                      에이전트의 되돌릴 수 없는 명령 — 허가가 없으면 막는 까닭을 낸다(지우기는 받은 지울 허가로도 지나간다)
+#   lead.sh gate-tool --session <S> --agent <A> --tool <도구 이름>
+#                                                      에이전트의 화면 조작 도구 호출 — 막는 글을 내고 화면 조작 막음 줄(block)을 범위마다 한 번 적는다
+#   lead.sh scope --session <S> --agent <A>            도는 에이전트의 범위(쓰기 판정이 읽는다)
+#   lead.sh recap --session <S> [--transcript <T>]     비운 뒤 · 줄인 뒤에 다시 실을 지휘 상태
+#   lead.sh state --session <S>                        장부에서 읽어 낸 지금 상태
+#   lead.sh ask-route <first|end|bundle|question|irreversible> [0|1]   지금 묻는가(ask · show · pick · defer)
+#   lead.sh session-notice <초>                        하위 세션으로 맡길 때의 알림 한 줄
+#
+# 입력: 설정 SCV_LEAD(기본 켜짐) · SCV_LEAD_BUNDLE(기본 3) · SCV_ASK_MODE, 호스트 프로필 SCV_LEAD_AGENT_TOOL · SCV_STEP_TOOL ·
+# SCV_LEAD_SCREEN_TOOLS(에이전트에게 막을 화면 조작 도구) · SCV_LEAD_SESSION_TOOL(전용 세션을 여는 도구),
+# 지휘 장부 <저널>/.lead-ledger(덧붙이기만 한다). 판단과 글은 lib/lead.sh 의 순수함수가 하고 여기는 읽기 · 쓰기 · 시각만 한다.
+# 스위치가 꺼졌거나 호스트에 뒤에서 도는 에이전트 도구가 없으면 아무것도 내지 않고 아무것도 쓰지 않는다. 어떤 실패도 exit 0.
+set -u
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
+JOURNAL="${SCV_JOURNAL_DIR:-scv/journal}"
+LEDGER="$JOURNAL/.lead-ledger"
+
+CMD="${1:-}"
+[[ $# -gt 0 ]] && shift
+# 장부가 없으면 읽을 것이 없다 — 매 턴 도는 길이므로 아무것도 불러오기 전에 끝낸다.
+case "$CMD" in
+  turn|gate-cmd|gate-tool|scope|recap|state|forward-done) [[ -s "$LEDGER" && ! -L "$LEDGER" ]] || exit 0 ;;
+esac
+
+# shellcheck source=lib/settings.sh
+source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/host-profile.sh
+source "$SCRIPT_DIR/lib/host-profile.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/switch.sh
+source "$SCRIPT_DIR/lib/switch.sh" 2>/dev/null || exit 0
+# 명령을 조각으로 나누는 함수는 gate-cmd 만 쓴다 — 그 밖의 길은 그 파일을 읽지 않는다(lib/lead.sh 머리).
+[[ "$CMD" == "gate-cmd" ]] || SCV_LEAD_LIGHT=1
+# shellcheck source=lib/lead.sh
+source "$SCRIPT_DIR/lib/lead.sh" 2>/dev/null || exit 0
+
+SESSION="" AGENT="" PLAN="" STEPS="" SCOPE="" ACT="" NOTE="" ANSWER="" EVID="" TRANSCRIPT="" COMMAND="" BUNDLE=""
+KIND="" STEP="" FILES="" WCWD="" TOOL=""
+POS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --session)    SESSION="${2:-}"; shift 2 || shift ;;
+    --agent)      AGENT="${2:-}"; shift 2 || shift ;;
+    --plan)       PLAN="${2:-}"; shift 2 || shift ;;
+    --steps)      STEPS="${2:-}"; shift 2 || shift ;;
+    --scope)      SCOPE="${2:-}"; shift 2 || shift ;;
+    --act)        ACT="${2:-}"; shift 2 || shift ;;
+    --note)       NOTE="${2:-}"; shift 2 || shift ;;
+    --answer)     ANSWER="${2:-}"; shift 2 || shift ;;
+    --evidence)   EVID="${2:-}"; shift 2 || shift ;;
+    --transcript) TRANSCRIPT="${2:-}"; shift 2 || shift ;;
+    --command)    COMMAND="${2:-}"; shift 2 || shift ;;
+    --bundle)     BUNDLE="${2:-}"; shift 2 || shift ;;
+    --kind)       KIND="${2:-}"; shift 2 || shift ;;
+    --step)       STEP="${2:-}"; shift 2 || shift ;;
+    --files)      FILES="${2:-}"; shift 2 || shift ;;
+    --cwd)        WCWD="${2:-}"; shift 2 || shift ;;
+    --tool)       TOOL="${2:-}"; shift 2 || shift ;;
+    *) POS+=("$1"); shift ;;
+  esac
+done
+P1=""; P2=""
+[[ ${#POS[@]} -ge 1 ]] && P1="${POS[0]}"
+[[ ${#POS[@]} -ge 2 ]] && P2="${POS[1]}"
+
+# @effect lead_setting
+# 이유: 설정 파일과 환경에서 값 하나를 읽는다
+lead_setting() { settings_get "$1" 2>/dev/null || true; }
+
+# @effect lead_on
+# 이유: 설정과 호스트 프로필을 읽어, 지휘 방식이 켜져 있고 호스트에 뒤에서 도는 에이전트 도구가 있는지 답한다
+lead_on() { [[ "$(scv_switch "$(lead_setting SCV_LEAD)")" == "on" && -n "${SCV_LEAD_AGENT_TOOL:-}" ]]; }
+
+# @effect lead_now
+# 이유: 지금 시각(초)을 읽는다
+lead_now() { date +%s 2>/dev/null || printf '0'; }
+
+# @effect lead_mtime
+# 이유: 파일이 마지막으로 바뀐 시각(초)을 읽는다 — GNU 와 BSD 의 stat 둘 다 된다
+lead_mtime() { stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null || printf '0'; }
+
+# @effect lead_rows
+# 이유: 지휘 장부 파일을 읽는다
+lead_rows() { [[ -f "$LEDGER" && ! -L "$LEDGER" ]] && printf '%s' "$(<"$LEDGER")"; return 0; }
+
+# @effect lead_append
+# 이유: 지휘 장부 파일의 끝에 한 줄을 덧붙인다(있는 줄은 고치지 않는다)
+lead_append() {
+  [[ -n "${1:-}" ]] || return 0
+  [[ -L "$LEDGER" ]] && return 0
+  [[ -d "$JOURNAL" ]] || mkdir -p "$JOURNAL" 2>/dev/null || return 0
+  printf '%s\n' "$1" >> "$LEDGER" 2>/dev/null || true
+}
+
+# @effect lead_prev_sessions
+# 이유: 대화 기록 파일의 머리에서, 이 세션이 이어받은 앞 세션의 이름들을 읽는다(비운 뒤의 새 세션)
+lead_prev_sessions() {
+  local tr="${1:-}"
+  [[ -n "$tr" && -f "$tr" && ! -L "$tr" ]] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  head -n 40 "$tr" 2>/dev/null | LC_ALL=C grep -F '"derived-from"' 2>/dev/null \
+    | jq -Rr 'fromjson? | select(.type? == "derived-from") | .sessions[]? | (.id? // empty) | strings' 2>/dev/null | head -n 8
+}
+
+# @effect lead_my_rows_raw
+# 이유: 장부를 읽어 이 세션(과 이 세션이 이어받은 앞 세션들)의 줄만, 적힌 그대로 낸다
+lead_my_rows_raw() {
+  local all mine; all="$(lead_rows)"
+  [[ -n "$all" && -n "$SESSION" ]] || return 0
+  # 이어받은 줄(adopt)이 하나도 없으면 따라갈 앞 세션이 없다 — 장부를 한 번 덜 읽는다.
+  mine="$SESSION"
+  [[ $'\n'"$all" == *$'\nadopt\t'* ]] && mine="$(scv_lead_sessions "$all" "$SESSION")"
+  scv_lead_ledger_rows "$all" "$mine" ""
+}
+
+# @effect lead_my_rows
+# 이유: 장부를 읽어 이 세션의 줄을 낸다 — 같은 범위를 두 이름으로 띄운 줄(훅이 적은 이름 · 호스트가 지은 이름)은 한 에이전트로 묶어서
+lead_my_rows() { scv_lead_one_name "$(lead_my_rows_raw)"; }
+
+# @effect lead_answer_time
+# 이유: 이 세션의 선택 창 답이 적힌 시각을 읽는다 — 답 파일이 없으면 아무것도 내지 않는다
+lead_answer_time() {
+  local td f
+  td="$(bash "$SCRIPT_DIR/model-prompting.sh" session --session "$SESSION" 2>/dev/null | sed -n 's/^TURN_DIR: //p' | head -1)"
+  [[ -n "$td" ]] || td="$JOURNAL/.help-turns/$SESSION"
+  f="$td/.help-answered"
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  lead_mtime "$f"
+}
+
+# 에이전트 이름을 받은 명령은, 그 이름이 같은 범위의 먼저 적힌 이름을 가리키면 그 이름으로 읽고 적는다 — 훅은 에이전트의
+# 이름으로, 호스트는 스스로 지은 이름으로 적어도 줄이 한 에이전트에 붙는다. 띄움 줄은 적힌 이름 그대로 둔다(묶는 근거).
+if [[ -n "$AGENT" && -n "$SESSION" && "$CMD" != "auto-launch" && ! ( "$CMD" == "row" && "$(scv_lead_kind "$P1")" == "launch" ) ]]; then
+  AGENT="$(scv_lead_one_name "$(lead_my_rows_raw)" "$AGENT")"
+fi
+
+case "$CMD" in
+  header)
+    lead_on || exit 0
+    [[ -n "$P1" && -f "$P1/PLAN.md" ]] || exit 0
+    # shellcheck source=lib/plan-link.sh
+    source "$SCRIPT_DIR/lib/plan-link.sh" 2>/dev/null || exit 0
+    text="$(<"$P1/PLAN.md")"
+    rows="$(scv_plan_steps "$text")"
+    # 단계 줄에 전용 표시가 있는 단계는 에이전트에게 맡기지 않는다 — 묶음에서 빼고 따로 한 줄로 알린다.
+    ded="$(scv_lead_step_dedicated "$rows")"
+    left="$(scv_lead_minus "$(scv_lead_remaining "$rows")" "$ded")"
+    read -ra nums <<< "$left"
+    verdict="$(scv_lead_should_delegate on "$SCV_LEAD_AGENT_TOOL" "${#nums[@]}")"
+    out="$(scv_lead_header "$verdict" "$(scv_lead_bundles "$left" "$(lead_setting SCV_LEAD_BUNDLE)")" "bash $SCRIPT_DIR/settings-set.sh SCV_LEAD=off")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    out="$(scv_lead_dedicated_header "$ded" "${SCV_LEAD_SESSION_TOOL:-}")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  brief)
+    lead_on || exit 0
+    [[ -n "$P1" && -f "$P1/PLAN.md" && -n "$BUNDLE" ]] || exit 0
+    # shellcheck source=lib/plan-link.sh
+    source "$SCRIPT_DIR/lib/plan-link.sh" 2>/dev/null || exit 0
+    # shellcheck source=lib/choices.sh
+    source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null || exit 0
+    text="$(<"$P1/PLAN.md")"
+    slug="${P1%/}"; slug="${slug##*/}"
+    out="$(scv_lead_brief "$(scv_lead_plan_section "$text" "Guardrails")" "$(scv_lead_plan_section "$text" "Exit criteria")" \
+      "$(scv_plan_steps "$text")" "$BUNDLE" "$(scv_ask_mode "$(lead_setting SCV_ASK_MODE)")" "$slug" "${SCV_STEP_TOOL:-}")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    # 호스트가 화면 조작 도구를 이름 지었으면, 에이전트는 그 도구를 쓰지 않는다는 규칙 한 줄을 덧붙인다.
+    [[ -n "$out" && -n "${SCV_LEAD_SCREEN_TOOLS:-}" ]] && printf '%s\n' "$(scv_lead_screen_text brief)"
+    ;;
+  turn)
+    lead_on || exit 0
+    mine="$(lead_my_rows)"
+    used=0; [[ -n "$mine" ]] && used=1
+    out="$(scv_lead_turn_text "$(scv_lead_ledger_state "$mine")" "$SCRIPT_DIR/lead.sh" "$SESSION" "$used")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    # 전용 세션에 맡겨야 할 범위(에이전트의 화면 조작이 막힘 · 두 번 못 끝냄)가 있으면 그 범위와 맡기는 길을 싣는다.
+    out="$(scv_lead_dedicated_text "$(scv_lead_dedicated "$mine")" "${SCV_LEAD_SESSION_TOOL:-}" "$SCRIPT_DIR/lead.sh" "$SESSION")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  state)
+    lead_on || exit 0
+    out="$(scv_lead_ledger_state "$(lead_my_rows)")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  scope)
+    lead_on || exit 0
+    [[ -n "$AGENT" ]] || exit 0
+    out="$(scv_lead_agent_field "$(scv_lead_ledger_state "$(lead_my_rows)")" "$AGENT" scope)"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  row)
+    lead_on || exit 0
+    kind="$(scv_lead_kind "$P1")"
+    [[ -n "$kind" && -n "$SESSION" ]] || exit 0
+    # 지울 허가는 사람의 삭제 요청을 넘길 때(route)만 적힌다 — 줄 하나로는 적지 못한다.
+    if [[ "$kind" == "grant" ]]; then
+      printf '%s\n' "지울 허가를 적지 않음 — 지울 허가는 삭제 요청을 넘기는 명령(route --kind delete --files …)만 적는다."
+      exit 3
+    fi
+    state="$(scv_lead_ledger_state "$(lead_my_rows)")"
+    # 계획과 묶음을 주지 않았으면 그 에이전트가 맡은 것을 쓴다.
+    if [[ "$kind" != "launch" && -n "$AGENT" ]]; then
+      [[ -n "$PLAN" ]] || PLAN="$(scv_lead_agent_field "$state" "$AGENT" plan)"
+      [[ -n "$STEPS" ]] || STEPS="$(scv_lead_agent_field "$state" "$AGENT" steps)"
+    fi
+    what="$SCOPE"
+    case "$kind" in stop|permit|refuse|use) what="$ACT" ;; esac
+    case "$kind" in
+      permit)
+        # 허가는 사람의 답으로만 적힌다: 그 에이전트가 그 일로 멈춰 있고, 멈춘 뒤에 온 선택 창의 답이 있어야 한다.
+        [[ -n "$AGENT" && -n "$ACT" && -n "$ANSWER" ]] || exit 0
+        # 적지 못했으면 까닭을 한 줄로 말하고 3으로 끝난다 — 조용히 끝나면 허가가 적힌 줄 알고 에이전트에게 전달하게 된다.
+        if [[ -z "$(scv_lead_wait_of "$state" "$AGENT" "$ACT")" ]]; then
+          printf '%s\n' "허가를 적지 않음 — 이 에이전트는 그 일($ACT)로 멈춰 있지 않다. 먼저 멈춤 줄(row stop)이 있어야 한다."
+          exit 3
+        fi
+        stopped="$(scv_lead_stop_time "$(lead_my_rows)" "$AGENT" "$ACT")"
+        answered="$(lead_answer_time)"
+        if ! [[ "$stopped" =~ ^[0-9]+$ && "$answered" =~ ^[0-9]+$ && "$answered" -ge "$stopped" ]]; then
+          printf '%s\n' "허가를 적지 않음 — 에이전트가 멈춘 뒤에 온 선택 창의 답이 없다. 사람에게 선택 창으로 묻고, 답이 온 뒤에 다시 실행한다."
+          exit 3
+        fi
+        lead_append "$(scv_lead_ledger_row permit "$(lead_now)" "$SESSION" "$AGENT" "$PLAN" "$STEPS" "$ACT" "" "$ANSWER")"
+        printf '%s\n' "$(scv_lead_permit_line "$ANSWER" "$ACT")"
+        ;;
+      *)
+        lead_append "$(scv_lead_ledger_row "$kind" "$(lead_now)" "$SESSION" "$AGENT" "$PLAN" "$STEPS" "$what" "$EVID" "$NOTE")"
+        ;;
+    esac
+    ;;
+  auto-launch)
+    # 훅(on-agent-launch.sh)이 부른다: 뒤에서 도는 에이전트를 띄운 글(표준 입력)에서 계획과 단계를 찾아 띄움 줄을 적는다.
+    # 모델이 row launch 를 잊어도 SCV 창에 에이전트가 보이게 한다. 이미 적힌 에이전트면 다시 적지 않는다.
+    lead_on || exit 0
+    [[ -n "$SESSION" && -n "$AGENT" && -d scv/promote ]] || exit 0
+    prompt="$(head -c 65536 2>/dev/null || true)"
+    slugs=""
+    for d in scv/promote/*/; do
+      [[ -f "${d}PLAN.md" ]] || continue
+      d="${d%/}"; slugs="$slugs${d##*/}"$'\n'
+    done
+    guess="$(scv_lead_launch_guess "$prompt" "$slugs")"
+    [[ -n "$guess" ]] || exit 0
+    [[ -z "$(scv_lead_agent_field "$(scv_lead_ledger_state "$(lead_my_rows)")" "$AGENT" plan)" ]] || exit 0
+    lead_append "$(scv_lead_ledger_row launch "$(lead_now)" "$SESSION" "$AGENT" "${guess%%$'\t'*}" "${guess#*$'\t'}" "$SCOPE" "" "auto")"
+    ;;
+  auto-end)
+    # 훅(on-agent-end.sh)이 부른다: 뒤에서 돌던 에이전트가 끝났으면 끝남 줄을 적는다 — 끝 보고 없이 끊겨도 SCV 창과
+    # 매 턴 글에서 '도는 중'으로 남지 않게 한다. 장부에 도는 에이전트로 적혀 있을 때만 적는다(한 번만).
+    lead_on || exit 0
+    [[ -n "$SESSION" && -n "$AGENT" ]] || exit 0
+    state="$(scv_lead_ledger_state "$(lead_my_rows)")"
+    plan="$(scv_lead_agent_field "$state" "$AGENT" plan)"
+    [[ -n "$plan" ]] || exit 0
+    lead_append "$(scv_lead_ledger_row end "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$(scv_lead_agent_field "$state" "$AGENT" steps)" "" "" "$(scv_lead_end_note "$NOTE")")"
+    ;;
+  gate-tool)
+    # 훅(on-lead-tool.sh)이 부른다: 뒤에서 도는 에이전트가 화면 조작 도구를 부르려 한다. 그 입력은 호스트 세션의 턴이 끝나면
+    # 도중에 끊기므로 첫 호출에서 막는다 — 막는 글을 내고, 그 범위에 화면 조작 막음 줄을 한 번 적는다(매 턴 글이 전용 세션을 권한다).
+    # 호스트 세션 자신의 호출(에이전트 이름이 없다) · 지휘 장부에 없는 에이전트 · 다른 도구는 건드리지 않는다.
+    lead_on || exit 0
+    [[ -n "$SESSION" && -n "$AGENT" && -n "$TOOL" ]] || exit 0
+    [[ -n "$(scv_lead_screen_tool "$TOOL" "${SCV_LEAD_SCREEN_TOOLS:-}")" ]] || exit 0
+    mine="$(lead_my_rows)"
+    state="$(scv_lead_ledger_state "$mine")"
+    plan="$(scv_lead_agent_field "$state" "$AGENT" plan)"
+    [[ -n "$plan" ]] || exit 0
+    steps="$(scv_lead_agent_field "$state" "$AGENT" steps)"
+    [[ $'\n'"$(scv_lead_dedicated "$mine")"$'\n' == *$'\n'"$plan"$'\t'"$steps"$'\t'screen$'\n'* ]] \
+      || lead_append "$(scv_lead_ledger_row block "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$steps" "screen" "" "$TOOL")"
+    printf '%s\n' "$(scv_lead_screen_text deny "$TOOL")"
+    ;;
+  route)
+    lead_on || exit 0
+    [[ -n "$P1" && -f "$P1/PLAN.md" && -n "$SESSION" ]] || exit 0
+    kind="$(scv_lead_change_kind "$KIND")"
+    if [[ -z "$kind" ]]; then
+      printf '%s\n' "넘기지 않음 — 갈래(--kind)는 add(추가) · change(변경) · delete(삭제) 중 하나여야 한다."
+      exit 3
+    fi
+    # shellcheck source=lib/plan-link.sh
+    source "$SCRIPT_DIR/lib/plan-link.sh" 2>/dev/null || exit 0
+    slug="${P1%/}"; slug="${slug##*/}"
+    state="$(scv_lead_ledger_state "$(lead_my_rows)")"
+    rel="$(scv_lead_related "$state" "$slug" "$STEP")"
+    agent=""; mark=""
+    [[ -n "$rel" ]] && { agent="${rel%%$'\t'*}"; mark="${rel#*$'\t'}"; }
+    way="$(scv_lead_route "$kind" "$mark" "$(scv_lead_step_state "$(scv_plan_steps "$(<"$P1/PLAN.md")")" "$state" "$slug" "$STEP")")"
+    case "$way" in
+      after|first)
+        steps="$(scv_lead_agent_field "$state" "$agent" steps)"
+        now="$(lead_now)"
+        lead_append "$(scv_lead_ledger_row forward "$now" "$SESSION" "$agent" "$slug" "$steps" "$kind" "" "$NOTE")"
+        granted=""; skipped=""
+        if [[ "$kind" == "delete" ]]; then
+          root="$(pwd -P)"
+          FILES="${FILES//$'\n'/ }"; FILES="${FILES//,/ }"
+          read -ra flist <<< "$FILES"
+          for f in ${flist[@]+"${flist[@]}"}; do
+            g="$(scv_lead_grant_path "$f" "$root")"
+            if [[ -n "$g" ]]; then
+              lead_append "$(scv_lead_ledger_row grant "$now" "$SESSION" "$agent" "$slug" "$steps" "$g" "" "$NOTE")"
+              granted="$granted${granted:+, }$g"
+            else
+              skipped="$skipped${skipped:+, }$f"
+            fi
+          done
+        fi
+        printf 'ROUTE: %s | agent: %s | plan: %s | steps: %s\n' "$way" "$agent" "$slug" "${steps:--}"
+        jabs="$JOURNAL"; [[ "$jabs" == /* ]] || jabs="$(pwd -P)/$JOURNAL"
+        printf 'SAY: %s\n' "$(scv_lead_forward_text "$kind" "$NOTE" "$granted" "$STEP" "$SCRIPT_DIR/lead.sh" "$jabs" "$SESSION" "$agent")"
+        [[ -z "$skipped" ]] || printf 'SKIPPED: %s\n' "지울 허가로 적지 않은 경로: $skipped — 별표 같은 무늬 · 변수 · 프로젝트 밖 경로는 허가가 되지 않는다."
+        printf 'NEXT: %s\n' "SAY 글을 에이전트 $agent 에게만 그대로 전달하고 바로 돌아온다 — 다른 에이전트에게는 보내지 않고, 끝나기를 기다리지 않는다."
+        ;;
+      plan)
+        printf 'ROUTE: plan | agent: - | plan: %s | steps: %s\n' "$slug" "${STEP:--}"
+        printf 'NEXT: %s\n' "아직 시작 전인 단계다 — 에이전트에게 보내지 않고 계획 글만 고친다. 그 단계를 맡을 에이전트가 고친 계획을 읽는다."
+        ;;
+      launch)
+        printf 'ROUTE: launch | agent: - | plan: %s | steps: %s\n' "$slug" "${STEP:--}"
+        printf 'NEXT: %s\n' "이 계획에 도는 에이전트가 없다 — 새 에이전트를 뒤에서 띄우고 row launch 로 적은 뒤, 같은 route 명령을 한 번 더 실행해 나온 SAY 글을 전달한다. 끝나기를 기다리지 않는다."
+        ;;
+    esac
+    ;;
+  forward-done)
+    # 끝 줄은 열린 전달이 있을 때만 적힌다. 전달은 지휘 방식이 켜져 있을 때만 생기므로 스위치를 다시 읽지 않는다 —
+    # 에이전트의 셸에는 호스트 프로필이 없을 수 있고, 그때 조용히 끝나면 창의 그 줄이 끝나지 않는다. 끝 줄은 허가가 아니다(표시만 한다).
+    [[ -n "$SESSION" && -n "$AGENT" ]] || exit 0
+    want=""
+    if [[ -n "$KIND" ]]; then
+      want="$(scv_lead_change_kind "$KIND")"
+      if [[ -z "$want" ]]; then
+        printf '%s\n' "끝 줄을 적지 않음 — 갈래(--kind)는 add(추가) · change(변경) · delete(삭제) 중 하나여야 한다."
+        exit 3
+      fi
+    fi
+    rows="$(lead_my_rows)"
+    kind="$(scv_lead_forward_done "$rows" "$AGENT" "$want")"
+    if [[ -z "$kind" ]]; then
+      printf '%s\n' "끝 줄을 적지 않음 — 에이전트 $AGENT 에게 넘긴 일 가운데 아직 열린 것이 없다(이미 적혔거나 갈래가 다르다)."
+      exit 3
+    fi
+    state="$(scv_lead_ledger_state "$rows")"
+    lead_append "$(scv_lead_ledger_row finish "$(lead_now)" "$SESSION" "$AGENT" \
+      "$(scv_lead_agent_field "$state" "$AGENT" plan)" "$(scv_lead_agent_field "$state" "$AGENT" steps)" "$kind" "" "")"
+    printf 'DONE: %s | agent: %s\n' "$kind" "$AGENT"
+    ;;
+  report-check)
+    lead_on || exit 0
+    [[ -n "$SESSION" && -n "$AGENT" ]] || exit 0
+    state="$(scv_lead_ledger_state "$(lead_my_rows)")"
+    start="$(scv_lead_agent_field "$state" "$AGENT" start)"
+    [[ "$start" =~ ^[0-9]+$ ]] || start=0
+    files=""; joined=""
+    for f in ${POS[@]+"${POS[@]}"}; do
+      ext=""; case "${f##*/}" in *.*) ext="${f##*.}" ;; esac
+      if [[ -f "$f" ]]; then row="$f"$'\t'"1"$'\t'"$ext"$'\t'"$(lead_mtime "$f")"; else row="$f"$'\t'"0"$'\t'"$ext"$'\t'"0"; fi
+      [[ -n "$files" ]] && files="$files"$'\n'
+      files="$files$row"
+      [[ -n "$joined" ]] && joined="$joined,"
+      joined="$joined$f"
+    done
+    verdict="$(scv_lead_report_check "$start" "$files")"
+    printf '%s\n' "$verdict"
+    if [[ "$verdict" == "ok" ]]; then
+      lead_append "$(scv_lead_ledger_row report "$(lead_now)" "$SESSION" "$AGENT" \
+        "$(scv_lead_agent_field "$state" "$AGENT" plan)" "$(scv_lead_agent_field "$state" "$AGENT" steps)" "" "$joined" "")"
+    fi
+    ;;
+  gate-cmd)
+    lead_on || exit 0
+    [[ -n "$AGENT" && -n "$SESSION" && -n "$COMMAND" ]] || exit 0
+    # 지울 허가는 지휘 세션만 적는다 — 에이전트가 넘기는 명령을 스스로 실행해 자기 허가를 만들지 못한다.
+    if [[ -n "$(scv_lead_writes_grant "$COMMAND")" ]]; then
+      printf '%s\n' "SCV 지휘: 넘기는 명령(route)은 지휘 세션만 실행한다 — 에이전트는 지울 허가를 스스로 적지 못한다. 이 명령은 하지 말고, 필요하면 멈추고 보고하라."
+      exit 0
+    fi
+    act="$(scv_lead_irreversible_kind "$COMMAND")"
+    [[ -n "$act" ]] || exit 0
+    rows="$(lead_my_rows)"
+    if [[ -z "$rows" && -n "$TRANSCRIPT" ]]; then
+      # 비운 뒤의 새 세션 번호로 온 에이전트의 호출 — 대화 기록의 머리에서 앞 세션을 찾아 그 줄을 본다.
+      all="$(lead_rows)"
+      rows="$(scv_lead_ledger_rows "$all" "$(lead_prev_sessions "$TRANSCRIPT" | tr '\n' ' ')" "")"
+    fi
+    [[ -n "$rows" ]] || exit 0
+    state="$(scv_lead_ledger_state "$rows")"
+    if [[ "$act" == "delete" && $'\n'"$state" == *$'\n'grant$'\t'"$AGENT"$'\t'* ]]; then
+      # 사람의 삭제 요청이 곧 허가다 — 받은 지울 허가의 파일만 지우는 명령은 지나가고, 쓴 허가는 썼다고 적는다(파일 하나에 한 번).
+      root="$(pwd -P)"; wcwd="$root"
+      [[ -n "$WCWD" && -d "$WCWD" ]] && wcwd="$(cd "$WCWD" 2>/dev/null && pwd -P)"
+      used="$(scv_lead_delete_covered "$COMMAND" "$state" "$AGENT" "$root" "$wcwd")"
+      if [[ -n "$used" ]]; then
+        now="$(lead_now)"
+        while IFS= read -r g; do
+          [[ -n "$g" ]] && lead_append "$(scv_lead_ledger_row use "$now" "$SESSION" "$AGENT" "" "" grant "" "$g")"
+        done <<< "$used"
+        exit 0
+      fi
+    fi
+    why="$(scv_lead_permit_gate "$act" "$state" "$AGENT")"
+    if [[ -n "$why" ]]; then
+      if [[ "$act" == "delete" && $'\n'"$state" == *$'\n'grant$'\t'"$AGENT"$'\t'* ]]; then
+        why="$why 받은 지울 허가는 그 파일을 rm 으로 하나씩 지울 때만 쓰인다 — 폴더를 옮긴 뒤 지우기 · 별표 같은 무늬 · 허가에 없는 파일은 덮지 않는다."
+      fi
+      printf '%s\n' "$why"
+    else
+      # 허가 하나에 일 하나 — 통과시키면서 그 허가를 썼다고 적는다.
+      lead_append "$(scv_lead_ledger_row use "$(lead_now)" "$SESSION" "$AGENT" "" "" "$act" "" "")"
+    fi
+    ;;
+  recap)
+    lead_on || exit 0
+    [[ -n "$SESSION" ]] || exit 0
+    all="$(lead_rows)"
+    mine=" $(scv_lead_sessions "$all" "$SESSION") "
+    while IFS= read -r prev; do
+      [[ -n "$prev" && "$prev" != "$SESSION" && "$mine" != *" $prev "* ]] || continue
+      [[ -n "$(scv_lead_ledger_rows "$all" "$prev" "")" ]] || continue
+      lead_append "$(scv_lead_ledger_row adopt "$(lead_now)" "$SESSION" "" "" "" "" "" "$prev")"
+      mine="$mine$prev "
+    done <<< "$(lead_prev_sessions "$TRANSCRIPT")"
+    out="$(scv_lead_recap "$(scv_lead_ledger_state "$(lead_my_rows)")" "$SCRIPT_DIR/lead.sh")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  ask-route)
+    lead_on || exit 0
+    # shellcheck source=lib/choices.sh
+    source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null || exit 0
+    out="$(scv_lead_ask_route "$(scv_ask_mode "$(lead_setting SCV_ASK_MODE)")" "$P1" "${P2:-1}")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  session-notice)
+    lead_on || exit 0
+    out="$(scv_lead_session_notice "$P1")"
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    ;;
+  *) echo "usage: lead.sh header|brief|turn|row|route|report-check|gate-cmd|scope|recap|state|ask-route|session-notice …" >&2 ;;
+esac
+exit 0

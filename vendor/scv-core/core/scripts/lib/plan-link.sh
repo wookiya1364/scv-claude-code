@@ -301,6 +301,26 @@ scv_plan_link_return() {
 }
 
 # @pure
+# 역할: 새 계획 B 에 나온 곳(하던 계획 A)을 적는다 — came_from 칸과 변경 이력 "연결" 사건 하나(나온 곳의 제목 · 이유). A 는 멈추지 않는다
+# 종류: 변환
+# 예: $'---\nstatus: planned\n---\n# b' "a" "결제 화면" "2026-12-16" "함께 돈다" → $'---\nstatus: planned\ncame_from: a\n---\n# b\n\n## 변경 이력\n\n- **2026-12-16 연결** — 나온 곳: 결제 화면\n  - 이유: 함께 돈다'
+# 예: "# b" "a" "a" "2026-12-16" "x" → $'# b\n\n## 변경 이력\n\n- **2026-12-16 연결** — 나온 곳: a\n  - 이유: x'
+scv_plan_link_origin() {
+  local text="${1:-}" from="${2:-}" title="${3:-}" day="${4:-}" why="${5:-}"
+  text="$(scv_plan_fm_set "$text" came_from "$from"; printf x)"; text="${text%x}"
+  scv_plan_history_add "$text" "**$day 연결** — 나온 곳: $title"$'\n'"이유: $why"
+}
+
+# @pure
+# 역할: 하던 계획 A 에 여기서 나온 계획 B 를 변경 이력 "갈래" 사건 하나로 적는다 — 상태와 머리 칸은 그대로 둔다
+# 종류: 변환
+# 예: "# a" "로그 정리" "2026-12-16" "x" → $'# a\n\n## 변경 이력\n\n- **2026-12-16 갈래** — 여기서 나온 계획: 로그 정리\n  - 이유: x'
+scv_plan_note_offshoot() {
+  local text="${1:-}" title="${2:-}" day="${3:-}" why="${4:-}"
+  scv_plan_history_add "$text" "**$day 갈래** — 여기서 나온 계획: $title"$'\n'"이유: $why"
+}
+
+# @pure
 # 역할: 보류였던 계획 A 를 진행 중으로 되돌린다 — paused_by · resume_at 칸을 지우고 변경 이력 "재개" 사건 하나(끝난 계획 제목 · 다시 시작 단계)
 # 종류: 변환
 # 예: $'---\nstatus: paused\npaused_by: b\nresume_at: 2\n---\n# a' "로그 정리" "2026-11-10" → $'---\nstatus: in_progress\n---\n# a\n\n## 변경 이력\n\n- **2026-11-10 재개** — 끝난 계획: 로그 정리\n  - 다시 시작: 2단계부터'

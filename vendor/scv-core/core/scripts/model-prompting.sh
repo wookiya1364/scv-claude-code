@@ -780,6 +780,11 @@ case "$cmd" in
     # 에이전트는 등록하지 않으니 리드에게 돌려보내라고 말한다.
     if [[ -n "$AGENT_ARG" ]]; then
       [[ "$_v" == "unregistered" ]] && exit 0
+      # v0.124.0+ — 지휘 방식: 이 세션이 띄워 지금 도는 에이전트는 띄울 때 적힌 제 범위를 따른다(scripts/lead.sh scope). 범위가
+      # 변경을 막지 않으면 이 세션의 등록이 낡았거나 '변경 없음'이어도 통과한다 — 사람이 딴 일로 말을 걸어도 에이전트는 서지 않는다.
+      # 닫힌 에이전트 · 장부에 없는 에이전트 · 꺼진 설정이면 범위가 비어 지금까지의 판정 그대로다.
+      _ls="$(bash "$SCRIPT_DIR/lead.sh" scope --session "$SESSION_ARG" --agent "$AGENT_ARG" 2>/dev/null || true)"
+      [[ -n "$_ls" && -z "$(scv_mp_scope_forbid "$_ls")" ]] && exit 0
       scv_mp_gate_reason_sub "$_v" "$_hit"; echo; exit 0
     fi
     _lm=""; [[ "${_rt%%$'\x1f'*}" == "$_tok" ]] && { _lm="${_rt#*$'\x1f'}"; _lm="${_lm%%$'\x1f'*}"; }

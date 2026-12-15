@@ -181,6 +181,14 @@ fi
 _scv_srp="$CORE_HOME/scripts/step-report.sh"
 [[ -z "$_scv_gear" && -f "$_scv_srp" ]] && { bash "$_scv_srp" line 2>/dev/null || true; }
 
+# v0.124.0+ — 지휘 방식(protocols/work.md "Lead session"): 이 세션이 띄운 에이전트가 돌거나 허가를 기다리는 일이 있으면 그 상태와
+# 할 일을 싣는다. 지휘 장부가 없으면(지휘 방식을 쓴 적이 없는 프로젝트 · 꺼진 프로젝트) 프로그램을 띄우지 않는다 — 출력이 같다.
+_scv_lead="$CORE_HOME/scripts/lead.sh"
+if [[ -z "$_scv_gear" && -f "$_scv_lead" && -s "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] && command -v jq >/dev/null 2>&1; then
+  _scv_lsid="$(printf '%s' "$INPUT" | jq -r 'try (.session_id // empty)' 2>/dev/null || true)"
+  [[ -n "$_scv_lsid" ]] && { bash "$_scv_lead" turn --session "$_scv_lsid" 2>/dev/null || true; }
+fi
+
 # ---------- auto turns — 판별 (v0.63.0+, 한 번만 v0.72.3+) -------------------
 # 이번 입력이 사람 메시지인지 자동 알림인지 — 이 턴에 한 번만 가른다. 실체 보여 주기(_scv_sr_kind)와 아래 자동 턴 처리가 이 값을 쓴다.
 # 호스트가 스스로 보낸 입력(배경 작업 완료 알림 등 — 래퍼 호스트 프로필 SCV_AUTO_PROMPT_TAGS)은 사람 턴이 아니다.
