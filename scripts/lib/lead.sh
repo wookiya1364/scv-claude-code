@@ -7,7 +7,8 @@
 #   종류  시각(초)  세션  에이전트  계획  단계 묶음  범위 또는 일  증거  메모
 # 종류: launch(띄움) · forward(전달) · report(끝 보고) · stop(멈춤 보고) · shown(보여 줌) · permit(허가) ·
 #       refuse(거절) · close(닫음) · use(허가를 씀) · adopt(비운 뒤의 새 세션이 앞 세션의 장부를 이어받음 — 메모 칸에 앞 세션) ·
-#       grant(지울 허가 — 사람의 삭제 요청이 곧 허가다. 파일 하나에 한 줄, 일 칸에 프로젝트 안의 파일 경로, 메모 칸에 받은 말)
+#       grant(지울 허가 — 사람의 삭제 요청이 곧 허가다. 파일 하나에 한 줄, 일 칸에 프로젝트 안의 파일 경로, 메모 칸에 받은 말) ·
+#       made(에이전트가 일하다 새 계획을 만듦 — 계획 칸에 그 계획 폴더 이름. 에이전트 하나 · 계획 하나에 한 줄. 상태는 바꾸지 않는다)
 # forward 줄의 일 칸: add(추가) · change(변경) · delete(삭제) — 일하는 중에 온 말의 갈래. 메모 칸에 받은 말.
 # 지울 허가를 쓴 줄: use, 일 칸에 "grant", 메모 칸에 그 파일(다른 허가의 일 이름과 섞이지 않는다).
 #
@@ -230,6 +231,7 @@ scv_lead_launch_guess() {
 # 예: "넘긴 일 끝" → "finish"
 # 예: "에이전트 끝남" → "end"
 # 예: "화면 조작 막음" → "block"
+# 예: "새 계획" → "made"
 # 예: whatever → ""
 scv_lead_kind() {
   case "${1:-}" in
@@ -245,6 +247,7 @@ scv_lead_kind() {
     finish|"넘긴 일 끝") printf 'finish' ;;
     end|"에이전트 끝남") printf 'end' ;;
     block|"화면 조작 막음") printf 'block' ;;
+    made|"새 계획") printf 'made' ;;
     use|adopt) printf '%s' "$1" ;;
   esac
   return 0
@@ -1126,6 +1129,24 @@ scv_lead_dedicated_text() {
   else
     printf '%s' "맡기는 길: 이 호스트에는 세션을 여는 도구가 없다 — 그 단계는 이 세션이 직접 한다."
   fi
+}
+
+# @pure
+# 역할: 지휘 장부에 그 에이전트가 그 계획을 만들었다는 줄(made)이 이미 있는지 본다 — 있으면 "yes", 없으면 아무것도 내지 않는다
+# 종류: 판정/lead
+# 예: $'launch\t1\ts1\tA\tP\t1-3\t-\t-\t-\nmade\t2\ts1\tA\tp-new\t-\t-\t-\t-' A p-new → "yes"
+# 예: $'made\t2\ts1\tA\tp-new\t-\t-\t-\t-' B p-new → ""
+# 예: $'made\t2\ts1\tA\tp-new\t-\t-\t-\t-' A p-other → ""
+# 예: "" A p-new → ""
+scv_lead_made_seen() {
+  local rows="${1:-}" agent="${2:-}" plan="${3:-}" line rest
+  [[ -n "$rows" && -n "$agent" && -n "$plan" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" == made$'\t'* ]] || continue
+    rest="${line#*$'\t'}"; rest="${rest#*$'\t'}"; rest="${rest#*$'\t'}"
+    [[ "$rest" == "$agent"$'\t'"$plan"$'\t'* ]] && { printf 'yes'; return 0; }
+  done <<< "$rows"
+  return 0
 }
 
 # @pure

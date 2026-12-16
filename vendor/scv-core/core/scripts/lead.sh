@@ -16,6 +16,8 @@
 #                                                      에이전트의 되돌릴 수 없는 명령 — 허가가 없으면 막는 까닭을 낸다(지우기는 받은 지울 허가로도 지나간다)
 #   lead.sh gate-tool --session <S> --agent <A> --tool <도구 이름>
 #                                                      에이전트의 화면 조작 도구 호출 — 막는 글을 내고 화면 조작 막음 줄(block)을 범위마다 한 번 적는다
+#   lead.sh plan-made --session <S> --agent <A> [<쓰려는 파일> | --command <명령>]
+#                                                      에이전트가 아직 없는 계획 글을 쓰려 한다 — 새 계획 줄(made)을 에이전트 · 계획마다 한 번 적는다
 #   lead.sh scope --session <S> --agent <A>            도는 에이전트의 범위(쓰기 판정이 읽는다)
 #   lead.sh recap --session <S> [--transcript <T>]     비운 뒤 · 줄인 뒤에 다시 실을 지휘 상태
 #   lead.sh state --session <S>                        장부에서 읽어 낸 지금 상태
@@ -35,7 +37,7 @@ CMD="${1:-}"
 [[ $# -gt 0 ]] && shift
 # 장부가 없으면 읽을 것이 없다 — 매 턴 도는 길이므로 아무것도 불러오기 전에 끝낸다.
 case "$CMD" in
-  turn|gate-cmd|gate-tool|scope|recap|state|forward-done) [[ -s "$LEDGER" && ! -L "$LEDGER" ]] || exit 0 ;;
+  turn|gate-cmd|gate-tool|plan-made|scope|recap|state|forward-done) [[ -s "$LEDGER" && ! -L "$LEDGER" ]] || exit 0 ;;
 esac
 
 # shellcheck source=lib/settings.sh
@@ -44,8 +46,8 @@ source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || exit 0
 source "$SCRIPT_DIR/lib/host-profile.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/switch.sh
 source "$SCRIPT_DIR/lib/switch.sh" 2>/dev/null || exit 0
-# 명령을 조각으로 나누는 함수는 gate-cmd 만 쓴다 — 그 밖의 길은 그 파일을 읽지 않는다(lib/lead.sh 머리).
-[[ "$CMD" == "gate-cmd" ]] || SCV_LEAD_LIGHT=1
+# 명령을 읽는 함수는 gate-cmd 와 plan-made 만 쓴다 — 그 밖의 길은 그 파일을 읽지 않는다(lib/lead.sh 머리).
+[[ "$CMD" == "gate-cmd" || "$CMD" == "plan-made" ]] || SCV_LEAD_LIGHT=1
 # shellcheck source=lib/lead.sh
 source "$SCRIPT_DIR/lib/lead.sh" 2>/dev/null || exit 0
 
@@ -285,6 +287,32 @@ case "$CMD" in
       || lead_append "$(scv_lead_ledger_row block "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$steps" "screen" "" "$TOOL")"
     printf '%s\n' "$(scv_lead_screen_text deny "$TOOL")"
     ;;
+  plan-made)
+    # 쓰기 훅(guard.sh)이 부른다: 뒤에서 도는 에이전트가 아직 없는 계획 글(PLAN.md)을 쓰려 한다. 그 사실을 지휘 장부에 한 번 적는다 —
+    # 창이 그 에이전트의 상자와 끝난 일에 새 계획 이름을 보인다. 경로가 인자로 오면 쓰기 도구, 없으면 셸 명령(--command)에서 찾는다.
+    # 이 세션 자신의 부름(에이전트 이름이 없다) · 이미 있는 계획 글 · 계획 폴더 밖의 글 · 이미 적힌 줄은 아무것도 적지 않는다.
+    lead_on || exit 0
+    [[ -n "$SESSION" && -n "$AGENT" ]] || exit 0
+    source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || exit 0
+    rel="$P1"
+    [[ -n "$rel" ]] || rel="$(scv_tc_shell_plan_target "$COMMAND")"
+    [[ -n "$rel" ]] || exit 0
+    # 절대 경로는 실제 자리로 풀어서 견준다 — 훅이 잡은 프로젝트 폴더와 도구가 준 경로가 서로 다른 꼴(링크를 거친 길)일 수 있다.
+    # 새 계획 폴더는 아직 없으므로, 있는 윗폴더까지 올라가 그 자리를 풀고 나머지를 다시 붙인다.
+    if [[ "$rel" == /* ]]; then
+      root="$(pwd -P)"; d="$(dirname "$rel")"; rest="$(basename "$rel")"
+      while [[ "$d" != / && ! -d "$d" ]]; do rest="$(basename "$d")/$rest"; d="$(dirname "$d")"; done
+      d="$(cd "$d" 2>/dev/null && pwd -P)" || exit 0
+      rel="$d/$rest"
+      [[ "$rel" == "$root"/* ]] || exit 0
+      rel="${rel#"$root"/}"
+    fi
+    promote="${PROMOTE_DIR:-scv/promote}"
+    plan="$(scv_flow_plan_path "$rel" "$promote")"
+    [[ -n "$plan" && ! -e "$promote/$plan/PLAN.md" ]] || exit 0
+    [[ -n "$(scv_lead_made_seen "$(lead_rows)" "$AGENT" "$plan")" ]] \
+      || lead_append "$(scv_lead_ledger_row made "$(lead_now)" "$SESSION" "$AGENT" "$plan" "" "" "" "")"
+    ;;
   route)
     lead_on || exit 0
     [[ -n "$P1" && -f "$P1/PLAN.md" && -n "$SESSION" ]] || exit 0
@@ -450,6 +478,6 @@ case "$CMD" in
     out="$(scv_lead_session_notice "$P1")"
     [[ -n "$out" ]] && printf '%s\n' "$out"
     ;;
-  *) echo "usage: lead.sh header|brief|turn|row|route|report-check|gate-cmd|scope|recap|state|ask-route|session-notice …" >&2 ;;
+  *) echo "usage: lead.sh header|brief|turn|row|route|report-check|gate-cmd|plan-made|scope|recap|state|ask-route|session-notice …" >&2 ;;
 esac
 exit 0

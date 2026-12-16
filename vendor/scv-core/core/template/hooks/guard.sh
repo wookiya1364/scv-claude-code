@@ -595,6 +595,22 @@ while IFS= read -r raw; do
   deny "SCV guard: ${base} may not be created by hand. Run the promote action first — it scaffolds this file, consumes the raw material, and records where the plan came from. A hand-written plan folder looks identical but has no provenance."
 done < <(targets)
 
+# ---------- 지휘 방식: 에이전트가 만든 새 계획 (0.125.0+) -------------------
+# 하위 에이전트가 아직 없는 계획 글을 쓰려 하고 위의 판정을 모두 지나왔으면(거절된 쓰기는 여기 오지 않는다) 그 사실을 지휘 장부에
+# 한 번 적는다 — 창이 그 에이전트의 상자와 끝난 일에 새 계획 이름을 보인다. 이 세션 자신의 부름이거나 지휘 장부가 없으면 프로그램을
+# 띄우지 않는다. 판정과 쓰기는 scripts/lead.sh plan-made 가 한다. 막지 않는다 — 어떤 실패도 그냥 넘어간다.
+if [[ ( "${_scv_tc_kind:-}" == write && "${_scv_tc_p1:-}" == */PLAN.md ) || ( "${_scv_tc_kind:-}" == shell && "${_scv_tc_cmd:-}" == *PLAN.md* ) ]]; then
+  _scv_pm_agent="$(field '.agent_id')"
+  if [[ -n "$_scv_pm_agent" && -f "$_scv_mp_dir/lead.sh" && -d "$PROJECT_ROOT" \
+        && -s "$PROJECT_ROOT/${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]]; then
+    if [[ "$_scv_tc_kind" == write ]]; then
+      (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" plan-made --session "$SESSION" --agent "$_scv_pm_agent" "$_scv_tc_p1" >/dev/null 2>&1) || true
+    else
+      (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" plan-made --session "$SESSION" --agent "$_scv_pm_agent" --command "$_scv_tc_cmd" >/dev/null 2>&1) || true
+    fi
+  fi
+fi
+
 # ---------- Rule B: writing outside the workflow tree needs a receipt -------
 [[ "${SCV_GUARD_RULE_B:-on}" == "off" ]] && allow
 has_receipt && allow
