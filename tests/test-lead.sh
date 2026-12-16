@@ -850,6 +850,60 @@ if [[ -f "$WORK/good.env" ]]; then
   eq "T44 만들기 — 없는 열쇠는 쓰지 않는다" 0 "$(grep -cE '^SCV_LEAD_(SCREEN_TOOLS|SESSION_TOOL)=' "$WORK/mcore2/host-profile.env" 2>/dev/null)"
 fi
 
+# ---------- T49–T51. 에이전트가 만든 새 계획 (계획 20261216-wookiya1364-lead-done-lifetime-agent-plan-row 의 T6–T8) ----------
+# 에이전트가 아직 없는 계획 글을 쓰려 하면 지휘 장부에 새 계획 줄(made)이 에이전트 · 계획마다 한 번 적힌다.
+made_n() { ledger "$1" | grep -c "^made${T}" || true; }
+eq "T49 종류 — 새 계획" made "$(scv_lead_kind "새 계획")"
+eq "T49 이미 적힌 줄을 안다" "yes" "$(scv_lead_made_seen "$(row launch 1 A 1-3)"$'\n'"made${T}2${T}s1${T}A${T}p-new${T}-${T}-${T}-${T}-" A p-new)"
+eq "T49 다른 에이전트 · 다른 계획 · 빈 장부는 모른다" "" "$(scv_lead_made_seen "made${T}2${T}s1${T}A${T}p-new${T}-${T}-${T}-${T}-" B p-new)$(scv_lead_made_seen "made${T}2${T}s1${T}A${T}p-new${T}-${T}-${T}-${T}-" A p-other)$(scv_lead_made_seen "" A p-new)"
+R="$(new_repo t49)"
+lead "$R" row launch --session s1 --agent A --plan 20261215-demo-lead --steps 1-3 --scope "src/a.js" >/dev/null
+lead "$R" plan-made --session s1 --agent A "scv/promote/20261216-demo-new/PLAN.md"
+lead "$R" plan-made --session s1 --agent A "$R/scv/promote/20261216-demo-new/PLAN.md"
+eq "T49 두 번 불러도 새 계획 줄은 1줄" 1 "$(made_n "$R")"
+eq "T49 줄의 칸 — 세션 · 에이전트 · 계획 폴더" 1 "$(ledger "$R" | grep -c "^made${T}[0-9]*${T}s1${T}A${T}20261216-demo-new${T}-${T}-${T}-${T}-$")"
+lead "$R" plan-made --session s1 --agent A --command "mkdir -p scv/promote/20261216-demo-shell && cat > scv/promote/20261216-demo-shell/PLAN.md <<'EOF'"
+eq "T49 셸 명령으로 쓰는 계획 글도 적힌다" 2 "$(made_n "$R")"
+eq "T49 새 계획 줄은 도는 에이전트를 바꾸지 않는다" 1 "$(lead "$R" state --session s1 | grep -c "^worker${T}A${T}20261215-demo-lead${T}1-3${T}")"
+# T50 — 적지 않는 경우
+lead "$R" plan-made --session s1 "scv/promote/20261216-demo-self/PLAN.md"
+lead "$R" plan-made --session s1 --agent A "scv/promote/20261215-demo-lead/PLAN.md"
+lead "$R" plan-made --session s1 --agent A "docs/PLAN.md"
+lead "$R" plan-made --session s1 --agent A "scv/promote/20261216-demo-x/sub/PLAN.md"
+lead "$R" plan-made --session s1 --agent A "scv/promote/20261216-demo-x/TESTS.md"
+lead "$R" plan-made --session s1 --agent A "/somewhere/else/scv/promote/20261216-demo-x/PLAN.md"
+lead "$R" plan-made --session s1 --agent A --command "cat scv/promote/20261216-demo-x/PLAN.md"
+eq "T50 에이전트 없음 · 이미 있는 글 · 계획 폴더 밖 · 다른 파일 · 읽는 명령은 적지 않는다" 2 "$(made_n "$R")"
+R2="$(new_repo t50none)"
+lead "$R2" plan-made --session s1 --agent A "scv/promote/20261216-demo-new/PLAN.md"
+[[ ! -e "$R2/scv/journal/.lead-ledger" ]] && ok "T50 지휘 장부가 없는 프로젝트는 장부를 만들지 않는다" || bad "T50 지휘 장부가 없는 프로젝트는 장부를 만들지 않는다"
+R3="$(new_repo t50off)"; setting "$R3" SCV_LEAD off
+printf '%s\n' "$(row launch 1 A 1-3)" > "$R3/scv/journal/.lead-ledger"
+lead "$R3" plan-made --session s1 --agent A "scv/promote/20261216-demo-new/PLAN.md"
+eq "T50 지휘 방식이 꺼져 있으면 적지 않는다" 0 "$(made_n "$R3")"
+# T51 — 쓰기 훅이 에이전트의 새 계획 글에서 부른다
+R="$(new_repo t51)"
+lead "$R" row launch --session s1 --agent A --plan 20261215-demo-lead --steps 1-3 --scope "src/a.js" >/dev/null
+plan_write() {  # <저장소> <세션> <대상> [에이전트] — 쓸 내용이 있는 쓰기 도구 부름(실제 부름의 모양)
+  local a="${4:-}"
+  (cd "$1" && jq -cn --arg c "$1" --arg s "$2" --arg f "$1/$3" --arg a "$a" \
+       '{cwd:$c,session_id:$s,tool_name:"Write",tool_input:{file_path:$f,content:"# 계획"}} + (if $a == "" then {} else {agent_id:$a} end)' \
+     | SCV_GUARD_STATE="$WORK/gstate" SCV_GUARD_RULE_B=off SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_MODE=gate-write bash "$GUARD" 2>/dev/null)
+}
+plan_write "$R" s1 "scv/promote/20261216-demo-hook/PLAN.md" A >/dev/null
+eq "T51 훅이 거절한 쓰기(계획 쓰기 액션 없이 손으로)는 적지 않는다" 0 "$(made_n "$R")"
+(cd "$R" && jq -cn --arg c "$R" '{cwd:$c,session_id:"s1",tool_name:"Skill",tool_input:{skill:"promote"}}' \
+   | SCV_GUARD_STATE="$WORK/gstate" SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_MODE=mint bash "$GUARD" >/dev/null 2>&1)
+plan_write "$R" s1 "scv/promote/20261216-demo-hook/PLAN.md" >/dev/null
+eq "T51 이 세션 자신의 새 계획 글은 적지 않는다" 0 "$(made_n "$R")"
+plan_write "$R" s1 "scv/promote/20261216-demo-hook/PLAN.md" A >/dev/null
+plan_write "$R" s1 "scv/promote/20261216-demo-hook/PLAN.md" A >/dev/null
+eq "T51 에이전트의 새 계획 글 — 훅이 새 계획 줄을 1줄 적는다" 1 "$(ledger "$R" | grep -c "^made${T}[0-9]*${T}s1${T}A${T}20261216-demo-hook${T}")"
+plan_write "$R" s1 "src/PLAN.md" A >/dev/null; plan_write "$R" s1 "scv/promote/20261215-demo-lead/PLAN.md" A >/dev/null
+eq "T51 계획 폴더 밖의 글 · 이미 있는 계획 글은 적지 않는다" 1 "$(made_n "$R")"
+gate_bash "$R" s1 "mkdir -p scv/promote/20261216-demo-hook2 && cat > scv/promote/20261216-demo-hook2/PLAN.md <<'EOF'" A >/dev/null
+eq "T51 에이전트의 셸 명령으로 쓰는 새 계획 글도 적힌다" 2 "$(made_n "$R")"
+
 echo
 echo "PASS $pass · FAIL $failc"
 [[ "$failc" -eq 0 ]]
