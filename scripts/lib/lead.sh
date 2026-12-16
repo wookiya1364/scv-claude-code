@@ -222,6 +222,60 @@ scv_lead_launch_guess() {
   printf '%s\t%s' "$best" "$steps"
 }
 
+# @deterministic
+# 역할: 계획 이름 없이 띄운 에이전트를 넣을 임시 계획의 이름(temp-<날짜>-<번호>)을 정한다 — 장부에서 그날의 가장 큰 번호를 보고, 그 번호에 든 에이전트가 한도보다 적으면 그 번호, 한도에 닿았으면 다음 번호, 그날의 것이 없으면 1번. 날짜(2026-12-16 모양)가 그 모양이 아니면 아무것도 내지 않는다
+# 종류: 판정/lead
+# 예: "" 2026-12-16 10 → "temp-20261216-1"
+# 예: $'launch\t1\ts1\tA\ttemp-20261216-1\t-\t일\t-\tauto' 2026-12-16 10 → "temp-20261216-1"
+# 예: $'launch\t1\ts1\tA\ttemp-20261216-1\t-\t일\t-\tauto' 2026-12-16 1 → "temp-20261216-2"
+# 예: $'launch\t1\ts1\tA\ttemp-20261216-3\t-\t일\t-\tauto' 2026-12-17 1 → "temp-20261217-1"
+# 예: "" "" 10 → ""
+scv_lead_temp_plan() {
+  local rows="${1:-}" day="${2:-}" max="${3:-10}" n=1
+  # 숫자 여덟 자리로 받지 않는다 — 사전 검사가 이 예를 다른 함수에도 넣어 보는데, 큰 수를 횟수로 받는 함수가 끝없이 돈다(2026-12-16).
+  [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 0
+  day="${day//-/}"
+  [[ "$max" =~ ^[1-9][0-9]*$ ]] || max=10
+  if [[ "$rows" == *$'\t'"temp-$day-"* ]]; then
+    n="$(printf '%s\n' "$rows" | LC_ALL=C awk -F'\t' -v head="temp-$day-" -v max="$max" '
+      $1 == "launch" && index($5, head) == 1 {
+        k = substr($5, length(head) + 1)
+        if (k !~ /^[0-9]+$/) next
+        k += 0
+        if (!((k, $4) in seen)) { seen[k, $4] = 1; count[k]++ }
+        if ((k > top + 0)) top = k
+      }
+      END { top += 0; if (top == 0) top = 1; if ((count[top] >= max)) top++; print top }')"
+  fi
+  printf 'temp-%s-%s' "$day" "${n:-1}"
+}
+
+# @deterministic
+# 역할: 지휘 장부의 줄에서 임시 계획뿐인 에이전트의 자취를 거른다 — 임시 계획(temp-<날짜>-<번호>)의 줄과, 마지막 띄움이 임시 계획인 에이전트가 만든 새 계획의 줄을 뺀다. 이어받은 줄만 남으면 아무것도 내지 않는다(임시 계획은 창에 보이기 위한 것이라 매 턴 글 · 범위 · 막기를 바꾸지 않는다)
+# 종류: 고르기/lead
+# 예: $'launch\t1\ts1\tA\tP\t1-3\t-\t-\t-' → $'launch\t1\ts1\tA\tP\t1-3\t-\t-\t-'
+# 예: $'launch\t1\ts1\tA\tP\t1-3\t-\t-\t-\nlaunch\t2\ts1\tB\ttemp-20261216-1\t-\t일\t-\tauto\nmade\t3\ts1\tB\tp-new\t-\t-\t-\t-' → $'launch\t1\ts1\tA\tP\t1-3\t-\t-\t-'
+# 예: $'launch\t1\ts1\tB\ttemp-20261216-1\t-\t일\t-\tauto\nlaunch\t2\ts1\tB\tP\t2\t-\t-\t-' → $'launch\t2\ts1\tB\tP\t2\t-\t-\t-'
+# 예: $'launch\t1\ts1\tB\ttemp-20261216-1\t-\t일\t-\tauto\nadopt\t2\ts2\t-\t-\t-\t-\t-\ts1' → ""
+# 예: "" → ""
+scv_lead_real_rows() {
+  local rows="${1:-}" T=$'\t'
+  # 임시 계획의 줄이 없으면 거를 것이 없다 — 매 턴 도는 길이므로 아무것도 띄우지 않고 끝낸다.
+  if [[ "$rows" != *"${T}temp-"* ]]; then printf '%s' "$rows"; return 0; fi
+  printf '%s\n' "$rows" | LC_ALL=C awk -F'\t' '
+    function loose(plan,   p) { return split(plan, p, "-") == 3 && p[1] == "temp" && p[2] ~ /^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]$/ && p[3] ~ /^[0-9]+$/ }
+    $0 == "" { next }
+    $1 == "launch" { last[$4] = loose($5) }
+    { line[++n] = $0; kind[n] = $1; who[n] = $4; drop[n] = loose($5) }
+    END {
+      for (i = 1; ((i <= n)); i++) {
+        if (drop[i]|| (kind[i] == "made" && last[who[i]])) continue
+        kept[++m] = line[i]; if (kind[i] != "adopt") real = 1
+      }
+      if (real) for (i = 1; ((i <= m)); i++) printf "%s%s", (i == 1 ? "" : "\n"), kept[i]
+    }'
+}
+
 # @pure
 # 역할: 지휘 장부의 줄 종류 이름을 장부에 쓰는 영문 이름으로 맞춘다 — 한글 이름도 받고, 모르는 이름이면 아무것도 내지 않는다
 # 종류: 변환/lead
