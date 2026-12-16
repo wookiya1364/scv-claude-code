@@ -131,8 +131,12 @@ lead_my_rows_raw() {
 }
 
 # @effect lead_my_rows
-# 이유: 장부를 읽어 이 세션의 줄을 낸다 — 같은 범위를 두 이름으로 띄운 줄(훅이 적은 이름 · 호스트가 지은 이름)은 한 에이전트로 묶어서
-lead_my_rows() { scv_lead_one_name "$(lead_my_rows_raw)"; }
+# 이유: 장부를 읽어 이 세션의 줄을 낸다 — 같은 범위를 두 이름으로 띄운 줄(훅이 적은 이름 · 호스트가 지은 이름)은 한 에이전트로 묶고, 임시 계획뿐인 에이전트의 줄은 빼고
+lead_my_rows() { scv_lead_one_name "$(scv_lead_real_rows "$(lead_my_rows_raw)")"; }
+
+# @effect lead_all_rows
+# 이유: 장부를 읽어 이 세션의 줄을 임시 계획의 것까지 모두 낸다 — 띄움과 끝을 적는 훅의 길만 쓴다
+lead_all_rows() { scv_lead_one_name "$(lead_my_rows_raw)"; }
 
 # @effect lead_answer_time
 # 이유: 이 세션의 선택 창 답이 적힌 시각을 읽는다 — 답 파일이 없으면 아무것도 내지 않는다
@@ -248,6 +252,7 @@ case "$CMD" in
   auto-launch)
     # 훅(on-agent-launch.sh)이 부른다: 뒤에서 도는 에이전트를 띄운 글(표준 입력)에서 계획과 단계를 찾아 띄움 줄을 적는다.
     # 모델이 row launch 를 잊어도 SCV 창에 에이전트가 보이게 한다. 이미 적힌 에이전트면 다시 적지 않는다.
+    # 글에 계획 이름이 없으면 임시 계획(temp-<오늘>-<번호>)의 일로 적는다 — 날이 바뀌거나 일이 10개 차면 다음 번호. 폴더는 만들지 않는다.
     lead_on || exit 0
     [[ -n "$SESSION" && -n "$AGENT" && -d scv/promote ]] || exit 0
     prompt="$(head -c 65536 2>/dev/null || true)"
@@ -257,8 +262,13 @@ case "$CMD" in
       d="${d%/}"; slugs="$slugs${d##*/}"$'\n'
     done
     guess="$(scv_lead_launch_guess "$prompt" "$slugs")"
-    [[ -n "$guess" ]] || exit 0
-    [[ -z "$(scv_lead_agent_field "$(scv_lead_ledger_state "$(lead_my_rows)")" "$AGENT" plan)" ]] || exit 0
+    mine="$(lead_all_rows)"
+    [[ -z "$(scv_lead_agent_field "$(scv_lead_ledger_state "$mine")" "$AGENT" plan)" ]] || exit 0
+    if [[ -z "$guess" ]]; then
+      guess="$(scv_lead_temp_plan "$mine" "${SCV_TODAY:-$(date +%Y-%m-%d 2>/dev/null)}" 10)"
+      [[ -n "$guess" ]] || exit 0
+      guess="$guess"$'\t'"-"
+    fi
     lead_append "$(scv_lead_ledger_row launch "$(lead_now)" "$SESSION" "$AGENT" "${guess%%$'\t'*}" "${guess#*$'\t'}" "$SCOPE" "" "auto")"
     ;;
   auto-end)
@@ -266,7 +276,7 @@ case "$CMD" in
     # 매 턴 글에서 '도는 중'으로 남지 않게 한다. 장부에 도는 에이전트로 적혀 있을 때만 적는다(한 번만).
     lead_on || exit 0
     [[ -n "$SESSION" && -n "$AGENT" ]] || exit 0
-    state="$(scv_lead_ledger_state "$(lead_my_rows)")"
+    state="$(scv_lead_ledger_state "$(lead_all_rows)")"
     plan="$(scv_lead_agent_field "$state" "$AGENT" plan)"
     [[ -n "$plan" ]] || exit 0
     lead_append "$(scv_lead_ledger_row end "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$(scv_lead_agent_field "$state" "$AGENT" steps)" "" "" "$(scv_lead_end_note "$NOTE")")"
@@ -424,7 +434,7 @@ case "$CMD" in
     if [[ -z "$rows" && -n "$TRANSCRIPT" ]]; then
       # 비운 뒤의 새 세션 번호로 온 에이전트의 호출 — 대화 기록의 머리에서 앞 세션을 찾아 그 줄을 본다.
       all="$(lead_rows)"
-      rows="$(scv_lead_ledger_rows "$all" "$(lead_prev_sessions "$TRANSCRIPT" | tr '\n' ' ')" "")"
+      rows="$(scv_lead_real_rows "$(scv_lead_ledger_rows "$all" "$(lead_prev_sessions "$TRANSCRIPT" | tr '\n' ' ')" "")")"
     fi
     [[ -n "$rows" ]] || exit 0
     state="$(scv_lead_ledger_state "$rows")"

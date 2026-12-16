@@ -667,7 +667,7 @@ agent_hook "$R" s1 X "계획 20261215-demo-lead 의 2~3단계" async_launched
 eq "T37 띄움 훅 → 띄움 줄 1개(두 번 불러도 한 번)" 1 "$(ledger "$R" | grep -c "^launch${T}[0-9]*${T}s1${T}X${T}20261215-demo-lead${T}2-3${T}배경 그림${T}")"
 agent_hook "$R" s1 Y "그림 경로를 찾아라" async_launched
 agent_hook "$R" s1 Z "20261215-demo-lead 4단계" completed
-eq "T37 계획 없는 에이전트 · 앞에서 끝난 에이전트는 적지 않는다" 0 "$(ledger "$R" | grep -cE "${T}(Y|Z)${T}")"
+eq "T37 앞에서 끝난 에이전트는 적지 않는다" 0 "$(ledger "$R" | grep -cE "${T}Z${T}")"
 eq "T37 적힌 에이전트가 상태에 도는 에이전트로 나온다" 1 "$(lead "$R" state --session s1 | grep -c "^worker${T}X${T}20261215-demo-lead${T}2-3${T}")"
 
 # T39 — 에이전트가 끝나면(끝 보고 없이 끊겨도) 끝 훅이 끝남 줄을 적고, 도는 에이전트에서 빠진다. 이 세션은 일을 직접 하지 않는다
@@ -903,6 +903,65 @@ plan_write "$R" s1 "src/PLAN.md" A >/dev/null; plan_write "$R" s1 "scv/promote/2
 eq "T51 계획 폴더 밖의 글 · 이미 있는 계획 글은 적지 않는다" 1 "$(made_n "$R")"
 gate_bash "$R" s1 "mkdir -p scv/promote/20261216-demo-hook2 && cat > scv/promote/20261216-demo-hook2/PLAN.md <<'EOF'" A >/dev/null
 eq "T51 에이전트의 셸 명령으로 쓰는 새 계획 글도 적힌다" 2 "$(made_n "$R")"
+
+# ---------- T52–T56. 계획 없이 띄운 에이전트는 임시 계획에 (계획 20261216-wookiya1364-temp-plan-for-loose-agents 의 T1–T5) ----------
+# 계획 이름이 없는 글로 뒤에서 띄운 에이전트도 빠짐없이 장부에 남는다 — 임시 계획 temp-<날짜>-<번호> 의 일로. 폴더는 만들지 않는다.
+temp_row() { printf 'launch\t%s\ts1\t%s\t%s\t-\t일\t-\tauto' "$1" "$2" "$3"; }  # 시각 에이전트 임시계획
+NINE=""; for i in 1 2 3 4 5 6 7 8 9; do NINE="$NINE$(temp_row "$i" "a$i" temp-20261215-1)"$'\n'; done
+TEN="$NINE$(temp_row 10 a10 temp-20261215-1)"$'\n'
+eq "T53 첫 일은 1번" temp-20261215-1 "$(scv_lead_temp_plan "" 2026-12-15 10)"
+eq "T53 9개면 그 번호에" temp-20261215-1 "$(scv_lead_temp_plan "$NINE" 2026-12-15 10)"
+eq "T53 10개가 차면 다음 번호" temp-20261215-2 "$(scv_lead_temp_plan "$TEN" 2026-12-15 10)"
+eq "T53 가장 큰 번호를 본다" temp-20261215-2 "$(scv_lead_temp_plan "$TEN$(temp_row 11 b1 temp-20261215-2)" 2026-12-15 10)"
+eq "T53 같은 에이전트를 두 번 적어도 일 하나" temp-20261215-1 "$(scv_lead_temp_plan "$NINE$(temp_row 12 a1 temp-20261215-1)" 2026-12-15 10)"
+eq "T53 날이 바뀌면 새 날의 1번" temp-20261216-1 "$(scv_lead_temp_plan "$TEN" 2026-12-16 10)"
+eq "T53 날짜가 날짜 모양이 아니면 아무것도 내지 않는다" "" "$(scv_lead_temp_plan "$TEN" "" 10)$(scv_lead_temp_plan "$TEN" 20261216 10)"
+
+R="$(new_repo t52)"; BEFORE="$(ls "$R/scv/promote")"
+agent_hook "$R" s1 L1 "그림 경로를 찾아라" async_launched
+agent_hook "$R" s1 L1 "그림 경로를 찾아라" async_launched
+eq "T52 계획 없는 띄움 → 오늘 1번 임시 계획의 띄움 줄 1개 · 맡긴 일의 설명이 실린다" 1 "$(ledger "$R" | grep -c "^launch${T}[0-9]*${T}s1${T}L1${T}temp-20261215-1${T}-${T}배경 그림${T}-${T}auto$")"
+eq "T52 줄은 하나뿐이다" 1 "$(ledger "$R" | grep -c .)"
+agent_hook "$R" s1 L2 "계획 20261215-demo-lead 의 2단계" async_launched
+eq "T52 계획 이름이 있는 글은 그 계획의 줄" 1 "$(ledger "$R" | grep -c "^launch${T}[0-9]*${T}s1${T}L2${T}20261215-demo-lead${T}2${T}")"
+eq "T56 계획 폴더를 만들지 않는다" "$BEFORE" "$(ls "$R/scv/promote")"
+R2="$(new_repo t52off)"; setting "$R2" SCV_LEAD off
+agent_hook "$R2" s1 L1 "그림 경로를 찾아라" async_launched
+eq "T52 지휘 방식이 꺼져 있으면 적지 않는다" "" "$(ledger "$R2")"
+
+# T54 — 끝은 띄운 임시 계획에 적힌다(날이 바뀐 뒤에도 · 비운 뒤의 새 세션에서도 · 한 번만)
+R="$(new_repo t54)"
+printf '%s\n' "$(temp_row 1 OLD temp-20261214-1)" > "$R/scv/journal/.lead-ledger"
+end_hook "$R" s1 OLD; end_hook "$R" s1 OLD
+eq "T54 어제 띄운 에이전트의 끝은 어제의 임시 계획에 한 번" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}OLD${T}temp-20261214-1${T}-${T}")"
+printf '%s\n' "$(temp_row 2 LATE temp-20261214-1)" >> "$R/scv/journal/.lead-ledger"
+printf '%s\n' '{"type":"derived-from","sessions":[{"id":"s1"}]}' > "$R/tr.jsonl"
+eq "T54 임시 계획뿐인 세션을 비우면 실을 글이 없다" "" "$(lead "$R" recap --session s2 --transcript "$R/tr.jsonl")"
+end_hook "$R" s2 LATE
+eq "T54 비운 뒤의 세션에서 끝나도 끝남 줄이 적힌다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s2${T}LATE${T}temp-20261214-1${T}")"
+
+# T55 — 임시 줄은 다른 길을 바꾸지 않는다: 임시 줄만 있으면 장부가 없는 것과 같고, 섞여 있으면 임시 줄이 없는 장부와 글자까지 같다
+REAL="$(row launch 1 A 1-3 "src/a.js")"$'\n'"$(row launch 2 B 4-6 "src/b.js")"
+MADE="made${T}4${T}s1${T}L1${T}p-new${T}-${T}-${T}-${T}-"
+LOOSE="$(temp_row 3 L1 temp-20261215-1)"$'\n'"$MADE"$'\n'"end${T}5${T}s1${T}L1${T}temp-20261215-1${T}-${T}-${T}-${T}결과"$'\n'"$(temp_row 6 L2 temp-20261215-1)"
+eq "T55 임시 줄이 없으면 그대로" "$REAL" "$(scv_lead_real_rows "$REAL")"
+eq "T55 임시 줄과 그 에이전트가 만든 계획의 줄을 거른다" "$REAL" "$(scv_lead_real_rows "$REAL"$'\n'"$LOOSE")"
+eq "T55 임시 줄뿐이면 이어받은 줄도 남기지 않는다" "" "$(scv_lead_real_rows "$LOOSE"$'\n'"adopt${T}7${T}s1${T}-${T}-${T}-${T}-${T}-${T}s0")"
+eq "T55 진짜 계획으로 다시 적힌 에이전트의 줄은 남는다" "$(row launch 9 L1 2 x)"$'\n'"$MADE" "$(scv_lead_real_rows "$(temp_row 3 L1 temp-20261215-1)"$'\n'"$(row launch 9 L1 2 x)"$'\n'"$MADE")"
+eq "T55 이름이 비슷한 다른 계획은 거르지 않는다" "$(temp_row 1 A temp-plan-1)" "$(scv_lead_real_rows "$(temp_row 1 A temp-plan-1)")"
+five() {  # <저장소> <에이전트> → 다섯 길의 글을 이어 낸다(저장소 자리는 지운다)
+  { lead "$1" turn --session s1; echo "--"; lead "$1" state --session s1; echo "--"; lead "$1" scope --session s1 --agent "$2"; echo "--"
+    lead "$1" gate-cmd --session s1 --agent "$2" --command "git push origin main"; echo "--"; lead "$1" recap --session s1; } | sed "s|$1||g"
+}
+RA="$(new_repo t55a)"; RB="$(new_repo t55b)"; RC="$(new_repo t55c)"
+printf '%s\n' "$REAL" > "$RA/scv/journal/.lead-ledger"
+printf '%s\n%s\n' "$REAL" "$LOOSE" > "$RB/scv/journal/.lead-ledger"
+printf '%s\n' "$LOOSE" > "$RC/scv/journal/.lead-ledger"
+eq "T55 섞인 장부 — 매 턴 글 · 상태 · 범위 · 명령 막기 · 비운 뒤의 글이 같다(계획의 에이전트)" "$(five "$RA" A)" "$(five "$RB" A)"
+eq "T55 섞인 장부 — 다섯 길이 같다(임시 계획의 에이전트)" "$(five "$RA" L2)" "$(five "$RB" L2)"
+eq "T55 임시 줄뿐인 장부 — 다섯 길이 모두 빈 글" $'--\n--\n--\n--' "$(five "$RC" L2)"
+printf '%s\n' '{"type":"derived-from","sessions":[{"id":"s1"}]}' > "$RC/tr.jsonl"
+eq "T55 임시 줄뿐인 앞 세션 — 비운 뒤의 명령 막기도 빈 글" "" "$(lead "$RC" gate-cmd --session s7 --agent L2 --transcript "$RC/tr.jsonl" --command "git push origin main")"
 
 echo
 echo "PASS $pass · FAIL $failc"
