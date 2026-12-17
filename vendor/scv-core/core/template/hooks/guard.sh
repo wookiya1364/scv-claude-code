@@ -409,6 +409,37 @@ if [[ "$MODE" == "gate-any" ]]; then
     _scv_fwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" end-gate --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_fwhy//[[:space:]]/}" ]] && deny "$_scv_fwhy"
   fi
+  # ---------- Rule L: the lead session hands work over instead of doing it --------------------------
+  # The person waits for this session to be free. Each tool use of the main session is marked in the turn's
+  # folder (handed · call · shell · wrote); the third working tool without a hand-over is refused once, with
+  # the way on. A subagent's tools are neither marked nor refused, the transcript is never read, and the same
+  # call sent again passes. The kinds and the limit are pure functions (lib/lead.sh), the marks are written by
+  # lead.sh. An agent started in the foreground keeps the session busy: it is not a hand-over.
+  # Off: settings SCV_LEAD=off, or SCV_LEAD_STOP_AT=0 (marks only).
+  if [[ -n "$_scv_tool" && "$SESSION" != nosession && -f "$_scv_mp_dir/lead.sh" && -d "$PROJECT_ROOT" && -z "$(field '.agent_id')" ]]; then
+    _scv_lkeys=",$(field '.tool_input | (keys + (if .run_in_background == false then ["foreground"] else [] end)) | join(",")'),"
+    _scv_ldir="$PROJECT_ROOT/${SCV_JOURNAL_DIR:-scv/journal}"
+    [[ -d "$_scv_ldir/.help-turns/$SESSION" ]] && _scv_ldir="$_scv_ldir/.help-turns/$SESSION"
+    _scv_lm=$'\n'; [[ -f "$_scv_ldir/.lead-marks" && ! -L "$_scv_ldir/.lead-marks" ]] && _scv_lm=$'\n'"$(<"$_scv_ldir/.lead-marks")"$'\n'
+    # Nothing left to count: a gear turn, or a turn that was already refused or handed over and whose mark of this
+    # kind is there. The person waits for every program started here, so none is started then.
+    _scv_lskip=""
+    if [[ -s "$_scv_ldir/.gear-turn" ]]; then _scv_lskip=1
+    elif [[ "$_scv_lm" == *$'\nhanded\n'* || "$_scv_lm" == *$'\nstopped\n'* ]]; then
+      case "$_scv_lkeys" in
+        *,prompt,*|*,message,*) ;;
+        *,command,*) [[ "$_scv_lm" == *$'\nshell\n'* ]] && _scv_lskip=1 ;;
+        *,content,*|*,new_string,*|*,edits,*|*,new_source,*) [[ "$_scv_lm" == *$'\nwrote\n'* ]] && _scv_lskip=1 ;;
+        *,file_path,*|*,path,*|*,pattern,*|*,query,*|*,url,*) _scv_lskip=1 ;;
+      esac
+    fi
+    if [[ -z "$_scv_lskip" ]]; then
+      _scv_lkeys="${_scv_lkeys#,}"
+      _scv_lwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" mark --session "$SESSION" --tool "$_scv_tool" \
+        --keys "${_scv_lkeys%,}" --command "${_scv_cmd:0:4096}" 2>/dev/null | head -c 2048) || true)"
+      [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
+    fi
+  fi
   allow
 fi
 
@@ -594,6 +625,14 @@ while IFS= read -r raw; do
   store_usable || deny "$(store_deny_reason)"
   deny "SCV guard: ${base} may not be created by hand. Run the promote action first — it scaffolds this file, consumes the raw material, and records where the plan came from. A hand-written plan folder looks identical but has no provenance."
 done < <(targets)
+
+# ---------- 지휘 방식: 에이전트가 고치는 파일 -------------------------------
+# 하위 에이전트의 쓰기가 위의 판정을 지나왔으면 그 파일을 적는다 — 본 세션의 매 턴 글이 "고치는 파일"로 보여, 같은 파일의 말이 오면
+# 새로 띄우지 않고 그 에이전트에게 이어 말하게 한다. 본 세션의 쓰기이거나 지휘 장부가 없으면 프로그램을 띄우지 않는다. 막지 않는다.
+if [[ "${_scv_tc_kind:-}" == write && -n "${_scv_tc_p1:-}" && -s "$PROJECT_ROOT/${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" && -f "$_scv_mp_dir/lead.sh" ]]; then
+  _scv_ed_agent="$(field '.agent_id')"
+  [[ -n "$_scv_ed_agent" ]] && { (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" edited --session "$SESSION" --agent "$_scv_ed_agent" "$_scv_tc_p1" >/dev/null 2>&1) || true; }
+fi
 
 # ---------- 지휘 방식: 에이전트가 만든 새 계획 (0.125.0+) -------------------
 # 하위 에이전트가 아직 없는 계획 글을 쓰려 하고 위의 판정을 모두 지나왔으면(거절된 쓰기는 여기 오지 않는다) 그 사실을 지휘 장부에

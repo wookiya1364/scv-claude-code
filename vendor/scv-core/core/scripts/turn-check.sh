@@ -6,6 +6,7 @@
 #   turn-check.sh touch   --dir <턴 폴더> [--kind write|shell|read] <경로>…  (도구 앞: 쓴 파일 · 셸 앞 모습을 적음)
 #   turn-check.sh receipt --dir <턴 폴더>            (표준 입력: 도구가 돌릴 명령 글)
 #   turn-check.sh stop-begin --dir <턴 폴더>   (종료 훅 맨 처음: '멈춤 시작' 표시 — 판정 전에 끊겨도 다음 말은 새 턴, 0.95.1+)
+#   turn-check.sh handed  --dir <턴 폴더>   (종료 훅: 본 세션이 맡기기만 한 턴 — 파일을 훑지 않고 끝 표시만 남긴다)
 #   turn-check.sh end     --dir <턴 폴더> [--transcript <대화 기록 파일>]   → TURN_PLAN: pass|block|pass-unrecorded|off · TURN_PLAN_REASON: …
 #   turn-check.sh choice  --question <질문> --answer <답>
 #   turn-check.sh step    --dir <턴 폴더> --tool <도구 이름>   (도구 앞: 단계 보고 도구면 표시)
@@ -261,7 +262,7 @@ detour_missing() {
   [[ -f "$S/plan-sizes" ]] || return 0
   open="$(for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
-    case "$(scv_plan_fm_get "$(cat "$f")" status)" in in_progress|testing|planned|paused) basename "$(dirname "$f")" ;; esac
+    case "$(scv_plan_fm_get "$(cat "$f")" status)" in (in_progress|testing|planned|paused) basename "$(dirname "$f")" ;; esac
   done)"
   for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
@@ -745,6 +746,18 @@ case "$CMD" in
     enabled || exit 0
     state_dir "$DIR" || exit 0
     [[ -f "$S/id" ]] && : > "$S/stopping" 2>/dev/null
+    exit 0
+    ;;
+
+  handed)
+    # 본 세션이 명령도 쓰기도 없이 맡기기만 한 턴의 끝(계획 20261217-wookiya1364-host-hands-over-at-once) — 바꾼 파일이 없으니 훑지 않고
+    # 끝 표시만 남긴다. 들고 있던 선택 답은 통과로 끝난 턴과 같이 내려놓는다.
+    enabled || exit 0
+    state_dir "$DIR" || exit 0
+    [[ -f "$S/id" ]] || exit 0
+    : > "$S/ended" 2>/dev/null || true
+    : > "$S/changed" 2>/dev/null || true
+    [[ -s "$S/choices" ]] && choice_flush drop
     exit 0
     ;;
 

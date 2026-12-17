@@ -503,19 +503,28 @@ scv_lead_one_name() {
 }
 
 # @pure
-# 역할: 장부 상태에서 도는 에이전트와 기다리는 일을 사람이 읽는 줄로 만든다 — "도는 에이전트: 이름 · 계획 · 단계", "허가를 기다리는 일: 이름 · 일"
+# 역할: 장부 상태에서 도는 에이전트와 기다리는 일을 사람이 읽는 줄로 만든다 — "도는 에이전트: 이름 · 계획 · 단계 · 맡은 일 · 고치는 파일", "허가를 기다리는 일: 이름 · 일". 임시 계획(temp-…)의 에이전트는 계획 자리를 비우고, 고치는 파일("이름<탭>파일" 줄들)은 주었을 때만 앞의 5개까지 보인다
 # 종류: 조립/lead
-# 예: $'worker\tA\tP\t4-6\t범위\t100\trunning' → "도는 에이전트: A · 계획 P · 4-6단계"
-# 예: $'worker\tA\tP\t4-6\t범위\t100\tshown\nwait\tA\tlook\tP\t4-6\nwait\tA\tpr\tP\t4-6' → $'도는 에이전트: A · 계획 P · 4-6단계(결과를 보여 줌)\n허가를 기다리는 일: A · 결과 확인(계획 P 4-6단계)\n허가를 기다리는 일: A · pr(계획 P 4-6단계)'
+# 예: $'worker\tA\tP\t4-6\t범위\t100\trunning' → "도는 에이전트: A · 계획 P · 4-6단계 · 맡은 일: 범위"
+# 예: $'worker\tA\tP\t4-6\t-\t100\tshown\nwait\tA\tlook\tP\t4-6\nwait\tA\tpr\tP\t4-6' → $'도는 에이전트: A · 계획 P · 4-6단계(결과를 보여 줌)\n허가를 기다리는 일: A · 결과 확인(계획 P 4-6단계)\n허가를 기다리는 일: A · pr(계획 P 4-6단계)'
+# 예: $'worker\tA\ttemp-2026-12-17-1\t-\t색 고치기\t100\trunning' $'A\ta.css\nB\tb.css\nA\tc.css' → "도는 에이전트: A · 맡은 일: 색 고치기 · 고치는 파일: a.css, c.css"
 # 예: $'closed\tP\t6' → ""
 scv_lead_who() {
-  local state="${1:-}" T=$'\t' tag a b c d e f sep="" what
+  local state="${1:-}" files="${2:-}" T=$'\t' tag a b c d e f sep="" what who path n
   # 줄을 모아 두지 않고 나오는 대로 낸다 — 긴 글에 이어 붙이는 반복은 입력이 4배가 될 때 시간이 4배보다 훨씬 더 는다.
   while IFS="$T" read -r tag a b c d e f; do
     case "$tag" in
       worker)
-        printf '%s%s' "$sep" "도는 에이전트: $a · 계획 $b · ${c}단계"; sep=$'\n'
-        [[ "$f" == "shown" ]] && printf '%s' "(결과를 보여 줌)" ;;
+        printf '%s%s' "$sep" "도는 에이전트: $a"; sep=$'\n'
+        [[ "$b" == temp-* ]] || printf '%s' " · 계획 $b · ${c}단계"
+        [[ "$f" == "shown" ]] && printf '%s' "(결과를 보여 줌)"
+        [[ -n "$d" && "$d" != "-" ]] && printf '%s' " · 맡은 일: $d"
+        n=0
+        while [[ -n "$files" ]] && IFS="$T" read -r who path; do
+          [[ "$who" == "$a" && -n "$path" ]] || continue
+          n=$((n + 1)); [[ "$n" -le 5 ]] || break
+          if [[ "$n" -eq 1 ]]; then printf '%s' " · 고치는 파일: $path"; else printf '%s' ", $path"; fi
+        done <<< "$files" ;;
       wait)
         what="$b"; [[ "$b" == "look" ]] && what="결과 확인"
         printf '%s%s' "$sep" "허가를 기다리는 일: $a · $what(계획 $c ${d}단계)"; sep=$'\n' ;;
@@ -525,28 +534,118 @@ scv_lead_who() {
 }
 
 # @pure
-# 역할: 지휘 방식의 세션에 매 턴 실을 글을 만든다 — 도는 에이전트와, 새 말을 다루는 세 갈래(기능의 추가 · 변경 · 삭제는 연관 에이전트 하나에게만 넘김 · 도구를 쓰는 다른 일은 이 세션에서 하지 않고 새 에이전트에게 맡김 · 질문은 바로 답). 도는 에이전트가 없어도 이 세션이 지휘를 쓴 적이 있으면(used=1) 맡기는 두 갈래를 싣는다. 둘 다 아니면 아무것도 내지 않는다
+# 역할: 지휘 방식의 세션에 매 턴 실을 글을 만든다 — 머리 한 줄, 도는 에이전트(맡은 일 · 고치는 파일), 겹치는 말은 새로 띄우지 않고 그 에이전트에게 이어 말하라는 줄(계획의 에이전트면 넘기는 명령), 그리고 받은 규칙 글(scv_lead_rules_text). 도는 에이전트가 없으면 이 턴에 글을 싣기로 했을 때만(used=1) 머리와 규칙을 싣고, 아니면 아무것도 내지 않는다
 # 종류: 조립/lead
-# 예: $'worker\tA\tP\t4-6\t범위\t100\trunning' "/x/lead.sh" "s1" 1 → $'[SCV 지휘] 에이전트가 뒤에서 돈다. 이 세션은 말을 받아 보낸다 — 계획의 단계도, 도구를 쓰는 다른 일도 직접 하지 않는다.\n도는 에이전트: A · 계획 P · 4-6단계\n- 기능의 추가 · 변경 · 삭제면: 연관 에이전트 하나에게만 넘긴다 — bash "/x/lead.sh" route 계획폴더 --session "s1" --kind add|change|delete --step 단계번호 --files "지울 파일들(삭제일 때)" --note "받은 말" — 나온 SAY 글을 그 에이전트에게 그대로 전달하고 바로 돌아온다(다른 에이전트는 그대로 두고, 끝나기를 기다리지 않는다).\n- 다른 일이면(녹화 · 그림 · 코드 · 시험처럼 도구를 쓰는 일): 이 세션에서 하지 않는다 — 새 에이전트를 뒤에서 띄워 맡기고 바로 돌아온다. 결과는 에이전트의 끝 알림이 오면 사람에게 전한다.\n- 질문이면: 에이전트를 세우지 않고 바로 답한다.'
-# 예: "" "/x/lead.sh" "s1" 1 → $'[SCV 지휘] 지휘 방식이다. 지금 도는 에이전트는 없다. 이 세션은 말을 받아 보낸다 — 도구를 쓰는 일을 직접 하지 않는다.\n- 일이면(계획의 단계 · 녹화 · 그림 · 코드 · 시험처럼 도구를 쓰는 일): 새 에이전트를 뒤에서 띄워 맡기고 바로 돌아온다. 결과는 에이전트의 끝 알림이 오면 사람에게 전한다.\n- 질문이면: 바로 답한다.'
-# 예: $'closed\tP\t6' "/x/lead.sh" "s1" 0 → ""
+# 예: $'worker\tA\tP\t4-6\t범위\t100\trunning' "/x/lead.sh" "s1" 1 $'A\ta.sh' "규칙" → $'[SCV 지휘] 이 세션은 말을 받아 보내고 바로 풀려난다 — 사람은 곧바로 다음 말을 하려 한다. 도구를 쓰는 일은 모두 에이전트가 뒤에서 한다.\n도는 에이전트: A · 계획 P · 4-6단계 · 맡은 일: 범위 · 고치는 파일: a.sh\n- 도는 에이전트가 맡은 일이나 고치는 파일과 겹치는 말이면: 새로 띄우지 않고 그 에이전트 하나에게 이어 말하고 바로 끝낸다. 계획의 에이전트면 bash "/x/lead.sh" route 계획폴더 --session "s1" --kind add|change|delete --step 단계번호 --files "지울 파일들(삭제일 때)" --note "받은 말" — 나온 SAY 글을 그대로 전달한다.\n규칙'
+# 예: "" "/x/lead.sh" "s1" 1 "" "규칙" → $'[SCV 지휘] 이 세션은 말을 받아 보내고 바로 풀려난다 — 사람은 곧바로 다음 말을 하려 한다. 도구를 쓰는 일은 모두 에이전트가 뒤에서 한다.\n규칙'
+# 예: $'closed\tP\t6' "/x/lead.sh" "s1" 0 "" "규칙" → ""
 # 예: "" "" "" → ""
 scv_lead_turn_text() {
-  local state="${1:-}" tool="${2:-}" session="${3:-}" used="${4:-0}" who
-  if [[ $'\n'"$state" != *$'\n'worker$'\t'* ]]; then
-    [[ "$used" == "1" ]] || return 0
-    printf '%s\n' "[SCV 지휘] 지휘 방식이다. 지금 도는 에이전트는 없다. 이 세션은 말을 받아 보낸다 — 도구를 쓰는 일을 직접 하지 않는다."
-    printf '%s\n' "- 일이면(계획의 단계 · 녹화 · 그림 · 코드 · 시험처럼 도구를 쓰는 일): 새 에이전트를 뒤에서 띄워 맡기고 바로 돌아온다. 결과는 에이전트의 끝 알림이 오면 사람에게 전한다."
-    printf '%s' "- 질문이면: 바로 답한다."
+  local state="${1:-}" tool="${2:-}" session="${3:-}" used="${4:-0}" files="${5:-}" rules="${6:-}" who=""
+  if [[ $'\n'"$state" == *$'\n'worker$'\t'* ]]; then who="$(scv_lead_who "$state" "$files")"
+  elif [[ "$used" != "1" ]]; then return 0; fi
+  [[ -n "$session" ]] || session="세션번호"
+  printf '%s\n' "[SCV 지휘] 이 세션은 말을 받아 보내고 바로 풀려난다 — 사람은 곧바로 다음 말을 하려 한다. 도구를 쓰는 일은 모두 에이전트가 뒤에서 한다."
+  if [[ -n "$who" ]]; then
+    printf '%s\n' "$who"
+    printf '%s\n' "- 도는 에이전트가 맡은 일이나 고치는 파일과 겹치는 말이면: 새로 띄우지 않고 그 에이전트 하나에게 이어 말하고 바로 끝낸다. 계획의 에이전트면 bash \"$tool\" route 계획폴더 --session \"$session\" --kind add|change|delete --step 단계번호 --files \"지울 파일들(삭제일 때)\" --note \"받은 말\" — 나온 SAY 글을 그대로 전달한다."
+  fi
+  printf '%s' "$rules"
+}
+
+# @pure
+# 역할: 지휘 방식의 세션에 실을 "누가 일하는가" 규칙 세 줄을 만든다 — 도구를 쓰는 일은 크기와 상관없이 이 턴의 첫 행동으로 에이전트에게 맡기고 한 줄로 끝냄 · 확인 한 번으로 답할 질문만 바로 답함 · 화면 조작과 사람에게 묻는 일은 이 세션이나 전용 세션이 함. 호스트의 에이전트 도구 이름을 받는다
+# 종류: 조립/lead
+# 예: "Agent" → $'- 일이면(코드 · 조사 · 시험 · 그림 · 녹화 · 빌드 — 작은 일도): 이 턴의 첫 행동으로 새 에이전트를 뒤에서 띄운다(Agent). 파일을 먼저 읽거나 요청을 등록하지 않는다 — 그것도 에이전트가 한다. 맡기는 글은 짧게 쓴다 — 받은 말 그대로에, 앞 대화에서만 알 수 있는 것(파일 · 정한 것 · 하지 말 것)만 붙인다. 일하는 방법 · 살펴볼 목록 · 보고 모양은 쓰지 않는다(에이전트가 정한다). 글을 쓰는 동안에도 사람은 기다린다. 띄운 뒤에는 무엇을 맡겼는지 한 줄로 답하고 턴을 끝낸다 — 이 턴에는 다시 쓴 요청 인용 · 확인한 것 목록 · 할 일 목록 · 그림이 필요 없다. 결과는 끝 알림이 오면 전한다 — 에이전트가 파일을 고쳤는데 계획 기록을 남기지 않았으면 기록 한 줄(plan-link.sh)을 먼저 남기고, 결과를 마지막에 쓴다.\n- 확인 한 번으로 답할 질문이면: 에이전트를 세우지 않고 바로 답한다.\n- 화면 조작이나 사람에게 묻는 일, 사람이 직접 하라고 한 일이면: 이 세션이나 전용 세션이 한다.'
+scv_lead_rules_text() {
+  local tool="${1:-}"
+  [[ -n "$tool" ]] && tool="($tool)"
+  printf '%s\n' "- 일이면(코드 · 조사 · 시험 · 그림 · 녹화 · 빌드 — 작은 일도): 이 턴의 첫 행동으로 새 에이전트를 뒤에서 띄운다$tool. 파일을 먼저 읽거나 요청을 등록하지 않는다 — 그것도 에이전트가 한다. 맡기는 글은 짧게 쓴다 — 받은 말 그대로에, 앞 대화에서만 알 수 있는 것(파일 · 정한 것 · 하지 말 것)만 붙인다. 일하는 방법 · 살펴볼 목록 · 보고 모양은 쓰지 않는다(에이전트가 정한다). 글을 쓰는 동안에도 사람은 기다린다. 띄운 뒤에는 무엇을 맡겼는지 한 줄로 답하고 턴을 끝낸다 — 이 턴에는 다시 쓴 요청 인용 · 확인한 것 목록 · 할 일 목록 · 그림이 필요 없다. 결과는 끝 알림이 오면 전한다 — 에이전트가 파일을 고쳤는데 계획 기록을 남기지 않았으면 기록 한 줄(plan-link.sh)을 먼저 남기고, 결과를 마지막에 쓴다."
+  printf '%s\n' "- 확인 한 번으로 답할 질문이면: 에이전트를 세우지 않고 바로 답한다."
+  printf '%s' "- 화면 조작이나 사람에게 묻는 일, 사람이 직접 하라고 한 일이면: 이 세션이나 전용 세션이 한다."
+}
+
+# @pure
+# 역할: 에이전트가 고친 파일의 목록("이름<탭>파일" 줄들)에 한 줄을 더해야 하는지 보고, 더할 줄을 낸다 — 이미 있거나 빈 칸이 있으면 빈 글
+# 종류: 조립/lead
+# 예: "" A src/a.css → $'A\tsrc/a.css'
+# 예: $'A\tsrc/a.css' A src/a.css → ""
+# 예: $'A\tsrc/a.css' B src/a.css → $'B\tsrc/a.css'
+# 예: "" "" src/a.css → ""
+scv_lead_files_row() {
+  local lines=$'\n'"${1:-}"$'\n' agent="${2:-}" path="${3:-}" row
+  path="${path//$'\t'/ }"; path="${path//$'\n'/ }"
+  [[ -n "$agent" && -n "$path" ]] || return 0
+  row="$agent"$'\t'"$path"
+  [[ "$lines" == *$'\n'"$row"$'\n'* ]] || printf '%s' "$row"
+}
+
+# @pure
+# 역할: 본 세션의 이 도구 사용이 무엇인지 가른다 — 맡김(handed: 에이전트나 세션을 뒤에서 띄움 · 이어 말함. 끝까지 기다리는 부름 foreground 는 맡김이 아니다), 쓰기(wrote: 파일 내용을 바꿈), 명령(shell), 그 밖의 일(call: 파일 · 찾기 · 주소를 봄). SCV 자신의 스크립트 · 장부 도구(| 로 이은 이름들) · 화면 조작 도구 · 일하는 칸이 없는 도구면 아무것도 내지 않는다. 종류는 도구 이름이 아니라 입력 칸의 이름들로 본다(이름은 호스트마다 다르다)
+# 종류: 판정/lead
+# 예: Agent "description,prompt" "" "Agent,start" "" "" → "handed"
+# 예: SendMessage "message,to" "" "Agent" "" "" → "handed"
+# 예: Agent "description,prompt,foreground" "" "Agent" "" "" → ""
+# 예: Edit "file_path,new_string,old_string" "" "Agent" "" "" → "wrote"
+# 예: Read "file_path" "" "Agent" "" "" → "call"
+# 예: Bash "command" "ls -la" "Agent" "" "" → "shell"
+# 예: Bash "command" 'bash "/p/scv/0.127.0/vendor/scv-core/core/scripts/lead.sh" state' "Agent" "" "" → ""
+# 예: ToolSearch "query" "" "Agent" "ToolSearch|TodoWrite" "" → ""
+# 예: ScreenTap "app,path" "" "Agent" "" "Screen*" → ""
+# 예: PickTool "questions""" "Agent" "" "" → ""
+scv_lead_call_kind() {
+  local tool="${1:-}" keys=",${2:-}," cmd="${3:-}" hand=",${4:-}," book="|${5:-}|" screen="${6:-}"
+  local own='scv[^[:space:]]*/scripts/[a-z-]+[.](sh|py)'
+  [[ -n "$tool" ]] || return 0
+  if [[ "$hand" == *",$tool,"* || ( "$keys" == *,to,* && "$keys" == *,message,* ) ]]; then
+    [[ "$keys" == *,foreground,* ]] || printf 'handed'
     return 0
   fi
-  who="$(scv_lead_who "$state")"
-  [[ -n "$session" ]] || session="세션번호"
-  printf '%s\n' "[SCV 지휘] 에이전트가 뒤에서 돈다. 이 세션은 말을 받아 보낸다 — 계획의 단계도, 도구를 쓰는 다른 일도 직접 하지 않는다."
-  printf '%s\n' "$who"
-  printf '%s\n' "- 기능의 추가 · 변경 · 삭제면: 연관 에이전트 하나에게만 넘긴다 — bash \"$tool\" route 계획폴더 --session \"$session\" --kind add|change|delete --step 단계번호 --files \"지울 파일들(삭제일 때)\" --note \"받은 말\" — 나온 SAY 글을 그 에이전트에게 그대로 전달하고 바로 돌아온다(다른 에이전트는 그대로 두고, 끝나기를 기다리지 않는다)."
-  printf '%s\n' "- 다른 일이면(녹화 · 그림 · 코드 · 시험처럼 도구를 쓰는 일): 이 세션에서 하지 않는다 — 새 에이전트를 뒤에서 띄워 맡기고 바로 돌아온다. 결과는 에이전트의 끝 알림이 오면 사람에게 전한다."
-  printf '%s' "- 질문이면: 에이전트를 세우지 않고 바로 답한다."
+  [[ "$book" == *"|$tool|"* ]] && return 0
+  [[ -n "$(scv_lead_screen_tool "$tool" "$screen")" ]] && return 0
+  case "$keys" in
+    *,command,*) [[ "$cmd" =~ $own ]] || printf 'shell' ;;
+    *,content,*|*,new_string,*|*,edits,*|*,new_source,*) printf 'wrote' ;;
+    *,file_path,*|*,path,*|*,notebook_path,*|*,pattern,*|*,query,*|*,url,*) printf 'call' ;;
+  esac
+  return 0
+}
+
+# @pure
+# 역할: 맡기지 않고 도구를 쓰는 본 세션을 지금 멈춰 세울지 정하고 그때 줄 글을 만든다 — 이 턴의 표시 줄들(call · shell · wrote · handed · stopped)에서 일한 횟수가 기준에 닿았고, 아직 맡기지도 멈춘 적도 없을 때만. 기준이 0이거나 숫자가 아니면 멈추지 않는다
+# 종류: 판정/lead
+# 예: $'call\nshell' 3 → ""
+# 예: $'call\nwrote\nshell' 3 → "[SCV 지휘] 이 세션이 맡기지 않고 도구를 3번째 쓰려 한다 — 사람은 이 세션이 풀려나기를 기다린다. 지금 에이전트를 뒤에서 띄워 받은 말과 여기까지 알아낸 것을 넘기고, 한 줄로 답하고 턴을 끝내라. 이번 한 번으로 끝나거나 화면 조작 · 사람의 답이 있어야 하는 일 · 사람이 직접 하라고 한 일이면 같은 것을 다시 부르면 지나간다(한 턴에 한 번만 멈춘다)."
+# 예: $'handed\ncall\ncall\ncall' 3 → ""
+# 예: $'call\ncall\ncall\nstopped\ncall' 3 → ""
+# 예: $'call\ncall\ncall' 0 → ""
+scv_lead_stop_at() {
+  local marks="${1:-}" at="${2:-0}" line n=0
+  [[ "$at" =~ ^[1-9][0-9]*$ ]] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      handed|stopped) return 0 ;;
+      call|shell|wrote) n=$((n + 1)) ;;
+    esac
+  done <<< "$marks"
+  [[ "$n" -ge "$at" ]] || return 0
+  printf '%s' "[SCV 지휘] 이 세션이 맡기지 않고 도구를 ${n}번째 쓰려 한다 — 사람은 이 세션이 풀려나기를 기다린다. 지금 에이전트를 뒤에서 띄워 받은 말과 여기까지 알아낸 것을 넘기고, 한 줄로 답하고 턴을 끝내라. 이번 한 번으로 끝나거나 화면 조작 · 사람의 답이 있어야 하는 일 · 사람이 직접 하라고 한 일이면 같은 것을 다시 부르면 지나간다(한 턴에 한 번만 멈춘다)."
+}
+
+# @pure
+# 역할: 이 턴이 맡기고 끝나는 턴인지 본다 — 맡긴 표시가 있고, 본 세션이 파일을 쓰거나 명령을 돌렸다면 바뀐 파일이 0개일 때만 1, 아니면 0(그때는 턴 끝 검사가 그대로 돈다)
+# 종류: 판정/lead
+# 예: $'call\nhanded' 2 → "1"
+# 예: $'shell\nhanded' 0 → "1"
+# 예: $'shell\nhanded' 1 → "0"
+# 예: $'wrote\nhanded' 1 → "0"
+# 예: "call" 0 → "0"
+# 예: "" "" → "0"
+scv_lead_handed_turn() {
+  local marks=$'\n'"${1:-}"$'\n' changed="${2:-0}"
+  if [[ "$marks" != *$'\nhanded\n'* ]]; then printf '0'
+  elif [[ "$changed" != "0" && ( "$marks" == *$'\nshell\n'* || "$marks" == *$'\nwrote\n'* ) ]]; then printf '0'
+  else printf '1'; fi
 }
 
 # @pure
@@ -1030,15 +1129,18 @@ scv_lead_stop_time() {
 }
 
 # @pure
-# 역할: 컨텍스트가 비워진 뒤 다시 실을 지휘 상태 글을 만든다 — 도는 에이전트 · 허가를 기다리는 일 · 마지막 닫힌 단계와, 에이전트가 그대로 돌고 있으니 다시 띄우지 말라는 말. 상태가 비면 아무것도 내지 않는다
+# 역할: 컨텍스트가 비워지거나 요약된 뒤 다시 실을 지휘 글을 만든다 — 맡기는 규칙(주어질 때)과, 도는 에이전트 · 허가를 기다리는 일 · 마지막 닫힌 단계 · 다시 띄우지 말라는 말. 규칙도 상태도 비면 아무것도 내지 않는다
 # 종류: 조립/lead
-# 예: $'worker\tB\tP\t4-6\t범위\t9\trunning\nwait\tB\tpr\tP\t4-6\nclosed\tP\t3' "/x/lead.sh" → $'[SCV 지휘] 비우기 전의 지휘 상태다(지휘 장부에서 읽음). 에이전트는 뒤에서 그대로 돈다 — 같은 단계를 다시 띄우지 않는다.\n도는 에이전트: B · 계획 P · 4-6단계\n허가를 기다리는 일: B · pr(계획 P 4-6단계)\n마지막 닫힌 단계: 계획 P · 3단계\n장부의 지금 상태 보기: bash "/x/lead.sh" state'
-# 예: $'worker\tA\tP\t4-6\t범위\t100\trunning' "" → $'[SCV 지휘] 비우기 전의 지휘 상태다(지휘 장부에서 읽음). 에이전트는 뒤에서 그대로 돈다 — 같은 단계를 다시 띄우지 않는다.\n도는 에이전트: A · 계획 P · 4-6단계'
+# 예: "" "" "- 규칙" → $'[SCV 지휘] 이 세션은 말을 받아 보내고 바로 풀려난다. 도구를 쓰는 일은 모두 에이전트가 뒤에서 한다.\n- 규칙'
+# 예: $'worker\tB\tP\t4-6\t범위\t9\trunning\nwait\tB\tpr\tP\t4-6\nclosed\tP\t3' "/x/lead.sh" → $'[SCV 지휘] 비우기 전의 지휘 상태다(지휘 장부에서 읽음). 에이전트는 뒤에서 그대로 돈다 — 같은 단계를 다시 띄우지 않는다.\n도는 에이전트: B · 계획 P · 4-6단계 · 맡은 일: 범위\n허가를 기다리는 일: B · pr(계획 P 4-6단계)\n마지막 닫힌 단계: 계획 P · 3단계\n장부의 지금 상태 보기: bash "/x/lead.sh" state'
+# 예: $'worker\tA\tP\t4-6\t범위\t100\trunning' "" → $'[SCV 지휘] 비우기 전의 지휘 상태다(지휘 장부에서 읽음). 에이전트는 뒤에서 그대로 돈다 — 같은 단계를 다시 띄우지 않는다.\n도는 에이전트: A · 계획 P · 4-6단계 · 맡은 일: 범위'
 # 예: $'closed\tP\t6' "/x/lead.sh" → ""
 # 예: "" "" → ""
 scv_lead_recap() {
-  local state="${1:-}" tool="${2:-}" T=$'\t' NL=$'\n' tag a b rest
-  # 도는 에이전트도 기다리는 일도 없으면 실을 것이 없다. 있으면 그 줄들을 바로 낸다(받아 두려고 셸을 하나 더 띄우지 않는다).
+  local state="${1:-}" tool="${2:-}" rules="${3:-}" T=$'\t' NL=$'\n' tag a b rest
+  # 맡기는 규칙은 도는 에이전트가 없어도 다시 싣는다 — 요약된 대화에는 앞에서 실은 규칙이 남아 있지 않다.
+  [[ -n "$rules" ]] && printf '%s\n%s\n' "[SCV 지휘] 이 세션은 말을 받아 보내고 바로 풀려난다. 도구를 쓰는 일은 모두 에이전트가 뒤에서 한다." "$rules"
+  # 도는 에이전트도 기다리는 일도 없으면 상태는 실을 것이 없다. 있으면 그 줄들을 바로 낸다(받아 두려고 셸을 하나 더 띄우지 않는다).
   [[ "$NL$state" == *"${NL}worker$T"* || "$NL$state" == *"${NL}wait$T"* ]] || return 0
   printf '%s\n' "[SCV 지휘] 비우기 전의 지휘 상태다(지휘 장부에서 읽음). 에이전트는 뒤에서 그대로 돈다 — 같은 단계를 다시 띄우지 않는다."
   scv_lead_who "$state"
