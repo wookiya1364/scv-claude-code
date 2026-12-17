@@ -35,6 +35,7 @@
 #       고치기 전 코드(--before: 같은 상대 경로를 가진 폴더, --before-ref: 그 커밋의 코드)와 지금 코드를 번갈아 재서
 #       한도로 가린다: 시간 1.2배 · 다른 프로그램을 부른 횟수(1번이라도) · 메모리 1.2배와 1MB · (--full) 입력 4배 배수 8배.
 #       기본은 빠른 검사(세 쌍 — 넘으면 그 함수만 여섯 쌍으로 다시), --full 은 여섯 쌍 + 입력 4배.
+#       여섯 쌍에서도 시간만 2배 못 되게 넘었으면 그 함수만 쌍을 두 배로 늘려 한 번 더 잰다(0.129.0+) — 두 번 다 넘어야 '한도 넘음'이다.
 #       --full 은 뚜렷하면 일찍 멈춘다(0.91.2+): 두 쌍 연속으로 뒤가 앞의 절반 이하이면 남은 쌍을 재지 않고,
 #       4배 입력은 뒤를 먼저 재서 한도 안이면 앞은 재지 않는다(표의 앞 칸은 '-'). 비슷하거나 느려진 함수는 다 잰다.
 #       한 번 재는 실행이 한도 시간(SCV_PB_CALL_LIMIT)에 끊기면 그 값은 '끊김'이다: 앞만 끊기면 통과, 뒤만 끊기면 한도 넘음.
@@ -561,9 +562,10 @@ case "$CMD" in
       else
         L="$(pb_compare_fn "$TOOL" "$BEFORE" "$BASE" "$name" "$rel" "$a1" "$a4" "$sc" "$PAIRS" "$FULL")"
         V="$(pb_compare "$L")"
-        # 빠른 검사에서 시간만으로 넘었으면 여섯 쌍으로 한 번 더 재서 확인한다
-        if [[ $FULL -eq 0 && "$PAIRS" -lt 6 && "$V" == *$'\tfail\t'*time=* ]]; then
-          L="$(pb_compare_fn "$TOOL" "$BEFORE" "$BASE" "$name" "$rel" "$a1" "$a4" "$sc" 6 0)"
+        # 시간이 넘었으면 한 번 더 재서 확인한다 — 잠깐 느려진 컴퓨터를 느려진 코드로 읽지 않게(pb_confirm_pairs)
+        if [[ "$V" == *$'\tfail\t'* ]]; then
+          CONF="$(pb_confirm_pairs "${V##*$'\t'}" "$PAIRS")"
+          [[ "$CONF" == 0 ]] || L="$(pb_compare_fn "$TOOL" "$BEFORE" "$BASE" "$name" "$rel" "$a1" "$a4" "$sc" "$CONF" "$FULL")"
         fi
       fi
       V="$(pb_compare "$L")"

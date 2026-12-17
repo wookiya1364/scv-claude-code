@@ -142,7 +142,7 @@ echo "── T10 기어 지우기"
 teeth_before="$(cat scv/gears/teeth/*.sh scv/gears/teeth/TEETH.md | cksum)"
 out="$(bash "$G" remove three 2>&1)"; rc=$?
 [[ "$rc" == 0 && "$out" == "GEAR_REMOVED: three" && ! -d scv/gears/three ]] && ok "T10 기어 폴더가 없어짐" || bad "T10 rc=$rc out=$out"
-! cut -f1 scv/gears/INDEX.tsv | grep -qx three && ok "T10 사전에 그 이름이 없음" || bad "T10 사전에 남음"
+! grep -qx three <<<"$(cut -f1 scv/gears/INDEX.tsv)" && ok "T10 사전에 그 이름이 없음" || bad "T10 사전에 남음"
 [[ "$(cat scv/gears/teeth/*.sh scv/gears/teeth/TEETH.md | cksum)" == "$teeth_before" ]] && ok "T10 톱니 파일과 톱니 사전은 그대로" || bad "T10 톱니가 바뀜"
 bash "$G" check >/dev/null 2>&1 && ok "T10 지운 뒤 검사 통과" || bad "T10 지운 뒤 검사 실패"
 

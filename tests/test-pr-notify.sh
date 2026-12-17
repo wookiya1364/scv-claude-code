@@ -85,7 +85,7 @@ printf '{"SLACK_BOT_TOKEN": "xoxb-fake", "SLACK_CHANNEL_ID": "C0FAKE"}\n' > "$P/
 rc="$(run_prh "$P")"
 grep -q "PR created: https://example.invalid/pull/5" "$WORK/out" && ok "PR 생성" || fail "PR 생성 실패: $(cat "$WORK/out")"
 [[ "$rc" == "0" ]] && ok "exit 0" || fail "exit $rc"
-grep -c "pr-notify: upload" "$WORK/err" | grep -qx 2 && ok "증적 2건 업로드 시도" || fail "업로드 로그: $(grep -c 'pr-notify: upload' "$WORK/err")건"
+[[ "$(grep -c "pr-notify: upload" "$WORK/err")" == 2 ]] && ok "증적 2건 업로드 시도" || fail "업로드 로그: $(grep -c 'pr-notify: upload' "$WORK/err")건"
 grep -q "pr-notify: done (2 file(s))" "$WORK/err" && ok "완료 요약" || fail "완료 요약 없음: $(grep 'pr-notify' "$WORK/err" | tail -3)"
 grep -q "DRY_RUN" "$WORK/err" && grep -q "example.invalid/pull/5" "$WORK/err" && ok "DRY_RUN 페이로드에 PR URL" || fail "페이로드에 URL 없음"
 

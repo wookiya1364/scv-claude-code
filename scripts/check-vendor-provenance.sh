@@ -50,11 +50,11 @@ esac
 # `[manual-vendor: reason]`, deliberately the same form as [no-plan: reason] in
 # check-provenance.sh — one convention to learn, not two. An empty marker is
 # refused for the same reason there: the reason is the entire point of it.
-if printf '%s' "$PR_TITLE" | grep -qE '\[manual-vendor:[[:space:]]*[^][:space:]][^]]*\]'; then
+if grep -qE '\[manual-vendor:[[:space:]]*[^][:space:]][^]]*\]' <<<"$PR_TITLE"; then
   reason="$(printf '%s' "$PR_TITLE" | sed -n 's/.*\[manual-vendor:[[:space:]]*\([^]]*\)\].*/\1/p')"
   pass "vendor: declared exception — ${reason}"
 fi
-if printf '%s' "$PR_TITLE" | grep -qE '\[manual-vendor[]:]'; then
+if grep -qE '\[manual-vendor[]:]' <<<"$PR_TITLE"; then
   deny "This pull request carries a [manual-vendor] marker with no reason. Write it as [manual-vendor: why the bot could not do this] — the reason is the point of the marker."
 fi
 

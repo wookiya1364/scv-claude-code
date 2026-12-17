@@ -306,7 +306,7 @@ echo '{"SCV_LANG":"korean"}' > scv/scv_settings.json
 if git check-ignore -q scv/scv_settings.secret.json 2>/dev/null; then ok "비밀 파일이 무시된다"; else fail "T6b — 비밀 파일이 무시되지 않는다"; fi
 if git check-ignore -q scv/scv_settings.json 2>/dev/null; then fail "T6b — 일반 파일까지 무시된다"; else ok "일반 파일은 커밋 대상"; fi
 git add -A 2>/dev/null
-if git diff --cached --name-only 2>/dev/null | grep -q 'secret.json'; then
+if grep -q 'secret.json' <<<"$(git diff --cached --name-only 2>/dev/null)"; then
   fail "T6b — 비밀 파일이 스테이징됐다"
 else ok "git add -A 후에도 비밀 파일은 안 올라간다"; fi
 cd "$REPO_ROOT"

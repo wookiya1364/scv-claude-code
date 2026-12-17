@@ -216,8 +216,8 @@ _scv_pb_sh="$_scv_core/scripts/pure-bench.sh"
 _scv_pb_cat="scv/core/catalog/pure"
 # 값싼 앞 검사(과정 둘): 고친 파일 가운데 사전 함수가 사는 파일이 있을 때만 재는 명령을 띄운다.
 if [[ "$_scv_human" == 1 && -f "$_scv_pb_sh" && -d "$_scv_pb_cat" && -s "$_scv_tdir/.turn-plan/changed" ]] \
-   && awk '{ print "- 위치: " $0 " · "; if (sub(/^core\//, "")) print "- 위치: " $0 " · " }' "$_scv_tdir/.turn-plan/changed" 2>/dev/null \
-      | grep -q -F -f - "$_scv_pb_cat"/*.md 2>/dev/null; then
+   && grep -q -F -f <(awk '{ print "- 위치: " $0 " · "; if (sub(/^core\//, "")) print "- 위치: " $0 " · " }' "$_scv_tdir/.turn-plan/changed" 2>/dev/null) \
+        "$_scv_pb_cat"/*.md 2>/dev/null; then
   _scv_pbo="$(bash "$_scv_pb_sh" turn-end --dir "$_scv_tdir" 2>/dev/null || true)"
   if grep -qx 'PURE_BENCH: block' <<<"$_scv_pbo"; then
     _scv_pbr="$(sed -n 's/^PURE_BENCH_REASON: //p' <<<"$_scv_pbo" | head -n 1)"

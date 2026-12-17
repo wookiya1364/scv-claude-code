@@ -75,7 +75,7 @@ grep -q "POST /api/refunds" "$HF" && ok "body content embedded" || fail "body co
 grep -q "409 on duplicate" "$HF" && ok "acceptance criteria embedded" || fail "acceptance missing"
 
 # commit happened in root
-git -C "$ROOT" log --oneline -1 2>/dev/null | grep -q "handoff($HID)" \
+grep -q "handoff($HID)" <<<"$(git -C "$ROOT" log --oneline -1 2>/dev/null)" \
   && ok "root committed the handoff" || fail "root has no handoff commit"
 
 # list (from child) shows it, filtered by --to

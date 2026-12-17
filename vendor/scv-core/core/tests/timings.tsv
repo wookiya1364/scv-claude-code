@@ -36,7 +36,7 @@ core/tests/test-graft-adapter.sh	6
 core/tests/test-graph.sh	8
 core/tests/test-guard.sh	22
 core/tests/test-guidance.sh	2
-core/tests/test-guide-read-proof.sh	8
+core/tests/test-guide-read-proof.sh	18
 core/tests/test-handoff-adopt.sh	1
 core/tests/test-handoff-lifecycle.sh	1
 core/tests/test-handoff-notify.sh	1
@@ -61,13 +61,14 @@ core/tests/test-model-policy-default.sh	1
 core/tests/test-model-prompting.sh	63
 core/tests/test-obsolete-mark.sh	1
 core/tests/test-pipe-arrange.sh	9
+core/tests/test-pipe-grep.sh	5
 core/tests/test-plan-link.sh	2
 core/tests/test-plan-path-links.sh	1
 core/tests/test-pr-base.sh	3
 core/tests/test-pr-notify.sh	2
 core/tests/test-project-pure-catalog.sh	2
 core/tests/test-provenance-gates.sh	1
-core/tests/test-pure-bench-a.sh	15
+core/tests/test-pure-bench-a.sh	19
 core/tests/test-pure-bench-b.sh	51
 core/tests/test-pure-bench-c.sh	48
 core/tests/test-pure-bench-d.sh	127

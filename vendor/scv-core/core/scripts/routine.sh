@@ -101,7 +101,7 @@ cmd_lint() {
     fi
   done
   report="$(yaml_get "$f" "report")"
-  if [[ -n "$report" ]] && ! printf ' %s ' "always on-failure never" | grep -qF " $report "; then
+  if [[ -n "$report" ]] && ! grep -qF " $report " <<<" always on-failure never "; then
     echo "✖ $f: invalid report '$report' (expected: always | on-failure | never)"
     violations=$((violations + 1))
   fi

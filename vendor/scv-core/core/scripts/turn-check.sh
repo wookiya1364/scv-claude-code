@@ -267,7 +267,7 @@ detour_missing() {
   for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
     d="$(basename "$(dirname "$f")")"
-    printf '%s\n' "$before" | grep -qxF -- "$d" && continue
+    grep -qxF -- "$d" <<<"$before" && continue
     t="$(head -c 262144 "$f" 2>/dev/null)"
     named="$(scv_tc_detour_named "$d" "$t" "$open")"
     [[ -n "$named" ]] && { printf '%s %s' "$d" "$named"; return 0; }

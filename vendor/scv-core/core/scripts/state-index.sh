@@ -90,6 +90,7 @@ is_pointer() {
   grep -qxF "$POINTER_MARKER" "$file" 2>/dev/null
 }
 
+# 빈 목록은 ${a[@]+"${a[@]}"} 로 푼다 — 맥 기본 bash 3.2 는 set -u 아래에서 빈 목록을 없는 변수로 보고 멈춘다.
 legacy_names=()
 while IFS= read -r name; do
   [[ -n "$name" ]] || continue
@@ -101,7 +102,7 @@ while IFS= read -r name; do
   esac
   [[ "$name" == "$SCV_STATE_INDEX" ]] && continue
   duplicate=0
-  for existing in "${legacy_names[@]}"; do
+  for existing in ${legacy_names[@]+"${legacy_names[@]}"}; do
     [[ "$existing" == "$name" ]] && duplicate=1
   done
   (( duplicate == 0 )) && legacy_names+=("$name")
@@ -109,7 +110,7 @@ done < <(printf '%s\n' "$SCV_LEGACY_STATE_INDEXES" | tr '|' '\n')
 
 active_legacy=()
 pointer_legacy=()
-for name in "${legacy_names[@]}"; do
+for name in ${legacy_names[@]+"${legacy_names[@]}"}; do
   file="$SCV_DIR/$name"
   [[ -f "$file" ]] || continue
   if is_pointer "$file"; then
@@ -141,7 +142,7 @@ fi
 conflicts=()
 if (( CORE_SYNC_SUCCEEDED )); then
   legacy_baseline=
-  for file in "${active_legacy[@]}"; do
+  for file in ${active_legacy[@]+"${active_legacy[@]}"}; do
     if [[ -z "$legacy_baseline" ]]; then
       legacy_baseline="$file"
     elif ! cmp -s "$legacy_baseline" "$file"; then
@@ -149,7 +150,7 @@ if (( CORE_SYNC_SUCCEEDED )); then
     fi
   done
 else
-  for file in "${active_legacy[@]}"; do
+  for file in ${active_legacy[@]+"${active_legacy[@]}"}; do
     [[ "$file" == "$baseline" ]] && continue
     if [[ -n "$baseline" ]] && ! cmp -s "$baseline" "$file"; then
       conflicts+=("$baseline|$file")
@@ -159,7 +160,7 @@ fi
 
 broken_pointers=()
 if (( canonical_valid == 0 )); then
-  for file in "${pointer_legacy[@]}"; do
+  for file in ${pointer_legacy[@]+"${pointer_legacy[@]}"}; do
     broken_pointers+=("$file")
   done
   if [[ -f "$CANONICAL" ]] && is_pointer "$CANONICAL"; then
@@ -226,7 +227,7 @@ if (( DRY_RUN )); then
   if (( canonical_valid == 0 && ${#active_legacy[@]} > 0 )); then
     echo "MIGRATION_PREVIEW: $(relative_path "$baseline") -> scv/$SCV_STATE_INDEX"
   fi
-  for file in "${active_legacy[@]}"; do
+  for file in ${active_legacy[@]+"${active_legacy[@]}"}; do
     echo "POINTER_PREVIEW: $(relative_path "$file") -> scv/$SCV_STATE_INDEX"
   done
   report_state
@@ -251,7 +252,7 @@ pointer_tmps=()
 cleanup_transaction() {
   local tmp
   set +e
-  for tmp in "${pointer_tmps[@]}"; do
+  for tmp in ${pointer_tmps[@]+"${pointer_tmps[@]}"}; do
     [[ -e "$tmp" || -L "$tmp" ]] && rm -f "$tmp"
   done
   if [[ -n "$canonical_tmp" && ( -e "$canonical_tmp" || -L "$canonical_tmp" ) ]]; then
@@ -275,7 +276,7 @@ migration_changed() {
   exit 4
 }
 
-for file in "${active_legacy[@]}"; do
+for file in ${active_legacy[@]+"${active_legacy[@]}"}; do
   [[ -f "$file" && ! -L "$file" ]] || migration_changed
 done
 
@@ -298,7 +299,7 @@ if ! mkdir "$backup_root"; then
 fi
 backup_created=1
 
-for file in "${active_legacy[@]}"; do
+for file in ${active_legacy[@]+"${active_legacy[@]}"}; do
   name="$(basename "$file")"
   backup="$backup_root/$name"
   cp -p "$file" "$backup"
@@ -322,7 +323,7 @@ done
 # Revalidate the whole state set after every backup and pointer has been
 # staged. No active legacy file is replaced unless this all-or-none preflight
 # still matches the bytes that were backed up.
-for file in "${active_legacy[@]}"; do
+for file in ${active_legacy[@]+"${active_legacy[@]}"}; do
   backup="$backup_root/$(basename "$file")"
   [[ -f "$file" && ! -L "$file" ]] || migration_changed
   cmp -s "$backup" "$file" || migration_changed

@@ -76,8 +76,8 @@ action_count="$(grep -c '"id":' "$ROOT/core/actions.json")"
 protocol_count="$(find "$ROOT/core/protocols" -maxdepth 1 -type f -name '*.md' | wc -l | tr -d '[:space:]')"
 [[ "$action_count" -eq 23 ]] || { echo "expected 23 actions, got $action_count" >&2; exit 1; }
 [[ "$protocol_count" -eq 23 ]] || { echo "expected 23 protocols, got $protocol_count" >&2; exit 1; }
-grep -A4 '"id": "update"' "$ROOT/core/actions.json" | grep -q '"owner": "adapter"'
-grep -A4 '"id": "set-models"' "$ROOT/core/actions.json" | grep -q '"owner": "adapter"'
+grep -q '"owner": "adapter"' <<<"$(grep -A4 '"id": "update"' "$ROOT/core/actions.json")"
+grep -q '"owner": "adapter"' <<<"$(grep -A4 '"id": "set-models"' "$ROOT/core/actions.json")"
 [[ ! -e "$ROOT/core/scripts/update.sh" && ! -e "$ROOT/core/scripts/apply-model-policy.sh" ]] \
   || { echo "adapter-owned entrypoint leaked into core scripts" >&2; exit 1; }
 

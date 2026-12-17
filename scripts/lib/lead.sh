@@ -1034,17 +1034,17 @@ scv_lead_delete_covered() {
 }
 
 # @pure
-# 역할: 셸 명령이 지휘 장부에 지울 허가를 적는 명령(지휘 입구의 route)인지 본다 — 그렇다면 "route", 아니면 빈 글. 에이전트가 스스로 지울 허가를 적지 못하게 막는 데 쓴다. 글 안의 낱말은 명령이 아니다
-# 종류: 판정/gate
-# 예: 'bash /p/scripts/lead.sh route scv/promote/p --kind delete --files a' → "route"
-# 예: 'cd /x && /p/scripts/lead.sh route scv/promote/p --kind add' → "route"
-# 예: 'bash /p/scripts/lead.sh brief scv/promote/p --bundle 1-3' → ""
-# 예: 'echo "lead.sh route"' → ""
-# 예: "" → ""
-scv_lead_writes_grant() {
-  local cmd="${1:-}" seg w first i n
+# 역할: 셸 명령이 이름 붙은 스크립트를 부르는 곳마다, 그 스크립트에 넘긴 첫 낱말(무엇을 하라는 말)을 한 줄에 하나씩 낸다 — 스크립트 경로가 변수에 담겼으면 같은 명령 글의 대입 값으로 본다. 따옴표 안의 글과 다른 명령의 인자는 부르는 것이 아니다. 셋째 인자로 찾는 말들(공백 구분)을 주면 그중 처음 나온 말 하나만 낸다
+# 종류: 꺼내기/lead
+# 예: 'cd /x && bash "/p/scripts/lead.sh" route a --kind add' lead.sh → $'route\n'
+# 예: 'S=/p/scripts/lead.sh; echo x | bash "$S" brief a; bash "$S" row b' lead.sh → $'brief\nrow\n'
+# 예: 'bash /p/scripts/lead.sh brief a; bash /p/scripts/lead.sh row b' lead.sh 'route row' → "row"
+# 예: 'grep -n "lead.sh route" docs/a.md' lead.sh → ""
+# 예: 'cat /p/scripts/lead.sh' lead.sh → ""
+scv_lead_script_calls() {
+  local cmd="${1:-}" name="${2:-}" want="${3:-}" seg w first i n
   local -a words
-  [[ "$cmd" == *"lead.sh"* ]] || return 0
+  [[ -n "$name" && "$cmd" == *"$name"* ]] || return 0
   while IFS= read -r seg; do
     seg="${seg//\"/}"; seg="${seg//\'/}"
     words=()
@@ -1063,13 +1063,46 @@ scv_lead_writes_grant() {
       bash|sh|zsh)
         i=$((i + 1))
         while [[ "$i" -lt "$n" && "${words[$i]}" == -* ]]; do i=$((i + 1)); done
-        [[ "$i" -lt "$n" ]] || continue
-        first="${words[$i]##*/}" ;;
+        [[ "$i" -lt "$n" ]] || continue ;;
     esac
-    [[ "$first" == "lead.sh" ]] || continue
-    if [[ "${words[$((i + 1))]:-}" == "route" ]]; then printf 'route'; return 0; fi
+    first="${words[$i]#(}"
+    [[ "$first" != '$'* ]] || first="$(scv_tc_shell_resolve "$first" "$cmd")"
+    w="${words[$((i + 1))]:-}"
+    [[ "${first##*/}" == "$name" && -n "$w" ]] || continue
+    if [[ -z "$want" ]]; then printf '%s\n' "$w"; elif [[ " $want " == *" $w "* ]]; then printf '%s' "$w"; return 0; fi
   done <<< "$(scv_tc_shell_segments "$cmd")"
   return 0
+}
+
+# @pure
+# 역할: 셸 명령이 지휘 장부에 지울 허가를 적는 명령(지휘 입구의 route)인지 본다 — 그렇다면 "route", 아니면 빈 글. 에이전트가 스스로 지울 허가를 적지 못하게 막는 데 쓴다. 글 안의 낱말은 명령이 아니다
+# 종류: 판정/gate
+# 예: 'bash /p/scripts/lead.sh route scv/promote/p --kind delete --files a' → "route"
+# 예: 'cd /x && /p/scripts/lead.sh route scv/promote/p --kind add' → "route"
+# 예: 'bash /p/scripts/lead.sh brief scv/promote/p --bundle 1-3' → ""
+# 예: 'echo "lead.sh route"' → ""
+# 예: "" → ""
+scv_lead_writes_grant() {
+  scv_lead_script_calls "${1:-}" lead.sh route
+}
+
+# @pure
+# 역할: 에이전트의 셸 명령이 요청 등록이나 가이드 읽음 표시를 부르는지 1|0 으로 정한다
+# 종류: 판정/gate
+# 예: 'bash "/p/scripts/model-prompting.sh" mark --model m' → "1"
+# 예: 'S=/p/scripts/model-prompting.sh; printf x | bash "$S" register --model m' → "1"
+# 예: 'bash /p/scripts/model-prompting.sh status --model m' → "0"
+# 예: 'grep -n "model-prompting.sh register" a.md' → "0"
+scv_lead_agent_registers() {
+  if [[ -n "$(scv_lead_script_calls "${1:-}" model-prompting.sh 'mark register')" ]]; then printf '1'; else printf '0'; fi
+}
+
+# @pure
+# 역할: 에이전트의 표시 · 등록을 멈추면서, 등록 없이 맡은 일을 이어서 하라고 알리는 글을 만든다
+# 종류: 조립/lead
+# 예: → "SCV 프롬프트(하위 에이전트): 하위 에이전트는 등록하지 않는다 — 요청은 일을 맡긴 세션이 등록하고, 에이전트의 쓰기는 등록이 없다는 이유로 막히지 않는다. 가이드 읽음 표시와 등록을 다시 부르지 말고, 등록 없이 맡은 일을 이어서 하라. 이 명령에 다른 일이 함께 있었으면 그 일만 다시 돌린다."
+scv_lead_agent_register_text() {
+  printf '%s' "SCV 프롬프트(하위 에이전트): 하위 에이전트는 등록하지 않는다 — 요청은 일을 맡긴 세션이 등록하고, 에이전트의 쓰기는 등록이 없다는 이유로 막히지 않는다. 가이드 읽음 표시와 등록을 다시 부르지 말고, 등록 없이 맡은 일을 이어서 하라. 이 명령에 다른 일이 함께 있었으면 그 일만 다시 돌린다."
 }
 
 # @pure

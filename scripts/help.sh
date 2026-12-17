@@ -260,10 +260,10 @@ if [[ ${#DEP_MISSING_HARD[@]} -gt 0 || ${#DEP_MISSING_SOFT[@]} -gt 0 ]]; then
   echo "    Install hint: run '/scv:install-deps' for OS-specific commands, or:"
   echo "      macOS:          brew install ${ALL_MISSING[*]}"
   echo "      Debian/Ubuntu:  sudo apt install ${ALL_MISSING[*]}"
-  if printf '%s\n' "${ALL_MISSING[@]}" | grep -qx gh; then
+  if [[ " ${ALL_MISSING[*]} " == *" gh "* ]]; then
     echo "    (gh on Debian/Ubuntu needs the GitHub apt repo — see https://github.com/cli/cli/blob/trunk/docs/install_linux.md)"
   fi
-  if printf '%s\n' "${ALL_MISSING[@]}" | grep -qx glab; then
+  if [[ " ${ALL_MISSING[*]} " == *" glab "* ]]; then
     echo "    (glab — install via https://gitlab.com/gitlab-org/cli/-/blob/main/docs/installation.md, then run 'glab auth login')"
   fi
 fi

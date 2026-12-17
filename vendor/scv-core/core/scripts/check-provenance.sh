@@ -39,11 +39,11 @@ esac
 # --- exemption 2: a declared exception, with a stated reason ----------------
 # `[no-plan: reason]`. The bracket must hold text: requiring a reason is the whole
 # point of the form, and an empty marker is not a declaration of anything.
-if printf '%s' "$PR_TITLE" | grep -qE '\[no-plan:[[:space:]]*[^][:space:]][^]]*\]'; then
+if grep -qE '\[no-plan:[[:space:]]*[^][:space:]][^]]*\]' <<<"$PR_TITLE"; then
   reason="$(printf '%s' "$PR_TITLE" | sed -n 's/.*\[no-plan:[[:space:]]*\([^]]*\)\].*/\1/p')"
   pass "provenance: declared exception — ${reason}"
 fi
-if printf '%s' "$PR_TITLE" | grep -qE '\[no-plan[]:]'; then
+if grep -qE '\[no-plan[]:]' <<<"$PR_TITLE"; then
   deny "This pull request carries a [no-plan] marker with no reason. Write it as [no-plan: why this change has no plan] — the reason is the point of the marker."
 fi
 

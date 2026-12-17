@@ -23,7 +23,7 @@ trap 'rm -rf "$STAGING"' EXIT
 "$REPO_ROOT/tools/export-core.sh" --output "$STAGING/$NAME" >/dev/null
 
 ARCHIVE="$OUTPUT_DIR/$NAME.tar.gz"
-if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+if grep -q 'GNU tar' <<<"$(tar --version 2>/dev/null)"; then
   tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
     -C "$STAGING" -cf - "$NAME" | gzip -n > "$ARCHIVE"
 else

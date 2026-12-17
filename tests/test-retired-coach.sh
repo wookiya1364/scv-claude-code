@@ -24,7 +24,7 @@ if [[ -z "$hits" ]]; then ok "T1 본체 · 문서에 그 이름이 든 파일 0�
 
 # ---------- T2 — 액션 목록이 23개이고 그 액션이 없다 ----------
 n="$(jq -r '.actions | length' "$CORE/actions.json" 2>/dev/null)"; has="$(jq -r --arg n "$NAME" '[.actions[] | select(.id == $n)] | length' "$CORE/actions.json" 2>/dev/null)"
-re_has=no; grep -E '^ACTIONS_RE=' "$CORE/template/hooks/guard.sh" | grep -q -- "$NAME" && re_has=yes
+re_has=no; grep -q -- "$NAME" <<<"$(grep -E '^ACTIONS_RE=' "$CORE/template/hooks/guard.sh")" && re_has=yes
 if [[ "$n" == 23 && "$has" == 0 && "$re_has" == no ]]; then ok "T2 액션 23개 · 가드의 액션 이름 목록에도 없음"; else bad "T2 액션=$n 그액션=$has 가드=$re_has"; fi
 
 # ---------- T3 — 매 턴 훅이 그 폴더를 만들지 않는다 ----------

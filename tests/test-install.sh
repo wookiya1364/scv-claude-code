@@ -216,10 +216,11 @@ jq -e '.actions[] | select(.id == "install" and .owner == "core" and .protocol =
   && ok "R1 명령 목록에 install 이 있고 규약 글이 미리 보기 · 설치를 안내한다" || bad "R1 명령 목록 · 규약 글"
 re="$(sed -n 's/^ACTIONS_RE="\${SCV_GUARD_ACTIONS:-\(.*\)}"$/\1/p' "$CORE/template/hooks/guard.sh")"
 m_install=no; m_deps=no; m_other=yes
-printf '%s' 'bash /x/scv/scripts/install.sh --plan' | grep -qE "scv[^[:space:]]*/(${re})(-helper)?\.sh([^a-z-]|$)" && m_install=yes
-printf '%s' 'bash /x/scv/scripts/install-deps.sh --check' | grep -qE "scv[^[:space:]]*/(${re})(-helper)?\.sh([^a-z-]|$)" && m_deps=yes
-printf '%s' 'bash /x/scv/scripts/installer.sh' | grep -qE "scv[^[:space:]]*/(${re})(-helper)?\.sh([^a-z-]|$)" || m_other=no
-[[ -n "$re" && "$m_install" == yes && "$m_deps" == yes && "$m_other" == no ]] && sed -n '/^```guard:mint/,/^```$/p' "$CORE/contracts/guard.md" | grep -qx 'install' \
+grep -qE "scv[^[:space:]]*/(${re})(-helper)?\.sh([^a-z-]|$)" <<<'bash /x/scv/scripts/install.sh --plan' && m_install=yes
+grep -qE "scv[^[:space:]]*/(${re})(-helper)?\.sh([^a-z-]|$)" <<<'bash /x/scv/scripts/install-deps.sh --check' && m_deps=yes
+grep -qE "scv[^[:space:]]*/(${re})(-helper)?\.sh([^a-z-]|$)" <<<'bash /x/scv/scripts/installer.sh' || m_other=no
+minted="$(sed -n '/^```guard:mint/,/^```$/p' "$CORE/contracts/guard.md")"
+[[ -n "$re" && "$m_install" == yes && "$m_deps" == yes && "$m_other" == no ]] && grep -qx 'install' <<<"$minted" \
   && ok "R2 가드의 명령 이름 목록이 install 을 알아본다(install-deps 와 섞이지 않음)" || bad "R2 가드: install=$m_install deps=$m_deps 비슷한 이름=$m_other"
 
 if [[ $fail -eq 0 ]]; then echo "test-install: 통과"; else echo "test-install: 실패" >&2; fi

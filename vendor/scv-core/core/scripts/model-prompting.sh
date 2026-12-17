@@ -224,7 +224,7 @@ TRANS_FILE="$TDIR/.help-transcript"    # v0.65.0+: 이 세션의 대화 기록 �
 EFFORT_ARG_FILE="$TDIR/.effort-arg"      # 0.89.0+: 도움말이 받은 이 세션의 effort 값(호스트가 값을 주지 않을 때만 쓴다)
 EFFORT_PEND_FILE="$TDIR/.effort-pending"   # 0.89.2+: 이번 턴에 줄을 실은 조건 "<조건>\x1f<턴 표>" — 턴 끝 · 선택 창 답에서 물었는지 본다
 EFFORT_ASKED_FILE="$JOURNAL_DIR/.effort-asked"  # 0.89.0+: 물은 조건들 "모델|지금 값|권장 값"(한 줄에 하나) — 프로젝트에서 같은 조건은 다시 묻지 않는다(새 세션도)
-SCAN_FILE="$TDIR/.help-guide-scan"    # v0.65.0+: 대화 기록을 어디까지 읽었나 — "<경로>\x1f<바이트>\x1f<상태>\x1f2"(넷째 칸은 상태의 판 — 0.111.0+)
+SCAN_FILE="$TDIR/.help-guide-scan"    # v0.65.0+: 대화 기록을 어디까지 읽었나 — "<경로>\x1f<바이트>\x1f<상태>\x1f3:<원문들의 지문>"(넷째 칸은 상태의 판 — 0.129.0+)
 _fsize() { stat -c '%s' "$1" 2>/dev/null || stat -f '%z' "$1" 2>/dev/null || printf ''; }
 # @effect _guide_sizes
 # 이유: 가이드 폴더의 원문 파일 이름과 크기를 읽는다
@@ -239,70 +239,109 @@ _guide_sizes() {  # → 가이드 폴더의 원문들 "이름=바이트"(공백 
   done
   printf '%s' "$out"
 }
-# @effect _guide_need
-# 이유: 받은 원문 파일들의 크기를 읽는다
-_guide_need() {  # <경로>… → 그 파일들의 "이름=바이트"(공백 구분) — 없는 파일 · 빈 경로는 뺀다
-  local p n z out=""
+# @effect _guide_table
+# 이유: 받은 원문 파일들을 읽는다
+_guide_table() {  # <경로>… → 세는 줄마다 JSON 한 줄 ["이름",첫 칸,끝 칸,"줄 글"]. 25바이트보다 긴 줄만 센다(짧은 줄은 어느 글에나 있다) —
+  # 그런 줄이 없는 파일은 빈 줄이 아닌 줄을 모두 센다. 앞뒤 공백은 떼고, 한 파일 안의 같은 줄은 한 번만 센다.
+  # 칸: 글 50바이트마다 번호 하나 — 긴 줄이 짧은 줄보다 그만큼 더 세어진다(90% 는 줄의 수가 아니라 글의 양이다).
+  local p files=()
   for p in "$@"; do
-    [[ -n "$p" && -f "$p" && ! -L "$p" ]] || continue
-    n="${p##*/}"; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || continue
-    z="$(_fsize "$p")"; [[ "$z" =~ ^[0-9]+$ ]] && (( z > 0 )) || continue
-    out="${out:+$out }$n=$z"
+    [[ -n "$p" && -f "$p" && ! -L "$p" && "${p##*/}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    [[ "$p" == /* ]] || p="./$p"
+    files+=( "$p" )
   done
-  printf '%s' "$out"
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  awk '{ n = FILENAME; sub(/^.*\//, "", n); print n "\t" $0 }' "${files[@]}" 2>/dev/null | jq -Rnc '
+    [ inputs | index("\t") as $i | {n: .[:$i], t: (.[$i + 1:] | sub("^[ \t]+"; "") | sub("[ \t\r]+$"; ""))} | select(.t != "") ]
+    | group_by(.n)[] | (map(select(.t | utf8bytelength > 25)) as $l | if ($l | length) > 0 then $l else . end)
+    | reduce .[] as $x ({s: {}, o: []}; if .s[$x.t] then . else .s[$x.t] = true | .o += [$x] end)
+    | reduce .o[] as $x ({k: 0, r: []}; ((($x.t | utf8bytelength) + 49) / 50 | floor) as $w | .r += [[$x.n, .k + 1, .k + $w, $x.t]] | .k += $w)
+    | .r[]' 2>/dev/null
+}
+# @effect _guide_need
+# 이유: 받은 원문 파일들을 읽는다(_guide_table)
+_guide_need() {  # <경로>… → 그 파일들의 "이름=칸 수"(공백 구분) — 없는 파일 · 빈 경로는 뺀다
+  _guide_table "$@" | awk -F'"' '!($2 in c) { o[++n] = $2 } { split($3, p, ","); c[$2] = p[3] } END { for (i = 1; i <= n; i++) printf "%s%s=%d", (i > 1 ? " " : ""), o[i], c[o[i]] }'
+}
+# @effect _guide_events
+# 이유: 대화 기록의 한 부분과 가이드 원문을 읽는다
+_guide_events() {  # <대화 기록> <시작 바이트> <끝 바이트> → 사건 줄들(scv_mp_guide_fold 가 접는다)과 마지막 줄의 길이("L<바이트>")
+  # 1) awk: 경계 줄과, 원문의 줄이 하나라도 든 도구 결과 줄만 남긴다 — 큰 기록에서 JSON 으로 풀 줄을 수백 개로 줄이는 거르기다.
+  #    줄 글은 JSON 안의 모양 그대로 견준다. 경계 표시도 JSON 키 그대로 찾는다(본문 글에 든 같은 글자는 따옴표가 이스케이프돼 맞지 않는다).
+  # 2) jq: 남은 줄을 풀어 모델에게 간 결과 글만 원문과 다시 맞춘다 — 같은 줄에 딸린 사본(화면에 보일 전체 출력)은 세지 않는다.
+  # 파일 읽기 도구가 붙이는 줄 번호("  12<탭>")는 떼고 견준다.
+  local t="$1" from="$2" to="$3" tab
+  tab="$(_guide_table "$GUIDES_DIR"/*.md)"; [[ -n "$tab" ]] || return 0
+  { if (( from == 0 )); then head -c "$to" "$t"; else tail -c +"$((from + 1))" "$t" | head -c "$((to - from))"; fi; } 2>/dev/null \
+    | LC_ALL=C awk '
+        function known(x) {
+          if (x in D) return 1
+          L = length(x); if (L == 0 || L > most) return 0
+          if (index(" 0123456789\\", substr(x, 1, 1))) { sub(/^[ ]*[0-9]+(\\t|→)/, "", x); sub(/^( |\\t)+/, "", x) }   # 뗄 것이 있는 줄만 — 글자 맞추기는 느리다
+          else if (!index(" tr", substr(x, L, 1))) return 0
+          sub(/( |\\t|\\r)+$/, "", x)
+          return (x in D)
+        }
+        FNR == NR { s = $0; for (i = 0; i < 3; i++) s = substr(s, index(s, ",") + 1)
+                    s = substr(s, 2, length(s) - 3); D[s] = 1
+                    if (length(s) + 64 > most) most = length(s) + 64; next }
+        { len = length($0) }
+        substr($0, 1, 9) == "{\"type\":\"" && substr($0, 10, 5) != "user\"" && substr($0, 10, 7) != "system\"" { next }   # 종류가 맨 앞에 적힌 다른 줄(모델의 말 · 요청의 사본)
+        index($0, "\"subtype\":\"compact_boundary\"") { print; next }
+        index($0, "\"tool_use_id\":\"") && index($0, "\"type\":\"user\"") {
+          n = split($0, A, /\\n/); hit = 0
+          for (i = 1; i <= n && !hit; i++) {
+            if (known(A[i])) hit = 1
+            else if (index(A[i], "\":\"")) {   # 글의 첫 줄 · 마지막 줄은 JSON 의 다른 칸과 붙어 있다
+              m = split(A[i], Q, /":"/)
+              for (j = 1; j <= m && !hit; j++) { if (match(Q[j], /[^\\]"/)) Q[j] = substr(Q[j], 1, RSTART); hit = known(Q[j]) }
+            }
+          }
+          if (hit) print
+        }
+        END { printf "{\"scvL\":%d}\n", len + 0 }' <(printf '%s\n' "$tab") - 2>/dev/null \
+    | jq -Rnr --slurpfile G <(printf '%s\n' "$tab") '
+        def bare: sub("^[ \t]+"; "") | sub("[ \t\r]+$"; "");
+        def ranges: reduce .[] as $i ([]; if length > 0 and .[-1][1] == $i - 1 then .[-1][1] = $i else . + [[$i, $i]] end)
+          | map(if .[0] == .[1] then "\(.[0])" else "\(.[0])-\(.[1])" end) | join("+");
+        def ids: select(type == "string") | gsub("[^A-Za-z0-9._-]"; "");
+        (reduce $G[] as $g ({}; .[$g[3]] += [$g[0:3]])) as $D
+        | inputs | fromjson? | select(type == "object")
+        | if .scvL? != null then "L\(.scvL)"
+          elif .subtype? == "compact_boundary" then "B\u001f" + ([.compactMetadata.preservedMessages.uuids[]? | ids] | join("+"))
+          elif .type? == "user" then ((.uuid? // "-") | ids) as $u
+            | [ .message.content | if type == "array" then .[] else empty end | select(type == "object" and .type? == "tool_result") | .content
+                | if type == "array" then (.[] | .text? // empty) elif type == "string" then . else empty end
+                | split("\n")[] | ($D[.] // $D[bare] // $D[sub("^ *[0-9]+(\t|→)"; "") | bare] // empty)[] ]
+            | group_by(.[0])[] | "O\u001f\($u)\u001f\(.[0][0])=\(map(range(.[1]; .[2] + 1)) | unique | ranges)"
+          else empty end' 2>/dev/null
 }
 # @effect _guide_set
 # 이유: 대화 기록과 지난 훑기 자리(.help-guide-scan)를 읽고, 새 훑기 자리와 상태를 그 파일에 쓴다
-_guide_set() {  # <대화 기록> → 마지막 요약 경계 뒤에 가이드 파일마다 모델에게 간 바이트의 상태(scv_mp_guide_fold) 또는 "N"(판단 못 함)
+_guide_set() {  # <대화 기록> → 지금 문맥에 남아 있는, 가이드 원문 줄을 실은 메시지들의 상태(scv_mp_guide_fold) 또는 "N"(판단 못 함)
   # 기록은 덧붙기만 한다 — 지난번에 읽은 곳(SCAN_FILE)부터 새로 붙은 부분만 읽고 상태를 이어 접는다(끝부분 읽기는 큰 파일에서도
-  # 수십 ms — 맥 기본 tail -c 는 건너뛰어 읽는다). 처음 · 파일이 바뀜 · 줄어듦 · 옛 판의 상태면 처음부터. 덜 적힌 마지막 줄은 다음에 다시 읽는다.
-  # 0.111.0+ — 읽음의 근거는 표시 명령이 아니라 읽은 증거다: 가이드 파일을 이름으로 든 도구 호출과, 그 호출의 결과로 모델에게 간 글의 크기.
-  local t="$1" size cp co cs cv start=0 st="" lastb out len off sizes names="" pend="" w
+  # 수십 ms — 맥 기본 tail -c 는 건너뛰어 읽는다). 처음 · 파일이 바뀜 · 줄어듦 · 옛 판의 상태 · 바뀐 원문이면 처음부터. 덜 적힌 마지막 줄은 다음에 다시 읽는다.
+  # 0.129.0+ — 읽음의 근거는 파일 이름이나 크기가 아니라 받은 글이다: 도구 결과의 줄을 원문의 줄과 맞춘다. 어떤 파일로 읽었든 같다.
+  local t="$1" size cp co cs cv start=0 st="" lastb out len off sizes ver
   [[ -n "$t" && -f "$t" && -r "$t" ]] || { printf 'N'; return 0; }
   command -v jq >/dev/null 2>&1 || { printf 'N'; return 0; }
   size="$(_fsize "$t")"; [[ "$size" =~ ^[0-9]+$ ]] || { printf 'N'; return 0; }
   sizes="$(_guide_sizes)"; [[ -n "$sizes" ]] || { printf 'N'; return 0; }
-  for w in $sizes; do names="${names:+$names }${w%%=*}"; done
-  IFS=$'\x1f' read -r cp co cs cv <<< "$(_first_line "$SCAN_FILE")"
-  if [[ "$cp" == "$t" && "$cv" == "2" && "$co" =~ ^[0-9]+$ ]] && (( co <= size )); then
+  ver="$(cksum <<< "$sizes")"; ver="3:${ver%% *}"   # 상태의 칸 번호는 이 원문들의 것이다 — 원문이 바뀌면 다시 읽는다
+  IFS=$'\x1f' read -r cp co cs cv <<< "$([[ -f "$SCAN_FILE" && ! -L "$SCAN_FILE" ]] && head -n 1 "$SCAN_FILE" 2>/dev/null)"
+  if [[ "$cp" == "$t" && "$cv" == "$ver" && "$co" =~ ^[0-9]+$ ]] && (( co <= size )); then
     start=$co; st="$cs"
   else
     grep -m1 -qF '"type":"assistant"' "$t" 2>/dev/null || { printf 'N'; return 0; }   # 이 형식(줄마다 JSON 한 건)의 기록이 아니다
   fi
   if (( size > start )); then
-    for w in $st; do [[ "$w" == p:*:* ]] && { w="${w#p:}"; pend="${pend:+$pend }${w%%:*}"; }; done
     lastb="$(tail -c +"$size" "$t" 2>/dev/null | head -c 1 | od -An -tx1 2>/dev/null | tr -d ' \n')"
-    # 경계 줄은 표시 한 줄로, 가이드 파일 이름이 든 모델 줄과 그 호출의 결과 줄은 그대로, 마지막 줄 길이는 끝에 — jq 가 차례대로 사건 줄로 바꾼다.
-    # 경계 표시는 JSON 키 그대로 찾는다 — 본문 글에 든 같은 글자는 따옴표가 이스케이프돼 맞지 않는다.
-    out="$( { if (( start == 0 )); then head -c "$size" "$t"; else tail -c +"$((start + 1))" "$t" | head -c "$((size - start))"; fi; } 2>/dev/null \
-      | LC_ALL=C awk -v names="$names" -v pend="$pend" '
-          BEGIN { n = split(names, N, " "); m = split(pend, P0, " "); for (i = 1; i <= m; i++) P[P0[i]] = 1; np = m }
-          { len = length($0) }
-          index($0, "\"subtype\":\"compact_boundary\"") { print "{\"scvB\":1}"; for (k in P) delete P[k]; np = 0; next }
-          index($0, "\"type\":\"assistant\"") {
-            hit = 0; for (i = 1; i <= n; i++) if (index($0, N[i])) { hit = 1; break }
-            if (hit) {
-              print; s = $0
-              while (match(s, /"id":"[^"]+"/)) { P[substr(s, RSTART + 6, RLENGTH - 7)] = 1; np++; s = substr(s, RSTART + RLENGTH) }
-            }
-            next
-          }
-          np > 0 && index($0, "\"tool_use_id\":\"") { for (k in P) if (index($0, "\"tool_use_id\":\"" k "\"")) { print; delete P[k]; np--; break } }
-          END { printf "{\"scvL\":%d}\n", len + 0 }' 2>/dev/null \
-      | jq -Rr --arg names "$names" --arg q "'" '($names | split(" ")) as $N | fromjson? | if .scvB? == 1 then "B" elif .scvL? != null then "L\(.scvL)"
-                elif .type? == "assistant" then (.message.content[]? | select(.type? == "tool_use") | . as $t | ($t.input | tostring) as $in
-                  | [ $N[] | select(. as $n | $in | test("(^|[/ \"=" + $q + "])" + ($n | gsub("[.]"; "[.]")) + "($|[^A-Za-z0-9._-])")) ] as $hit
-                  | select(($hit | length) > 0 and (($t.id? // "") | type == "string" and length > 0))
-                  | "C\u001f\($t.id)\u001f\($hit | join("+"))")
-                elif .type? == "user" then (.message.content? | if type == "array" then .[] else empty end | select(.type? == "tool_result")
-                  | select((.tool_use_id? // "") | type == "string" and length > 0)
-                  | "O\u001f\(.tool_use_id)\u001f\(.content | if type == "array" then (map(.text? // "") | join("")) elif type == "string" then . else "" end | utf8bytelength)")
-                else empty end' 2>/dev/null)"
+    out="$(_guide_events "$t" "$start" "$size")"
     len="$(printf '%s\n' "$out" | sed -n 's/^L\([0-9][0-9]*\)$/\1/p' | tail -n 1)"; [[ "$len" =~ ^[0-9]+$ ]] || len=0
     off=$size; [[ "$lastb" == "0a" ]] || off=$(( size - len ))
     (( off >= start )) || off=$start
-    st="$(scv_mp_guide_fold "$st" "$(printf '%s\n' "$out" | grep -v '^L[0-9]*$')" "$sizes")"
-    _put "$SCAN_FILE" "$(printf '%s\x1f%s\x1f%s\x1f2' "$t" "$off" "$st")"
+    st="$(scv_mp_guide_fold "$st" "$out")"
+    _put "$SCAN_FILE" "$(printf '%s\x1f%s\x1f%s\x1f%s' "$t" "$off" "$st" "$ver")"
   fi
   printf '%s' "$st"
 }
@@ -473,8 +512,8 @@ _guide_run() {
   fi
   HAVE=0; [[ -n "$ROW" || "$COMMON_ONLY" == "1" ]] && HAVE=1
   DEC="$(scv_mp_decision "$HAVE" "$RECORD" "$NONCE" "$RID")"
-  # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다: 마지막 압축 경계 뒤에 이 모델의 원문이 모델에게 갔으면 loaded
-  # (0.111.0+ — 표시 명령이 아니라 읽은 증거: 원문 파일을 든 호출의 결과 글이 파일 크기의 90% 이상).
+  # v0.65.0+ — 이 세션의 대화 기록이 있으면 그것으로 정한다: 이 모델의 원문이 모델에게 갔고 지금 문맥에 남아 있으면 loaded
+  # (0.111.0+ — 표시 명령이 아니라 읽은 증거. 0.129.0+ — 도구 결과에 든 원문의 줄이 원문 글의 90% 이상).
   # 재접속 · 이어받기 · 턴 수 · 규약 다시 읽기(지문이 바뀜)만으로는 다시 읽게 하지 않는다. 기록을 못 읽으면 위 판단 그대로.
   if [[ "$DEC" == "load" || "$DEC" == "loaded" ]]; then
     _tdec="$(scv_mp_guide_decide "$(_guide_set "$(_first_line "$TRANS_FILE")")" "$(_guide_need "$MPATH" "$CPATH")")"

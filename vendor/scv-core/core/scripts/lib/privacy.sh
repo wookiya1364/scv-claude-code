@@ -25,10 +25,10 @@ scv_privacy_email_ok() {
 
 scv_privacy_text_rule() {
   local l="${1:-}"
-  if printf '%s' "$l" | grep -qE '(^|[^A-Za-z])[A-Z][A-Za-z]*-Session:[[:space:]]|/code/session_[A-Za-z0-9]'; then echo session-line; return; fi
-  if printf '%s' "$l" | grep -qE 'session_01[A-Za-z0-9]{10,}'; then echo session-id; return; fi
-  if printf '%s' "$l" | grep -qE '/Users/[A-Za-z0-9._-]{2,}/|/home/[A-Za-z0-9._-]{2,}/|/private/tmp/claude-[0-9]+'; then echo local-path; return; fi
-  if printf '%s' "$l" | grep -qiE '[A-Za-z0-9._%+-]+@(gmail|googlemail|naver|daum|hanmail|kakao|nate|hotmail|outlook|live|yahoo|icloud|me|proton|protonmail)\.[a-z.]+'; then echo personal-email; return; fi
+  if grep -qE '(^|[^A-Za-z])[A-Z][A-Za-z]*-Session:[[:space:]]|/code/session_[A-Za-z0-9]' <<<"$l"; then echo session-line; return; fi
+  if grep -qE 'session_01[A-Za-z0-9]{10,}' <<<"$l"; then echo session-id; return; fi
+  if grep -qE '/Users/[A-Za-z0-9._-]{2,}/|/home/[A-Za-z0-9._-]{2,}/|/private/tmp/claude-[0-9]+' <<<"$l"; then echo local-path; return; fi
+  if grep -qiE '[A-Za-z0-9._%+-]+@(gmail|googlemail|naver|daum|hanmail|kakao|nate|hotmail|outlook|live|yahoo|icloud|me|proton|protonmail)\.[a-z.]+' <<<"$l"; then echo personal-email; return; fi
   echo ''
 }
 
@@ -37,7 +37,7 @@ scv_privacy_term_hit() {
   while IFS= read -r t; do
     n=$((n + 1))
     [[ -z "$t" || "$t" == \#* ]] && continue
-    if printf '%s' "$l" | grep -qiF -- "$t"; then
+    if grep -qiF -- "$t" <<<"$l"; then
       # 낱말 경계: 앞뒤가 영숫자가 아니어야 한다(짧은 낱말이 다른 낱말 속에서 걸리지 않게).
       if printf '%s' "$l" | LC_ALL=C awk -v t="$t" 'BEGIN{IGNORECASE=1} { s=tolower($0); w=tolower(t); i=index(s,w); while(i>0){ a=substr(s,i-1,1); b=substr(s,i+length(w),1); if((i==1||a!~/[a-z0-9]/)&&(b==""||b!~/[a-z0-9]/)){f=1;exit} s=substr(s,i+1); i=index(s,w) } } END{exit !f}'; then
         echo "$n"; return

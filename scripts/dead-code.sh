@@ -171,7 +171,7 @@ while IFS= read -r n; do
   oline="$(printf '%s\n' "$OLD_REFS" | awk -F'\t' -v n="$n" '$1 == n { print; exit }')"
   if [[ -n "$oline" ]]; then
     [[ "$(printf '%s' "$oline" | cut -f3)" =~ ^[1-9][0-9]*$ ]] && was=1
-    printf '%s\n' "$OLD_NAMES" | grep -qxF -- "$n" && was=1
+    grep -qxF -- "$n" <<<"$OLD_NAMES" && was=1
     before="$(printf '%s' "$oline" | cut -f2)"
   fi
   v="$(scv_dead_verdict "$was" "${before:-0}" 0)"

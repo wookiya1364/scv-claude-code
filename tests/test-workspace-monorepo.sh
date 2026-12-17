@@ -110,18 +110,18 @@ HID2="$(printf '%s\n' "$HOUT2" | sed -n 's/^HANDOFF_ID: //p')"
 #     both list and mark must operate on the same scv (regression: cmd_mark once
 #     used $(pwd) and diverged from cmd_list for this exact invocation).
 MLIST="$( cd "$REPO/fe" && bash "$HANDOFF" .. list 2>/dev/null )"
-printf '%s' "$MLIST" | grep -q "^$HID|" && ok "module-arg '.. list' finds the umbrella handoff" || { fail "'.. list' missing $HID"; echo "[$MLIST]"; }
+grep -q "^$HID|" <<<"$MLIST" && ok "module-arg '.. list' finds the umbrella handoff" || { fail "'.. list' missing $HID"; echo "[$MLIST]"; }
 MOUT="$( cd "$REPO/fe" && bash "$HANDOFF" .. mark "$HID" done 2>&1 )"; MRC=$?
 [[ $MRC -eq 0 ]] && ok "module-arg '.. mark' succeeds (ROOT target)" || { fail "'.. mark' rc=$MRC"; echo "[$MOUT]"; }
 grep -q "^status: done" "$REPO/scv/handoffs/raw/HANDOFF-$HID.md" && ok "umbrella handoff marked done" || fail "handoff status not updated"
 
 # 6. macro coordination view: status from the umbrella surfaces the handoffs
 SOUT="$( cd "$REPO" && bash "$STATUS" 2>/dev/null )"
-printf '%s' "$SOUT" | grep -qi "workspace" && ok "umbrella status shows workspace section" || fail "no workspace section in ROOT status"
+grep -qi "workspace" <<<"$SOUT" && ok "umbrella status shows workspace section" || fail "no workspace section in ROOT status"
 
 # 7. byte-identical guard: SINGLE module handoff is a no-op, no [7] section
 SGL="$( cd "$REPO/solo" && bash "$HANDOFF" write --to be --slug x --title y 2>&1 )"; SGLRC=$?
-[[ $SGLRC -eq 0 ]] && printf '%s' "$SGL" | grep -qi "single-repo" \
+[[ $SGLRC -eq 0 ]] && grep -qi "single-repo" <<<"$SGL" \
   && ok "SINGLE module: handoff write is a no-op" || { fail "SINGLE handoff not a no-op (rc=$SGLRC)"; echo "[$SGL]"; }
 
 echo ""

@@ -117,9 +117,10 @@ rf_list_tests() {
     esac
   done | LC_ALL=C sort -u | while IFS= read -r f; do
     # 묶음(조각을 차례로 부르는 파일)은 건너뛴다 — 조각이 따로 돈다(2026-11-04 큰 시험 나누기).
-    head -n 30 "$f" | grep -Eq '^# scv-test: aggregate([[:space:]]|$)' && continue
+    top="$(head -n 30 "$f")"
+    grep -Eq '^# scv-test: aggregate([[:space:]]|$)' <<<"$top" && continue
     mark=""
-    head -n 30 "$f" | grep -Eq '^# scv-test: serial([[:space:]]|$)' && mark="serial"
+    grep -Eq '^# scv-test: serial([[:space:]]|$)' <<<"$top" && mark="serial"
     printf '%s\t%s\n' "$f" "$mark"
   done
 }

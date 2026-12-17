@@ -76,16 +76,16 @@ check_file() {
   kind=$(yaml_get "$file" "kind")
 
   # Use space-padded exact match so values with "/" (e.g. N/A) work correctly
-  if [[ -n "$status" ]] && ! printf ' %s ' "$valid_status" | grep -qF " $status "; then
+  if [[ -n "$status" ]] && ! grep -qF " $status " <<<" $valid_status "; then
     echo "✖ $rel: invalid status '$status' (expected: $valid_status)"
     VIOLATIONS=$((VIOLATIONS + 1))
   fi
-  if [[ -n "$policy" ]] && ! echo "$VALID_POLICY" | grep -qw "$policy"; then
+  if [[ -n "$policy" ]] && ! grep -qw "$policy" <<<"$VALID_POLICY"; then
     echo "✖ $rel: invalid merge_policy '$policy' (expected: $VALID_POLICY)"
     VIOLATIONS=$((VIOLATIONS + 1))
   fi
   # kind is optional; only validate when present (PLAN.md frontmatter only)
-  if [[ -n "$kind" ]] && ! echo "$VALID_KIND" | grep -qw "$kind"; then
+  if [[ -n "$kind" ]] && ! grep -qw "$kind" <<<"$VALID_KIND"; then
     echo "✖ $rel: invalid kind '$kind' (expected: $VALID_KIND)"
     VIOLATIONS=$((VIOLATIONS + 1))
   fi

@@ -127,7 +127,7 @@ missing_actions() {  # <text> <prefix> <ids> → 본문에 그 표기로 없는 
   local text="$1" id
   while IFS= read -r id; do
     [[ -z "$id" ]] && continue
-    printf '%s\n' "$text" | grep -qE -- "$(printf '%s' "$2$id" | sed 's/[$]/[$]/g')([^a-z-]|\$)" || printf '%s\n' "$id"
+    grep -qE -- "$(printf '%s' "$2$id" | sed 's/[$]/[$]/g')([^a-z-]|\$)" <<<"$text" || printf '%s\n' "$id"
   done <<< "$3"
 }
 missing_diagrams() {  # <text> <needs> → 모자란 그림 설명
@@ -135,7 +135,7 @@ missing_diagrams() {  # <text> <needs> → 모자란 그림 설명
   while read -r kind arg; do
     case "$kind" in
       mermaid) n="$(printf '%s\n' "$text" | mermaid_count)"; (( n >= arg )) || printf 'mermaid blocks: %s < %s\n' "$n" "$arg" ;;
-      seq) printf '%s\n' "$text" | seq_blocks | grep -qF -- "$arg" || printf 'sequenceDiagram with %s\n' "$arg" ;;
+      seq) grep -qF -- "$arg" <<<"$(seq_blocks <<<"$text")" || printf 'sequenceDiagram with %s\n' "$arg" ;;
       gif) case "$text" in *"$arg"*) : ;; *) printf 'gif %s\n' "$arg" ;; esac ;;
     esac
   done <<< "$2"
@@ -258,7 +258,7 @@ for set in $(profile_sets "$PROFILE"); do
     v="$(printf '%s\n' "$text" | versions_of | tr '\n' ' ')"
     [[ -n "${v// /}" && "$PROFILE" != mods ]] && err "$rel: version numbers present (badge and VERSION carry them): ${v% }"
     fx="$(foreign_syntax "$PROFILE")"
-    if [[ -n "$fx" ]] && printf '%s\n' "$text" | grep -qE -- "$fx"; then
+    if [[ -n "$fx" ]] && grep -qE -- "$fx" <<<"$text"; then
       err "$rel: another host's syntax present: $(printf '%s\n' "$text" | grep -oE -- "$fx" | sort -u | tr '\n' ' ')"
     fi
     # (3) 언어판 일치 — 첫 판(영어)을 기준으로

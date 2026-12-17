@@ -130,7 +130,7 @@ rc="$(run_prh "$P")"
 P="$(make_proj t2e)"; origin_head "$P" trunk
 printf '{"SCV_PR_BASE": "develop"}\n' > "$P/scv/scv_settings.json"
 rc="$(run_prh "$P" --dry-run)"
-[[ "$rc" == 0 ]] && grep -A1 '^=== PR base branch ===' "$WORK/out" | grep -qx develop && [[ ! -s "$WORK/gh.log" ]] && c=$((c + 1)) \
+[[ "$rc" == 0 ]] && grep -qx develop <<<"$(grep -A1 '^=== PR base branch ===' "$WORK/out")" && [[ ! -s "$WORK/gh.log" ]] && c=$((c + 1)) \
   || echo "      (5) dry-run shows the setting: rc=$rc $(grep -A1 'PR base branch' "$WORK/out")"
 if [[ $c -eq 5 ]]; then ok "OK [T2] 5/5 base branch"; else fail "[T2] $c/5"; fi
 
@@ -189,14 +189,14 @@ rc="$(run_prh_rerun "$P")"
 # (2) 기록만 바뀐 깨끗한 트리 — 재실행이 저장소에 파일을 만들어도 PR 은 열린다(그 파일은 커밋에 들어가지 않는다)
 P="$(make_proj t5b)"; origin_head "$P" trunk; rerun_tests "$P"
 rc="$(run_prh_rerun "$P")"
-[[ "$rc" == 0 ]] && grep -q 'PR created:' "$WORK/out" && ! (cd "$P" && git show --name-only --format= HEAD | grep -qx build.out) && c=$((c + 1)) \
+[[ "$rc" == 0 ]] && grep -q 'PR created:' "$WORK/out" && ! grep -qx build.out <<<"$(cd "$P" && git show --name-only --format= HEAD)" && c=$((c + 1)) \
   || echo "      (2) re-run output must not stop a clean run: rc=$rc $(tail -3 "$WORK/err")"
 # (3) 한글 · 공백 이름의 SCV 기록 — 8진수로 감싼 경로를 "밖"으로 보던 결함. 추적 중인 폴더 안에 두어야 git 이 파일 경로를
 #     그대로 보인다(새 폴더 전체가 추적 밖이면 폴더 이름만 나와 이 결함을 못 본다).
 P="$(make_proj t5c)"; origin_head "$P" trunk
 printf 'm\n' > "$P/scv/journal/첫 메모.md"
 rc="$(run_prh "$P")"
-[[ "$rc" == 0 ]] && (cd "$P" && git -c core.quotepath=off show --name-only --format= HEAD | grep -qF '첫 메모.md') && c=$((c + 1)) \
+[[ "$rc" == 0 ]] && grep -qF '첫 메모.md' <<<"$(cd "$P" && git -c core.quotepath=off show --name-only --format= HEAD)" && c=$((c + 1)) \
   || echo "      (3) non-ASCII SCV record must pass and be committed: rc=$rc $(head -3 "$WORK/err")"
 # (4) 코드를 SCV 폴더로 옮긴 이름 바뀜(스테이징됨) — 지워지는 쪽이 밖이라 멈춘다(그대로 두면 커밋에 코드 삭제가 섞였다)
 P="$(make_proj t5d)"; origin_head "$P" trunk

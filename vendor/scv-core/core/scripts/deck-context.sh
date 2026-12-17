@@ -70,7 +70,7 @@ _docs=()
 for _base in "${_bases[@]}"; do
   [[ -d "$_base" ]] || continue
   while IFS= read -r _f; do
-    if basename "$_f" | grep -qiE 'arch|screen|structure|system|화면|기획|[-_]ia'; then
+    if grep -qiE 'arch|screen|structure|system|화면|기획|[-_]ia' <<<"$(basename "$_f")"; then
       _doc_is_real "$_f" && _docs+=("$_f")
     fi
   done < <(find "$_base" -maxdepth 2 -type f -iname '*.md' 2>/dev/null | LC_ALL=C sort)

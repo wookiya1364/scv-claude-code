@@ -98,11 +98,11 @@ grep -q '> "\$S/changed"' "$CORE/scripts/turn-check.sh" && ok "OK [S18] the turn
 HOOK="$CORE/template/hooks/on-stop.sh"
 # 값싼 앞 검사: 사전 함수가 사는 파일을 고치지 않은 턴은 재는 명령을 띄우지도 않는다
 if [[ -d "$CORE/../scv/core/catalog/pure" ]]; then
-  pre() { awk '{ print "- 위치: " $0 " · "; if (sub(/^core\//, "")) print "- 위치: " $0 " · " }' "$1" | grep -q -F -f - "$CORE"/../scv/core/catalog/pure/*.md; }
+  pre() { grep -q -F -f <(awk '{ print "- 위치: " $0 " · "; if (sub(/^core\//, "")) print "- 위치: " $0 " · " }' "$1") "$CORE"/../scv/core/catalog/pure/*.md; }
   printf 'README.md\ncore/tests/test-x.sh\n' > "$TMP/ch1"; printf 'README.md\ncore/scripts/lib/turn-check.sh\n' > "$TMP/ch2"
   pre "$TMP/ch1"; r1=$?; pre "$TMP/ch2"; r2=$?
   eq "S18 the cheap check: no pure-function file → not started, one → started" "1 0" "$r1 $r2"
-  grep -q 'grep -q -F -f - "\$_scv_pb_cat"' "$HOOK" && ok "OK [S18] and the stop hook uses that check before starting the command" || fail "[S18] the hook starts the command without the cheap check"
+  grep -A1 -F 'grep -q -F -f <(awk' "$HOOK" | grep -cF '"$_scv_pb_cat"/*.md' >/dev/null && ok "OK [S18] and the stop hook uses that check before starting the command" || fail "[S18] the hook starts the command without the cheap check"
 fi
 grep -q '"\[재는 검사\]"\* \]\] || bash "\$SCRIPT_DIR/pure-bench.sh" accept' "$CORE/scripts/turn-check.sh" && ok "OK [S18] only that question starts the acceptance step (other answers cost nothing)" || fail "[S18] every choice answer starts the command"
 grep -q 'pure-bench.sh" accept --question' "$CORE/scripts/turn-check.sh" && ok "OK [S18] a choice answer reaches the acceptance record" || fail "[S18] no accept call"
