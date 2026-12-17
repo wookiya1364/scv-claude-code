@@ -94,7 +94,7 @@ grep -q '/reload-plugins' <<<"$O" && ok "다시 불러오기 안내" || fail "�
 echo "── [T4] 이미 설치됨 → 업데이트로 ──"
 case_dir; touch "$W/fc/mkt"; echo "scv-dashboard 0.1.0" > "$W/fc/inst"
 O="$(run install scv-dashboard)"
-calls | grep -q '^install ' && fail "다시 설치함" || ok "설치 호출 0번"
+grep -q '^install ' <<<"$(calls)" && fail "다시 설치함" || ok "설치 호출 0번"
 [[ "$(calls | grep -c '^update scv-dashboard@scv-mods$')" -eq 1 ]] && ok "업데이트 1번" || fail "호출: $(calls | tr '\n' '|')"
 
 echo "── [T5] 업데이트 — 전후 버전 ──"
@@ -123,7 +123,7 @@ O="$(run install scv-dashboard)"; rc=$?
 [[ $rc -ne 0 ]] && ok "종료 코드 $rc" || fail "실패인데 0"
 grep -q 'installed' <<<"$O" && fail "설치됐다고 함: $O" || ok "설치됐다고 하지 않음"
 grep -q 'gh auth login' <<<"$O" && grep -q 'gh auth setup-git' <<<"$O" && ok "인증 할 일 안내" || fail "안내 없음: $O"
-calls | grep -q '^install ' && fail "실패 뒤에도 설치를 부름" || ok "실패 뒤 설치 안 부름"
+grep -q '^install ' <<<"$(calls)" && fail "실패 뒤에도 설치를 부름" || ok "실패 뒤 설치 안 부름"
 
 echo "── [T7b] 이름이 바뀐 모드 — 모드 단계의 not found 는 인증 안내가 아니다 ──"
 case_dir; touch "$W/fc/mkt"; echo "scv-hello 0.1.0" > "$W/fc/inst"; echo "update scv-hello" > "$W/fc/failon"
@@ -146,12 +146,12 @@ renamed_case() {
 }
 renamed_case
 O="$(run candidates)"
-calls | grep -q '^marketplace update scv-mods$' && ok "설치 보기 전에 마켓을 새로 받음" || fail "호출: $(calls | tr '\n' '|')"
+grep -q '^marketplace update scv-mods$' <<<"$(calls)" && ok "설치 보기 전에 마켓을 새로 받음" || fail "호출: $(calls | tr '\n' '|')"
 grep -q '^MOD: scv-dashboard available$' <<<"$O" && ok "새 이름이 설치 보기에 나옴" || fail "보기: $O"
 renamed_case
 O="$(run)"; rc=$?
 [[ $rc -eq 0 ]] && ok "새로고침이 끝까지 감(종료 0)" || fail "종료 코드 $rc: $O"
-calls | grep -q '^update scv-hello' && fail "마켓에 없는 모드를 업데이트함" || ok "없는 모드는 업데이트 안 함"
+grep -q '^update scv-hello' <<<"$(calls)" && fail "마켓에 없는 모드를 업데이트함" || ok "없는 모드는 업데이트 안 함"
 grep -q '^RESULT: scv-hello renamed scv-dashboard$' <<<"$O" && ok "이름 바뀜 결과" || fail "결과: $O"
 grep -q 'mods-install' <<<"$O" && ok "새 이름 설치 안내" || fail "안내 없음: $O"
 grep -q 'gh auth' <<<"$O" && fail "인증 안내가 나옴" || ok "인증 안내 없음"

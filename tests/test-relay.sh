@@ -165,7 +165,7 @@ for p in "$ROOT"/protocols/*.md; do
   case " update set-models mods mods-install mods-remove " in *" $a "*) continue ;; esac
   N=$((N + 1))
   [[ "$(grep -c '^!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh" skill '"$a"'`$' "$s")" -eq 1 ]] || BAD="$BAD $a(줄)"
-  sed -n '2,/^---$/p' "$s" | grep -qF "'Bash(sh \"\${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\":*)'" || BAD="$BAD $a(허용)"
+  grep -qF "'Bash(sh \"\${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\":*)'" <<<"$(sed -n '2,/^---$/p' "$s")" || BAD="$BAD $a(허용)"
 done
 [[ -z "$BAD" && $N -ge 15 ]] && ok "본체의 명령 글 ${N}개에 넘김 줄과 그 허용 줄이 하나씩 있다" || fail "명령 글:$BAD"
 [[ -z "$(env -u CLAUDE_CODE_SESSION_ID SCV_RELAY_CONFIG_DIR="$W/none" sh "$R" skill work)" ]] && ok "이 저장소에서 바로 돌리면 아무것도 내지 않는다" || fail "저장소에서 글이 나옴"

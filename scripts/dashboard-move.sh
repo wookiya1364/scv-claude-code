@@ -91,8 +91,8 @@ dash_install_plan() {
 # dash_result <명령 줄들> <실패한 명령|빈 값> → "DASHBOARD: …" 한 줄
 dash_result() {
   if [[ -n "$2" ]]; then echo "DASHBOARD: failed ${2%% *}"
-  elif printf '%s\n' "$1" | grep -q '^uninstall '; then echo "DASHBOARD: moved"
-  elif printf '%s\n' "$1" | grep -q '^update '; then echo "DASHBOARD: updated"
+  elif grep -q '^uninstall ' <<<"$1"; then echo "DASHBOARD: moved"
+  elif grep -q '^update ' <<<"$1"; then echo "DASHBOARD: updated"
   else echo "DASHBOARD: unchanged"; fi
 }
 
@@ -216,15 +216,15 @@ dash_main() {
              steps="$(dash_move_plan "$mkt" "$DASH_OLD_MKT" "$copies")" ;;
   esac
   # move: 옛 판이 있을 때만 돈다 — 새 판만 있는 사람에게는 아무 명령도 돌지 않는다.
-  if [[ "$op" == move ]] && ! printf '%s\n' "$steps" | grep -q '^uninstall '; then echo "DASHBOARD: unchanged"; return 0; fi
+  if [[ "$op" == move ]] && ! grep -q '^uninstall ' <<<"$steps"; then echo "DASHBOARD: unchanged"; return 0; fi
   if [[ "$op" == plan ]]; then printf '%s\n' "$steps" | awk 'NF { print "DASHBOARD_PLAN: " $0 }'; return 0; fi
   [[ -n "$steps" ]] || { echo "DASHBOARD: unchanged"; return 0; }
   # 새 판을 깔거나 올리기 전에 scv 목록을 새로 받는다 — 받아 둔 옛 목록이면 옛 태그를 깐다.
-  if printf '%s\n' "$steps" | grep -qE '^(install|update) '; then
+  if grep -qE '^(install|update) ' <<<"$steps"; then
     "$DASH_CLAUDE_BIN" plugin marketplace update "$mkt" >/dev/null 2>&1 || true
   fi
   # 옛 판을 지우는 길이면, 지우기 전에 옛 판이 모아 둔 값을 새 판의 자리로 옮겨 둔다.
-  [[ "$op" != remove ]] && printf '%s\n' "$steps" | grep -q "^uninstall $DASH_MOD@$DASH_OLD_MKT" && dash_store_copy "$DASH_OLD_MKT" "$mkt"
+  [[ "$op" != remove ]] && grep -q "^uninstall $DASH_MOD@$DASH_OLD_MKT" <<<"$steps" && dash_store_copy "$DASH_OLD_MKT" "$mkt"
   out="$(dash_run "$steps")" || failed="$(printf '%s\n' "$out" | sed -n 's/^FAILED //p' | tail -1)"
   printf '%s\n' "$out" | grep -v '^FAILED ' | grep -v '^$'
   dash_result "$steps" "$failed"

@@ -113,7 +113,7 @@ grep -q 'unavailable' <<<"$O" && fail "확인 불가가 나옴: $O" || ok "확�
 plugin_root 0.94.0
 O="$(run)"
 grep -q '^UP_TO_DATE: yes$' <<<"$O" && ok "같으면 최신" || fail "UP_TO_DATE: $O"
-grep -vE '^[[:space:]]*#' "$U" | grep -qE '(^|[^[:alnum:]_/.-])gh[[:space:]]+(release|api|auth)' && fail "엔진이 gh 를 부름" || ok "엔진에 gh 호출 0곳"
+grep -qE '(^|[^[:alnum:]_/.-])gh[[:space:]]+(release|api|auth)' <<<"$(grep -vE '^[[:space:]]*#' "$U")" && fail "엔진이 gh 를 부름" || ok "엔진에 gh 호출 0곳"
 
 echo "── [T2] 최신 버전 고르기 — 숫자로 견주고 정식 태그만 ──"
 case_dir
@@ -194,7 +194,7 @@ echo "── [T8] 최신 버전을 못 읽어도 올리기는 되고, 진단은 
 plugin_root 0.85.2; case_dir; echo "scv@scv-claude-code 0.85.2 user" > "$W/fc/inst"; echo 0.94.0 > "$W/fc/next.scv"
 O="$(run)"; rc=$?
 grep -q '^LATEST_VERSION: (unavailable — ' <<<"$O" && grep -q '^UP_TO_DATE: unknown$' <<<"$O" && ok "진단: 확인 불가 + 이유" || fail "진단: $O"
-grep '^LATEST_VERSION:' <<<"$O" | grep -qw 'gh' && fail "이유에 gh 가 나옴: $O" || ok "이유에 gh 없음"
+grep -qw 'gh' <<<"$(grep '^LATEST_VERSION:' <<<"$O")" && fail "이유에 gh 가 나옴: $O" || ok "이유에 gh 없음"
 [[ $rc -eq 0 ]] && ok "진단 종료 코드 0" || fail "종료 코드 $rc"
 O="$(run apply)"
 [[ "$(calls | tr '\n' '|')" == "marketplace update scv-claude-code|update scv@scv-claude-code -s user|" ]] && ok "못 읽어도 명령 두 줄 실행" || fail "호출: $(calls | tr '\n' '|')"
@@ -269,7 +269,7 @@ echo "marketplace add" > "$W/fc/failon"; echo "Error: could not clone" > "$W/fc/
 O="$(run apply)"; rc=$?
 grep -q "^RESULT: scv failed marketplace add $URL\$" <<<"$O" && ok "실패한 단계 이름" || fail "결과: $O"
 grep -q 'could not clone' <<<"$O" && ok "오류 문구 그대로" || fail "오류 문구 없음: $O"
-grep '^NEXT: ' <<<"$O" | grep -q "claude plugin marketplace add $URL" && grep '^NEXT: ' <<<"$O" | grep -q 'claude plugin install scv@scv-claude-code -s user' \
+grep -q "claude plugin marketplace add $URL" <<<"$(grep '^NEXT: ' <<<"$O")" && grep -q 'claude plugin install scv@scv-claude-code -s user' <<<"$(grep '^NEXT: ' <<<"$O")" \
   && ok "남은 명령 두 줄을 차례로 안내" || fail "안내: $O"
 grep -qE '^RESULT: scv (updated|up-to-date)' <<<"$O" && fail "성공 줄이 나옴: $O" || ok "성공 줄 0번"
 [[ "$(ncalls '^install ')" -eq 0 ]] && ok "뒤 단계(설치) 0번" || fail "호출: $(calls | tr '\n' '|')"
@@ -289,7 +289,7 @@ echo "scv@scv-claude-code 0.90.0 user" > "$W/fc/inst"; echo 0.94.0 > "$W/fc/next
 O="$(run apply)"; rc=$?
 [[ -z "$(calls)" ]] && ok "바꾸는 명령 0줄" || fail "호출: $(calls | tr '\n' '|')"
 grep -q '^RESULT: scv skipped pinned my-branch$' <<<"$O" && ok "고정한 가지라 건너뜀" || fail "결과: $O"
-grep '^NEXT: ' <<<"$O" | grep -q 'claude plugin marketplace remove scv-claude-code' && ok "정식 판으로 돌아가는 명령 안내" || fail "안내: $O"
+grep -q 'claude plugin marketplace remove scv-claude-code' <<<"$(grep '^NEXT: ' <<<"$O")" && ok "정식 판으로 돌아가는 명령 안내" || fail "안내: $O"
 grep -q '/scv:channel' <<<"$O" && fail "없어진 명령을 안내함: $O" || ok "/scv:channel 안내 0번"
 [[ $rc -eq 0 ]] && ok "종료 코드 0" || fail "종료 코드 $rc"
 
@@ -312,8 +312,8 @@ grep -qiE 'only (asks|asked)|check only|only whether' "$S" && ok "설명서: 확
 grep -qi 'new session' "$S" && ok "설명서: 새 세션 안내" || fail "설명서에 새 세션 안내 없음"
 grep -qi 'mods' "$S" && ok "설명서: 모드도 함께 오름" || fail "설명서에 모드 문구 없음"
 grep -q 'FOLLOWS:' "$S" && grep -qi 'official release' "$S" && ok "설명서: 채널 설치본은 정식 판으로 돌아옴" || fail "설명서에 정식 판으로 돌아온다는 문구 없음"
-sed -n '1,8p' "$S" | grep -q '^description: ' && sed -n '1,8p' "$S" | grep '^description: ' | grep -qiE 'updates? ' && ok "설명 줄이 '올린다'는 뜻" || fail "설명 줄: $(sed -n '1,8p' "$S" | grep '^description: ')"
-sed -n '1,8p' "$S" | grep '^description: ' | grep -qiE 'guide the user' && fail "설명 줄에 '안내'가 남음" || ok "설명 줄에 '안내' 없음"
+grep -q '^description: ' <<<"$(sed -n '1,8p' "$S")" && grep -qiE 'updates? ' <<<"$(sed -n '1,8p' "$S" | grep '^description: ')" && ok "설명 줄이 '올린다'는 뜻" || fail "설명 줄: $(sed -n '1,8p' "$S" | grep '^description: ')"
+grep -qiE 'guide the user' <<<"$(sed -n '1,8p' "$S" | grep '^description: ')" && fail "설명 줄에 '안내'가 남음" || ok "설명 줄에 '안내' 없음"
 for r in README.md README.ko.md README.ja.md; do
   grep -q '^/plugin marketplace update' "$ROOT/$r" && fail "$r: 슬래시 명령 안내가 남음" || ok "$r: 슬래시 명령 안내 0곳"
   grep -q '/scv:update' "$ROOT/$r" && ok "$r: /scv:update 안내" || fail "$r: /scv:update 안내 없음"

@@ -371,7 +371,7 @@ update_main() {
   [[ -n "$relay" ]] && printf '%s\n' "$relay"
   # 넘김이 세션마다 적어 둔 옛 표시를 치운다(있을 때만, 실패해도 결과는 그대로).
   [[ -f "$UPDATE_ROOT/scripts/relay.sh" ]] && { sh "$UPDATE_ROOT/scripts/relay.sh" prune >/dev/null 2>&1 || true; }
-  printf '%s\n' "$out" | grep -qE '^RESULT: [^ ]+ (failed|not-installed)' && rc=1
+  grep -qE '^RESULT: [^ ]+ (failed|not-installed)' <<<"$out" && rc=1
 
   # 본체가 어떻게 끝났든 모드는 올린다 — 두 결과는 따로 보고하고, 한쪽이라도 실패면 종료 코드는 실패.
   run_mods_update || rc=1

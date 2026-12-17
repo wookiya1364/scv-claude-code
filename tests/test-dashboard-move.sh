@@ -85,7 +85,7 @@ echo "── [T2c] 새 판 설치가 실패하면 옛 판을 지우지 않는다
 case_dir; echo "scv-dashboard@scv-mods 0.34.0 user" > "$W/fc/inst"; echo "install " > "$W/fc/failon"
 O="$(run apply)"; rc=$?
 [[ $rc -ne 0 ]] && ok "실패로 끝난다 (exit $rc)" || fail "exit 0"
-calls | grep -q '^uninstall ' && fail "옛 판을 지움" || ok "삭제 명령이 돌지 않았다"
+grep -q '^uninstall ' <<<"$(calls)" && fail "옛 판을 지움" || ok "삭제 명령이 돌지 않았다"
 [[ "$(ids)" == "scv-dashboard@scv-mods " ]] && ok "옛 판이 남아 대시보드 0개가 되지 않는다" || fail "남은 판: $(ids)"
 grep -q '^DASHBOARD: failed install$' <<<"$O" && ok "결과 줄: failed install" || fail "결과: $O"
 

@@ -154,8 +154,8 @@ grep -qxF '<!-- SCV:HOST-POINTER target=SCV.md -->' \
   fail "migration created the absent Claude pointer"
 [[ "$sync_output" == *"LEGACY_STATE_BACKUP:"* ]] ||
   fail "explicit sync did not report the legacy backup"
-find "$PROJECT/.scv-backup" \
-  -path '*/shared-core-migration-*/CODEX.md' -type f | grep -q . ||
+grep -q . <<<"$(find "$PROJECT/.scv-backup" \
+  -path '*/shared-core-migration-*/CODEX.md' -type f)" ||
   fail "legacy CODEX.md backup is absent"
 [[ ! -e "$PROJECT/scv/DOMAIN.md" && ! -e "$PROJECT/scv/INTAKE.md" ]] ||
   fail "explicit migration resurrected a retired standard doc"
@@ -178,8 +178,8 @@ grep -qxF '<!-- SCV:HOST-POINTER target=SCV.md -->' \
   fail "existing Claude legacy index was not pointerized"
 [[ ! -e "$CLAUDE_LEGACY_PROJECT/scv/CODEX.md" ]] ||
   fail "Claude legacy migration created an absent Codex pointer"
-find "$CLAUDE_LEGACY_PROJECT/.scv-backup" \
-  -path '*/shared-core-migration-*/CLAUDE.md' -type f | grep -q . ||
+grep -q . <<<"$(find "$CLAUDE_LEGACY_PROJECT/.scv-backup" \
+  -path '*/shared-core-migration-*/CLAUDE.md' -type f)" ||
   fail "legacy CLAUDE.md backup is absent"
 
 # The pointer produced through the Claude wrapper must be understood by a
