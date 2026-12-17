@@ -183,14 +183,14 @@ eq "T4 넘겨받은 세션의 줄이 이어진다" "s3 s2" "$(scv_lead_sessions 
 has "T4 넘겨받은 뒤 — 도는 에이전트 B" "worker${T}B${T}Q" "$(scv_lead_ledger_state "$(scv_lead_ledger_rows "$L3" "$(scv_lead_sessions "$L3" s3 2>/dev/null)" "" 2>/dev/null)" 2>/dev/null)"
 
 # ---------- T5. 새 말의 세 갈래가 매 턴 글에 실린다 ----------
-TX="$(scv_lead_turn_text "$S1" "/x/lead.sh" 2>/dev/null)"
+TX="$(scv_lead_turn_text "$S1" "/x/lead.sh" "" 0 "" "$(scv_lead_rules_text Agent)" 2>/dev/null)"
 c=0
 grep -qF "A" <<<"$TX" && grep -qF "계획 P" <<<"$TX" && grep -qF "4-6단계" <<<"$TX" && c=$((c + 1)) || echo "      (1) 에이전트 이름 · 계획 · 단계"
 grep -qF "전달" <<<"$TX" && c=$((c + 1)) || echo "      (2) 바꾸는 말은 전달"
-grep -qF "새 에이전트를 뒤에서 띄워 맡기고" <<<"$TX" && c=$((c + 1)) || echo "      (3) 다른 일은 새 에이전트에게 맡김"
+grep -qF "새 에이전트를 뒤에서 띄운다" <<<"$TX" && c=$((c + 1)) || echo "      (3) 다른 일은 새 에이전트에게 맡김"
 grep -qF "바로 답" <<<"$TX" && c=$((c + 1)) || echo "      (4) 질문은 바로 답"
 eq "T5 에이전트 · 계획 · 단계와 세 갈래" 4 "$c"
-eq "T5 세 갈래는 3줄" 3 "$(grep -c '^- ' <<<"$TX")"
+eq "T5 겹치는 말 · 일 · 질문 · 화면 조작의 네 줄" 4 "$(grep -c '^- ' <<<"$TX")"
 eq "T5 에이전트가 없으면 0바이트" 0 "$(scv_lead_turn_text "$S5" "/x/lead.sh" 2>/dev/null | wc -c | tr -d ' ')"
 eq "T5 빈 상태도 0바이트" 0 "$(scv_lead_turn_text "" "/x/lead.sh" 2>/dev/null | wc -c | tr -d ' ')"
 R="$(new_repo t5)"
@@ -199,7 +199,7 @@ O="$(hook "$R" s1 "색을 파랑으로 바꿔")"
 has "T5 매 턴 훅에 실린다" "[SCV 지휘]" "$O"
 has "T5 매 턴 훅 — 도는 에이전트의 단계" "4-6단계" "$O"
 O="$(hook "$R" other-session "안녕")"
-hasnt "T5 다른 세션의 턴에는 실리지 않는다" "[SCV 지휘]" "$O"
+hasnt "T5 다른 세션의 턴에는 이 세션의 에이전트가 실리지 않는다" "도는 에이전트:" "$O"
 
 # ---------- T6. 증거 없는 끝 보고는 돌려보낸다 ----------
 eq "T6 그림 있음(묶음 시작 뒤) → ok" "ok" "$(scv_lead_report_check 100 "evidence/a.png${T}1${T}png${T}150" 2>/dev/null)"
@@ -350,7 +350,8 @@ has "T12 비운 뒤 새 세션 번호 — 앞 세션의 에이전트를 넘겨�
 eq "T12 넘겨받은 줄이 장부에 한 줄" 1 "$(ledger "$R" | grep -c "^adopt${T}")"
 R2="$(new_repo t12empty)"
 O="$(start "$R2" '{"source":"compact","session_id":"s1"}')"
-eq "T12 장부가 비었으면 0줄" 0 "$(grep -c "SCV 지휘" <<<"$O")"
+has "T12 장부가 비어도 맡기는 규칙은 실린다" "도구를 쓰는 일은 모두 에이전트가" "$O"
+hasnt "T12 장부가 비었으면 상태는 0줄" "비우기 전의 지휘 상태다" "$O"
 has "T12 순수함수 — 다시 싣는 글" "도는 에이전트" "$(scv_lead_recap "$S1" "" 2>/dev/null)"
 eq "T12 순수함수 — 빈 상태는 빈 글" "" "$(scv_lead_recap "" "" 2>/dev/null)"
 
@@ -387,7 +388,7 @@ rm -rf "$Rb"; Rb="$(new_repo same)"; printf '%s\n' "$ROWL" > "$Rb/scv/journal/.l
 [[ -n "$BASE_OFF" && "$OFF" == "$BASE_OFF" ]] && ok "T14 끄면 매 턴 글이 글자까지 같다" || bad "T14 끈 경우의 매 턴 글이 다르다"
 [[ -n "$BASE_NOKEY" && "$NOKEY" == "$BASE_NOKEY" ]] && ok "T14 호스트 열쇠가 없으면 매 턴 글이 글자까지 같다" || bad "T14 열쇠 없는 경우의 매 턴 글이 다르다"
 [[ "$ON" != "$BASE" ]] && grep -qF "[SCV 지휘]" <<<"$ON" && ok "T14 켜져 있고 에이전트가 돌면 매 턴 글에 실린다" || bad "T14 켠 경우에 지휘 글이 없다"
-hasnt "T14 에이전트가 없으면 켜져 있어도 실리지 않는다" "[SCV 지휘]" "$BASE"
+has "T14 에이전트가 없어도 켜져 있으면 맡기는 규칙이 실린다" "[SCV 지휘]" "$BASE"
 Rb="$(new_repo t14start)"; setting "$Rb" SCV_LEAD off; printf '%s\n' "$ROWL" > "$Rb/scv/journal/.lead-ledger"
 eq "T14 끄면 다시 싣는 글도 없다" 0 "$(start "$Rb" '{"source":"compact","session_id":"s1"}' | grep -c "SCV 지휘")"
 eq "T14 끄면 셸 판정도 의견이 없다" "" "$(lead "$Rb" gate-cmd --session s1 --agent A --command 'git push')"
@@ -582,16 +583,16 @@ eq "T24 허가 경로 — 프로젝트 전체는 허가가 되지 않는다" "" 
 eq "T24 허가 경로 — 프로젝트 밖은 허가가 되지 않는다" "" "$(scv_lead_grant_path /etc/hosts /r 2>/dev/null)"
 
 # ---------- T25. 매 턴 글과 에이전트의 글에 새 규칙이 실린다 ----------
-TX="$(scv_lead_turn_text "$S1" "/x/lead.sh" s1 2>/dev/null)"
+TX="$(scv_lead_turn_text "$S1" "/x/lead.sh" s1 0 "" "$(scv_lead_rules_text Agent)" 2>/dev/null)"
 c=0
 grep -qF '"/x/lead.sh" route ' <<<"$TX" && c=$((c + 1)) || echo "      (1) 매 턴 글 — 넘기는 명령"
-grep -qF "추가 · 변경 · 삭제" <<<"$TX" && c=$((c + 1)) || echo "      (2) 매 턴 글 — 세 갈래의 이름"
-grep -qF "연관 에이전트 하나" <<<"$TX" && c=$((c + 1)) || echo "      (3) 매 턴 글 — 연관 에이전트 하나"
+grep -qF -- "--kind add|change|delete" <<<"$TX" && c=$((c + 1)) || echo "      (2) 매 턴 글 — 세 갈래의 이름"
+grep -qF "그 에이전트 하나에게 이어 말하고" <<<"$TX" && c=$((c + 1)) || echo "      (3) 매 턴 글 — 연관 에이전트 하나"
 grep -qF "[SCV 지휘 · 추가] 로 시작하는 말을 받으면: 하던 단계를 마친 뒤" <<<"$BA" && c=$((c + 1)) || echo "      (4) 에이전트의 글 — 추가는 하던 뒤"
 grep -qF "[SCV 지휘 · 변경] · [SCV 지휘 · 삭제] 로 시작하는 말을 받으면: 하던 일을 내려놓고" <<<"$BA" && c=$((c + 1)) || echo "      (5) 에이전트의 글 — 변경 · 삭제는 먼저"
 grep -qF "그 파일만 rm 으로" <<<"$BA" && c=$((c + 1)) || echo "      (6) 에이전트의 글 — 적힌 파일만"
 eq "T25 여섯 낱말이 모두 있다" 6 "$c"
-eq "T25 매 턴 글의 갈래는 3줄" 3 "$(grep -c '^- ' <<<"$TX")"
+eq "T25 매 턴 글의 갈래는 네 줄" 4 "$(grep -c '^- ' <<<"$TX")"
 eq "T25 에이전트의 글은 두 묻기 모드에 모두 새 규칙이 있다" 2 "$(printf '%s\n%s\n' "$BA" "$BE" | grep -c "SCV 지휘 · 추가")"
 
 # ---------- T28. 넘긴 일의 끝 줄 — 열린 전달이 있을 때 한 번만 ----------
@@ -679,11 +680,11 @@ eq "T39 끝난 에이전트는 도는 에이전트에서 빠진다" 0 "$(lead "$
 end_hook "$R" s1 Q; end_hook "$R" s2 X
 eq "T39 장부에 없는 에이전트 · 다른 세션은 적지 않는다" 1 "$(ledger "$R" | grep -c "^end${T}")"
 O="$(lead "$R" turn --session s1)"
-has "T39 도는 에이전트가 없어도 지휘를 쓴 세션이면 매 턴 글이 실린다" "지금 도는 에이전트는 없다" "$O"
-has "T39 도구를 쓰는 일은 새 에이전트에게 맡긴다" "새 에이전트를 뒤에서 띄워 맡기고 바로 돌아온다" "$O"
-eq "T39 지휘를 쓴 적 없는 세션에는 싣지 않는다" "" "$(lead "$R" turn --session s9)"
+has "T39 도는 에이전트가 없어도 매 턴 글이 실린다" "[SCV 지휘] 이 세션은 말을 받아 보내고" "$O"
+has "T39 도구를 쓰는 일은 새 에이전트에게 맡긴다" "새 에이전트를 뒤에서 띄운다" "$O"
+has "T39 지휘를 쓴 적 없는 세션에도 첫 말부터 실린다" "새 에이전트를 뒤에서 띄운다" "$(lead "$R" turn --session s9)"
 agent_hook "$R" s1 W "계획 20261215-demo-lead 의 4단계" async_launched
-has "T39 도는 에이전트가 있으면 — 다른 일도 이 세션에서 하지 않는다" "도구를 쓰는 다른 일도 직접 하지 않는다" "$(lead "$R" turn --session s1)"
+has "T39 도는 에이전트가 있으면 — 다른 일도 이 세션에서 하지 않는다" "도구를 쓰는 일은 모두 에이전트가" "$(lead "$R" turn --session s1)"
 
 # ---------- 전용 세션 기준 — 뒤에서 도는 에이전트로는 끝나지 않는 단계 ----------
 # 호스트 글: 화면 조작 도구와 세션을 여는 도구를 이름 지은 호스트 / 세션 도구가 없는 호스트
@@ -936,7 +937,7 @@ end_hook "$R" s1 OLD; end_hook "$R" s1 OLD
 eq "T54 어제 띄운 에이전트의 끝은 어제의 임시 계획에 한 번" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}OLD${T}temp-20261214-1${T}-${T}")"
 printf '%s\n' "$(temp_row 2 LATE temp-20261214-1)" >> "$R/scv/journal/.lead-ledger"
 printf '%s\n' '{"type":"derived-from","sessions":[{"id":"s1"}]}' > "$R/tr.jsonl"
-eq "T54 임시 계획뿐인 세션을 비우면 실을 글이 없다" "" "$(lead "$R" recap --session s2 --transcript "$R/tr.jsonl")"
+hasnt "T54 임시 계획뿐인 세션을 비우면 실을 상태가 없다" "비우기 전의 지휘 상태다" "$(lead "$R" recap --session s2 --transcript "$R/tr.jsonl")"
 end_hook "$R" s2 LATE
 eq "T54 비운 뒤의 세션에서 끝나도 끝남 줄이 적힌다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s2${T}LATE${T}temp-20261214-1${T}")"
 
@@ -949,17 +950,20 @@ eq "T55 임시 줄과 그 에이전트가 만든 계획의 줄을 거른다" "$R
 eq "T55 임시 줄뿐이면 이어받은 줄도 남기지 않는다" "" "$(scv_lead_real_rows "$LOOSE"$'\n'"adopt${T}7${T}s1${T}-${T}-${T}-${T}-${T}-${T}s0")"
 eq "T55 진짜 계획으로 다시 적힌 에이전트의 줄은 남는다" "$(row launch 9 L1 2 x)"$'\n'"$MADE" "$(scv_lead_real_rows "$(temp_row 3 L1 temp-20261215-1)"$'\n'"$(row launch 9 L1 2 x)"$'\n'"$MADE")"
 eq "T55 이름이 비슷한 다른 계획은 거르지 않는다" "$(temp_row 1 A temp-plan-1)" "$(scv_lead_real_rows "$(temp_row 1 A temp-plan-1)")"
-five() {  # <저장소> <에이전트> → 다섯 길의 글을 이어 낸다(저장소 자리는 지운다)
-  { lead "$1" turn --session s1; echo "--"; lead "$1" state --session s1; echo "--"; lead "$1" scope --session s1 --agent "$2"; echo "--"
+four() {  # <저장소> <에이전트> → 네 길의 글을 이어 낸다(저장소 자리는 지운다)
+  { lead "$1" state --session s1; echo "--"; lead "$1" scope --session s1 --agent "$2"; echo "--"
     lead "$1" gate-cmd --session s1 --agent "$2" --command "git push origin main"; echo "--"; lead "$1" recap --session s1; } | sed "s|$1||g"
 }
 RA="$(new_repo t55a)"; RB="$(new_repo t55b)"; RC="$(new_repo t55c)"
 printf '%s\n' "$REAL" > "$RA/scv/journal/.lead-ledger"
 printf '%s\n%s\n' "$REAL" "$LOOSE" > "$RB/scv/journal/.lead-ledger"
 printf '%s\n' "$LOOSE" > "$RC/scv/journal/.lead-ledger"
-eq "T55 섞인 장부 — 매 턴 글 · 상태 · 범위 · 명령 막기 · 비운 뒤의 글이 같다(계획의 에이전트)" "$(five "$RA" A)" "$(five "$RB" A)"
-eq "T55 섞인 장부 — 다섯 길이 같다(임시 계획의 에이전트)" "$(five "$RA" L2)" "$(five "$RB" L2)"
-eq "T55 임시 줄뿐인 장부 — 다섯 길이 모두 빈 글" $'--\n--\n--\n--' "$(five "$RC" L2)"
+eq "T55 섞인 장부 — 상태 · 범위 · 명령 막기 · 비운 뒤의 글이 같다(계획의 에이전트)" "$(four "$RA" A)" "$(four "$RB" A)"
+eq "T55 섞인 장부 — 네 길이 같다(임시 계획의 에이전트)" "$(four "$RA" L2)" "$(four "$RB" L2)"
+eq "T55 임시 줄뿐인 장부 — 네 길이 장부가 없는 것과 같다" "$(four "$(new_repo t55d)" L2)" "$(four "$RC" L2)"
+O="$(lead "$RB" turn --session s1)"
+has "T55 매 턴 글에는 임시 계획의 도는 에이전트도 보인다 — 같은 파일의 말을 이어 보낼 상대" "도는 에이전트: L2" "$O"
+hasnt "T55 매 턴 글에 끝난 임시 에이전트는 없다" "도는 에이전트: L1" "$O"
 printf '%s\n' '{"type":"derived-from","sessions":[{"id":"s1"}]}' > "$RC/tr.jsonl"
 eq "T55 임시 줄뿐인 앞 세션 — 비운 뒤의 명령 막기도 빈 글" "" "$(lead "$RC" gate-cmd --session s7 --agent L2 --transcript "$RC/tr.jsonl" --command "git push origin main")"
 

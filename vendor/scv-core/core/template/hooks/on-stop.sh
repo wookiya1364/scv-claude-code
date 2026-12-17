@@ -128,6 +128,13 @@ fi
 # 검사를 받지 않는다. 계획 기록 검사 · 끝 보고 · 선택지 · 언어 검사는 그대로 돈다 — 파일을 바꿨으면 그대로 잡힌다.
 _scv_lt=""
 [[ "$_scv_human" == 1 && -f "$_scv_tdir/.light-turn" && ! -L "$_scv_tdir/.light-turn" ]] && _scv_lt=1
+# 맡긴 턴(계획 20261217-wookiya1364-host-hands-over-at-once): 이 턴에 본 세션이 에이전트에게 맡겼고 스스로 바꾼 파일이 없으면 등록 · 인용 ·
+# 끝 보고를 요구하지 않는다 — 그 일은 맡은 에이전트가 한다. 도구 앞 훅이 남긴 표시(.lead-marks)로 본다. 본 세션이 파일을 썼으면 맡긴 턴이
+# 아니다. 명령을 돌린 턴은 아래 계획 기록 검사가 바뀐 파일을 센 뒤에 다시 본다. 표시가 없으면 아무것도 띄우지 않는다.
+_scv_ht=""; _scv_hm="$_scv_tdir/.lead-marks"; _scv_lead_sh="$_scv_core/scripts/lead.sh"
+if [[ "$_scv_human" == 1 && -f "$_scv_hm" && ! -L "$_scv_hm" && -f "$_scv_lead_sh" ]] && grep -qx handed "$_scv_hm" 2>/dev/null; then
+  [[ "$(bash "$_scv_lead_sh" handed --session "$_scv_sess" --changed 1 2>/dev/null)" == 1 ]] && _scv_ht=1
+else _scv_hm=""; fi
 # ---------- turn record (계획 20261130-wookiya1364-help-rewrite-only) -----------
 # 대화 기록(scv/conversations/ 의 Turn 블록)은 이 훅이 쓴다 — 모델은 쓰지 않는다. 재료는 이미 있다: 턴 시작 때 저장된 사용자 글,
 # 등록이 저장한 다시 쓴 요청, 선택 답, 호스트가 넘긴 마지막 답. 판단은 순수 함수(lib/turn-record.sh), 읽기 · 가리기 · 쓰기는
@@ -154,6 +161,31 @@ _scv_rec() {  # <stash|write>
   return 0
 }
 # ---------- /turn record ------------------------------------------------------
+# @effect _scv_journal
+# 이유: 이번 답의 끝 글을 저널 스크립트에 넘겨 오늘 저널에 한 칸을 쓴다 — 대화 기록에서 답한 모델을 읽는다
+# v0.59.0+ — 답한 모델을 화자 이름에 붙인다 (계기판의 모델별 답 수). 대화 기록의 마지막 답 메시지에
+# 모델 id 가 있을 때만: "assistant · <id>". 없으면 이전과 같은 "assistant". 이름을 만드는 판단은 순수부.
+_scv_journal() {
+  local _scv_speaker="assistant" _scv_mplib="$_scv_core/scripts/lib/model-prompting.sh" _scv_model
+  # shellcheck disable=SC1090
+  if [[ -f "$_scv_mplib" ]] && source "$_scv_mplib" 2>/dev/null; then
+    _scv_model="$(tail -n 200 "$TRANSCRIPT" 2>/dev/null \
+      | jq -Rr 'fromjson? | select(.type? == "assistant") | (.message.model // empty) | strings' 2>/dev/null \
+      | tail -n 1 || true)"
+    _scv_speaker="$(scv_mp_speaker_label "$_scv_model")"
+  fi
+  printf '%s\n' "$SUMMARY" | bash "$JOURNAL_APPEND" --speaker "$_scv_speaker" >/dev/null 2>&1 || true
+}
+# ---------- handed-over turn (계획 20261217-wookiya1364-host-hands-over-at-once) ------------------------------
+# 본 세션이 명령도 쓰기도 없이 맡기기만 한 턴이면 여기서 끝낸다. 이 훅이 도는 동안 사람은 다음 말을 하지 못한다 — 커밋하지 않은 파일을
+# 모두 훑는 계획 기록 검사와 답 검사는 바꾼 것도 보고도 없는 턴에 볼 것이 없다. 턴의 끝 표시 · 대화 기록 · 저널은 그대로 남긴다.
+if [[ "$_scv_ht" == 1 && -z "$_scv_gt" ]]; then
+  [[ -f "$_scv_core/scripts/turn-check.sh" ]] && { bash "$_scv_core/scripts/turn-check.sh" handed --dir "$_scv_tdir" >/dev/null 2>&1 || true; }
+  _scv_rec write
+  [[ "$SUMMARY" == *[![:space:]]* ]] && _scv_journal
+  exit 0
+fi
+# ---------- /handed-over turn -------------------------------------------------
 # ---------- turn plan check (0.87.0+) ---------------------------------------
 # 이번 턴에 파일을 바꿨는데 계획 기록(plan-link progress · append · pause · exempt)이 없으면 막는다 — SCV_STOP_MODE 와 따로,
 # SCV_TURN_PLAN_CHECK=on(기본)이면 늘 막는다(사용자 결정 2026-11-09). 2번 막히면 turn-check.sh 가 통과시키고 '기록 없음'을 남긴다.
@@ -163,7 +195,7 @@ if [[ "$_scv_human" == 1 && -f "$_scv_tc_sh" ]]; then
   # '멈춤 시작' 표시를 판정보다 먼저 남긴다 — 이 훅이 한도 시간에 끊겨도 다음 말이 새 턴으로 열린다(계획 turn-check-fast-end).
   bash "$_scv_tc_sh" stop-begin --dir "$_scv_tdir" >/dev/null 2>&1 || true
   # 대화 기록 자리도 넘긴다(0.93.2) — 단계 보고 도구에 도구 앞 훅이 닿지 않는 호스트에서, 막을 참일 때만 그 호출을 대화 기록에서 센다.
-  _scv_tco="$(SCV_TC_GEAR_TURN="$_scv_gt" bash "$_scv_tc_sh" end --dir "$_scv_tdir" ${TRANSCRIPT:+--transcript "$TRANSCRIPT"} 2>/dev/null || true)"
+  _scv_tco="$(SCV_TC_GEAR_TURN="${_scv_gt:-${_scv_ht:+lead}}" bash "$_scv_tc_sh" end --dir "$_scv_tdir" ${TRANSCRIPT:+--transcript "$TRANSCRIPT"} 2>/dev/null || true)"
   if grep -qx 'TURN_PLAN: block' <<<"$_scv_tco"; then
     _scv_tcr="$(sed -n 's/^TURN_PLAN_REASON: //p' <<<"$_scv_tco" | head -n 1)"
     _scv_tcf="$(sed -n 's/^TURN_PLAN_FILES: //p' <<<"$_scv_tco" | head -n 1)"
@@ -171,6 +203,9 @@ if [[ "$_scv_human" == 1 && -f "$_scv_tc_sh" ]]; then
     jq -cn --arg r "$_scv_tcr"$'\n'"바뀐 파일: $_scv_tcf"$'\n'"[SCV] 앞 답은 이미 사용자 화면에 있다 — 기록 명령만 실행하고 한 줄로 끝내라." '{decision:"block",reason:$r}' 2>/dev/null || true
     exit 0
   fi
+fi
+if [[ -n "$_scv_hm" && -z "$_scv_ht" ]]; then   # 명령을 돌리고 맡긴 턴 — 방금 센 바뀐 파일이 0개면 맡긴 턴이다
+  [[ "$(bash "$_scv_lead_sh" handed --session "$_scv_sess" --changed "$(grep -c . "$_scv_tdir/.turn-plan/changed" 2>/dev/null || true)" 2>/dev/null)" == 1 ]] && _scv_ht=1
 fi
 # ---------- /turn plan check -------------------------------------------------
 # ---------- pure bench gate (0.91.0+) ---------------------------------------
@@ -291,7 +326,7 @@ if [[ -f "$_scv_sgl" ]] && source "$_scv_sgl" 2>/dev/null; then
 fi
 _scv_r_prompt=""; _scv_r_principle=""; _scv_r_choice=""
 _scv_block_reason=""
-if [[ "$_scv_human" == 1 && -z "$_scv_gt$_scv_lt" && -f "$_scv_mp" ]]; then
+if [[ "$_scv_human" == 1 && -z "$_scv_gt$_scv_lt$_scv_ht" && -f "$_scv_mp" ]]; then
   _scv_ans="${_scv_last:-}"   # 린트가 꺼져 본문을 안 골랐으면 호스트가 준 답만 본다
   [[ "$_scv_ans" == *[![:space:]]* ]] || _scv_ans="$(printf '%s' "$INPUT" | jq -r 'try (.last_assistant_message // empty)' 2>/dev/null | head -c 65536 || true)"
   # 호스트가 준 답은 마지막 메시지뿐이다 — 도구를 부르기 전 첫 메시지에 인용을 보였을 수 있으니, 원본에서 이번 턴의
@@ -392,7 +427,7 @@ fi
 # 도구 호출을 못 찾는 원본(다른 호스트 모양)은 보지 않는다. 끄기: 설정 SCV_FINISH_REPORT=off — 이 구간 전과 같다.
 _scv_r_finish=""
 _scv_frlib="$_scv_core/scripts/lib/finish-report.sh"
-if [[ "$_scv_human" == 1 && -z "$_scv_gt" && "${_scv_open:-0}" != 1 && -n "$_scv_lastmsg" && -f "$_scv_frlib" && -f "${TRANSCRIPT:-}" ]] \
+if [[ "$_scv_human" == 1 && -z "$_scv_gt$_scv_ht" && "${_scv_open:-0}" != 1 && -n "$_scv_lastmsg" && -f "$_scv_frlib" && -f "${TRANSCRIPT:-}" ]] \
    && declare -F settings_get >/dev/null 2>&1; then
   _scv_fon="$(settings_get SCV_FINISH_REPORT 2>/dev/null | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]' || true)"
   # shellcheck disable=SC1090
@@ -503,16 +538,5 @@ trap '_scv_emit_block; _scv_rec "$_scv_rec_mode"' EXIT
 # 세션이 읽은 다른 저장소 · 다른 세션의 내용이 이 저장소의 커밋되는 기록에 섞이지 않게(2026-10-03: 공개 전에 다섯 건을 손으로 가렸다).
 [[ "$_scv_human" == 1 ]] || exit 0
 
-# v0.59.0+ — 답한 모델을 화자 이름에 붙인다 (계기판의 모델별 답 수). 대화 기록의 마지막 답 메시지에
-# 모델 id 가 있을 때만: "assistant · <id>". 없으면 이전과 같은 "assistant". 이름을 만드는 판단은 순수부.
-_scv_speaker="assistant"
-_scv_mplib="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}/scripts/lib/model-prompting.sh"
-# shellcheck disable=SC1090
-if [[ -f "$_scv_mplib" ]] && source "$_scv_mplib" 2>/dev/null; then
-  _scv_model="$(tail -n 200 "$TRANSCRIPT" 2>/dev/null \
-    | jq -Rr 'fromjson? | select(.type? == "assistant") | (.message.model // empty) | strings' 2>/dev/null \
-    | tail -n 1 || true)"
-  _scv_speaker="$(scv_mp_speaker_label "$_scv_model")"
-fi
-printf '%s\n' "$SUMMARY" | bash "$JOURNAL_APPEND" --speaker "$_scv_speaker" >/dev/null 2>&1 || true
+_scv_journal
 exit 0

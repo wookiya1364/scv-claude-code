@@ -74,6 +74,16 @@ if [[ "$INPUT" == *gear* && -f scv/gears/INDEX.tsv && ! -L scv/gears/INDEX.tsv &
        && [[ "$(printf '%s' "$_scv_gp" | bash "$_scv_core0/scripts/model-prompting.sh" kind 2>/dev/null || true)" == "auto" ]]; then _scv_gear=""; fi
   fi
 fi
+# v0.124.0+ — 지휘 방식(protocols/work.md "Lead session"): 본 세션은 말을 받아 보내고 바로 풀려난다. 맡기는 규칙과 도는 에이전트를 매 턴,
+# 세션의 첫 말부터 싣는다(계획 20261217-wookiya1364-host-hands-over-at-once — 그 전에는 지휘 장부가 생긴 뒤에만 실렸다). 실을지는 lead.sh 가
+# 정한다: 꺼진 프로젝트 · 에이전트 도구가 없는 호스트 · 사람 없는 실행에는 아무것도 내지 않는다. 기어 턴에는 부르지 않는다.
+# 맨 앞에 싣는다 — 첫 턴의 글은 1만 글자에 가까워, 호스트가 긴 글을 앞부분만 보일 때 뒤에 둔 규칙은 모델에게 닿지 않는다.
+_scv_ltxt=""
+if [[ -z "$_scv_gear" && -n "$INPUT" && -f "$_scv_core0/scripts/lead.sh" ]] && command -v jq >/dev/null 2>&1; then
+  _scv_lsid="$(printf '%s' "$INPUT" | jq -r 'try (.session_id // empty)' 2>/dev/null || true)"
+  [[ -n "$_scv_lsid" ]] && _scv_ltxt="$(bash "$_scv_core0/scripts/lead.sh" turn --session "$_scv_lsid" 2>/dev/null || true)"
+  [[ -n "$_scv_ltxt" ]] && printf '%s\n\n' "$_scv_ltxt"
+fi
 # 0.96.0+ — 매 턴 규칙 글(언어 · 확인 범위 · 답 모양 · 선택 · 실물 보여 주기)은 규약 지문마다 한 번만 전문으로 싣고, 그 밖의 턴은
 # 한 줄로 줄인다(계획 rules-once-no-caps). 같은 글이 매 턴 쌓이면 조심 규칙이 불어난다(Fable 5.2 가이드). 지문은 첫 턴 · 대화 요약
 # 뒤 · 비움 · 재개 때 다시 전문이다(0.97.1+ 맥락 표시 — 지문 아님), 직전 답에 규칙 어김 경고가 남은 턴도 전문이다. 판단은 model-prompting.sh rules
@@ -181,14 +191,6 @@ fi
 _scv_srp="$CORE_HOME/scripts/step-report.sh"
 [[ -z "$_scv_gear" && -f "$_scv_srp" ]] && { bash "$_scv_srp" line 2>/dev/null || true; }
 
-# v0.124.0+ — 지휘 방식(protocols/work.md "Lead session"): 이 세션이 띄운 에이전트가 돌거나 허가를 기다리는 일이 있으면 그 상태와
-# 할 일을 싣는다. 지휘 장부가 없으면(지휘 방식을 쓴 적이 없는 프로젝트 · 꺼진 프로젝트) 프로그램을 띄우지 않는다 — 출력이 같다.
-_scv_lead="$CORE_HOME/scripts/lead.sh"
-if [[ -z "$_scv_gear" && -f "$_scv_lead" && -s "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] && command -v jq >/dev/null 2>&1; then
-  _scv_lsid="$(printf '%s' "$INPUT" | jq -r 'try (.session_id // empty)' 2>/dev/null || true)"
-  [[ -n "$_scv_lsid" ]] && { bash "$_scv_lead" turn --session "$_scv_lsid" 2>/dev/null || true; }
-fi
-
 # ---------- auto turns — 판별 (v0.63.0+, 한 번만 v0.72.3+) -------------------
 # 이번 입력이 사람 메시지인지 자동 알림인지 — 이 턴에 한 번만 가른다. 실체 보여 주기(_scv_sr_kind)와 아래 자동 턴 처리가 이 값을 쓴다.
 # 호스트가 스스로 보낸 입력(배경 작업 완료 알림 등 — 래퍼 호스트 프로필 SCV_AUTO_PROMPT_TAGS)은 사람 턴이 아니다.
@@ -256,7 +258,6 @@ if [[ -n "$INPUT" ]] && command -v jq >/dev/null 2>&1; then
 fi
 _scv_tdir="${SCV_JOURNAL_DIR:-scv/journal}"
 # ---------- /session ---------------------------------------------------------
-
 # ---------- auto turns (v0.63.0+) --------------------------------------------
 # 호스트가 스스로 보낸 입력(배경 작업 완료 알림 등 — 래퍼 호스트 프로필 SCV_AUTO_PROMPT_TAGS)은 사람 턴이 아니다.
 # 새 턴 표를 쓰지 않고(직전 사람 턴의 등록이 그대로 유효) "이번 턴은 자동" 표시만 남긴 뒤, 지시 · 진단 · 가이드
@@ -362,6 +363,16 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_trim_diagnosis 
   ( source "$CORE_HOME/scripts/lib/light-turn.sh" 2>/dev/null && scv_light_turn_line "$(_scv_read SCV_LANG | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')" ) 2>/dev/null || true
   printf '\n'
  else   # 보통 턴(기어 턴 갈래를 이 가지 안에 둬, 가지의 if · elif 모양은 바뀌지 않는다)
+  # 0.128.0+ — 진단(help.sh)은 이 훅에서 가장 오래 걸리는 일 가운데 하나이고 앞의 일들을 기다리지 않는다. 여기서 뒤로 띄우고 아래에서
+  # 결과를 받는다 — 싣는 글과 차례는 그대로다. 임시 파일을 만들지 못하면 띄우지 않고 아래에서 전처럼 부른다.
+  _scv_pj=""; _scv_pjo=""; _scv_pje=""
+  if [[ -f "$CORE_HOME/scripts/help.sh" ]] && declare -F scv_force_banner >/dev/null 2>&1; then
+    _scv_pjo="$(mktemp 2>/dev/null || printf '')"; _scv_pje="$(mktemp 2>/dev/null || printf '')"
+    if [[ -n "$_scv_pjo" && -n "$_scv_pje" ]]; then
+      bash "$CORE_HOME/scripts/help.sh" < /dev/null > "$_scv_pjo" 2> "$_scv_pje" &
+      _scv_pj=$!
+    else rm -f ${_scv_pjo:+"$_scv_pjo"} ${_scv_pje:+"$_scv_pje"} 2>/dev/null || true; fi
+  fi
   # 0.97.0+ 가벼운 루프(SCV_LEAN_LOOP=on, 계획 lean-loop) — 모델이 등록 명령을 부르지 않는다: 종료 훅이 답 맨 위 인용으로 등록한다.
   _scv_lean="$(_scv_read SCV_LEAN_LOOP | tr -d '"[:space:]' | tr -d "'" | tr '[:upper:]' '[:lower:]')"
   [[ "$_scv_lean" == "on" ]] || _scv_lean="off"
@@ -404,6 +415,7 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_trim_diagnosis 
       | bash "$_scv_core0/scripts/gear.sh" detect --kind human --ask "${SCV_ASK_MODE:-$(_scv_read SCV_ASK_MODE)}" 2>/dev/null || true
   fi
   [[ -n "${_scv_guide_first//[[:space:]]/}" ]] && printf '%s\n\n' "$_scv_guide_first"
+  [[ -n "$_scv_ltxt" && -n "${_scv_guide_first//[[:space:]]/}" ]] && printf '%s\n\n' "[SCV 지휘] 위 등록 · 가이드 읽기는 이 세션이 스스로 파일을 고칠 때만 한다. 에이전트에게 맡기는 턴이면 하지 않는다 — 맨 앞 [SCV 지휘] 규칙대로 바로 맡기고 한 줄로 끝낸다."
   _scv_emit_delegate
   # 쓰이지 않는 설정 알림(계획 20261130-wookiya1364-help-rewrite-only 7단계): 설정 파일에 없어진 설정 이름이 남아 있으면 한 줄로 한 번
   # 알린다 — 값은 오류 없이 무시되고 설정 파일은 바꾸지 않는다. 알린 이름들은 저널 폴더의 표시(.settings-retired)에 적어, 같은 이름으로는
@@ -430,8 +442,15 @@ elif [[ "${_scv_always:-on}" != "off" ]] && declare -F scv_force_trim_diagnosis 
     _scv_probe="$CORE_HOME/scripts/help.sh"
     _scv_note=""
     if [[ -f "$_scv_probe" ]]; then
-      _scv_err="$(mktemp 2>/dev/null || printf '')"
-      if [[ -n "$_scv_err" ]]; then
+      _scv_err=""; [[ -n "$_scv_pj" ]] || _scv_err="$(mktemp 2>/dev/null || printf '')"
+      if [[ -n "$_scv_pj" ]]; then
+        wait "$_scv_pj" 2>/dev/null || true
+        _scv_diag="$(scv_force_trim_diagnosis < "$_scv_pjo" || true)"
+        if declare -F scv_force_refresh_note >/dev/null 2>&1; then
+          _scv_note="$(scv_force_refresh_note < "$_scv_pje" || true)"
+        fi
+        rm -f "$_scv_pjo" "$_scv_pje" 2>/dev/null || true
+      elif [[ -n "$_scv_err" ]]; then
         _scv_diag="$(bash "$_scv_probe" 2>"$_scv_err" | scv_force_trim_diagnosis || true)"
         if declare -F scv_force_refresh_note >/dev/null 2>&1; then
           _scv_note="$(scv_force_refresh_note < "$_scv_err" || true)"

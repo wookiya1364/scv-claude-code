@@ -298,6 +298,28 @@ see it only after the wait is over, so the call is refused before it runs.
   Core names no tool.
 - Off: the project setting or the environment value `SCV_BACKGROUND_FIRST=off`.
 
+## Rule L — the lead session hands work over instead of doing it (v0.128.0+)
+
+While this session works with tools the person waits. Where the host has a background agent tool
+(`SCV_LEAD_AGENT_TOOL`) and the project setting `SCV_LEAD` is not `off`, the per-turn text tells the session to
+hand every tool-using job to a background agent and end its turn. This rule is the check behind that text.
+
+- In `gate-any` mode each tool use of the main session leaves one mark in the turn's folder: `handed` (an agent or
+  a dedicated session was started, or a running agent was told more), `shell`, `wrote` or `call`. Asking the
+  person, reading the prompting guides, the host's bookkeeping tools and the screen-control tools leave none. An
+  agent started in the foreground keeps the session busy and is not a hand-over.
+- The third working tool of a turn without a `handed` mark is refused **once**, with the way on: hand it over with
+  what was learned so far. The same call sent again passes.
+- A subagent's tools are neither marked nor refused, the transcript is never read, and a session nobody attends is
+  left alone, and so is a gear turn (this session drives the gear itself). Any failure means no opinion: the call passes.
+- The kinds, the limit and the text are pure functions (`lib/lead.sh`); `scripts/lead.sh mark` writes the marks.
+- Limit: the project setting `SCV_LEAD_STOP_AT` (default 3; `0` only marks). Off: `SCV_LEAD=off`.
+
+A turn that only handed work over owes no registration, quote or finish report — the agent that does the work owes
+them. Its turn-end hook scans no files: it leaves the end mark, the conversation record and the journal line, so the
+person can send the next message at once. A turn in which this session wrote a file or ran a command gets every
+check as before.
+
 ## Rule D — every function declares pure or effect (v0.81.0+)
 
 In `gate-write` mode the guard rebuilds the target as it will be after the edit (a Write's content, an Edit or

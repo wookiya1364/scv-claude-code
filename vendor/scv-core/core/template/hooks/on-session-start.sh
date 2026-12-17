@@ -110,11 +110,12 @@ if [[ -n "$INPUT" && -n "${_scv_ssid:-}" && -f "$_scv_rec_sh" ]] && command -v j
 fi
 # ---------- /turn record ------------------------------------------------------
 # ---------- lead session: 지휘 상태를 다시 싣는다 (0.124.0+) ------------------------
-# 줄인 뒤 · 비운 뒤 · 다시 연 뒤: 이 세션이 띄운 에이전트가 돌거나 허가를 기다리는 일이 있으면 지휘 장부에서 그 상태를 읽어 싣는다.
+# 줄인 뒤 · 비운 뒤 · 다시 연 뒤: 맡기는 규칙을 다시 싣고(요약된 대화에는 앞에서 실은 규칙이 남지 않는다 — 이어 가는 턴에는 매 턴 훅이
+# 돌지 않는다), 이 세션이 띄운 에이전트가 돌거나 허가를 기다리는 일이 있으면 지휘 장부에서 그 상태를 읽어 싣는다.
 # 비우면 세션 번호가 바뀌므로, 대화 기록 머리의 앞 세션 번호로 앞 세션의 줄을 이 세션에 잇는다(장부에 '이음' 한 줄).
-# 지휘 장부가 없으면 프로그램을 띄우지 않는다. 되찾기 스위치(SCV_RESUME_RECAP)와 무관하다. 어떤 실패도 세션을 막지 않는다.
+# 실을지는 lead.sh 가 정한다(꺼진 프로젝트 · 사람 없는 실행은 빈 글). 되찾기 스위치(SCV_RESUME_RECAP)와 무관하다. 어떤 실패도 세션을 막지 않는다.
 _scv_lead_sh="$CORE_HOME/scripts/lead.sh"
-if [[ -n "$INPUT" && -n "${_scv_ssid:-}" && -f "$_scv_lead_sh" && -s "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] \
+if [[ -n "$INPUT" && -n "${_scv_ssid:-}" && -f "$_scv_lead_sh" ]] \
    && command -v jq >/dev/null 2>&1; then
   _scv_lsrc="$(printf '%s' "$INPUT" | jq -r 'try (.source // empty)' 2>/dev/null || true)"
   if [[ "$_scv_lsrc" == compact || "$_scv_lsrc" == clear || "$_scv_lsrc" == resume ]]; then

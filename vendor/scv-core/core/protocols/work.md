@@ -283,8 +283,10 @@ step bundles (`1-3 4-6 7-8`), what a worker costs (about 70,000 tokens each) and
 Tell the person the cost and the off command once, in one sentence, before the first worker starts.
 
 No `LEAD:` line — the setting is off (`SCV_LEAD=off`), the host names no background agent tool, or fewer than two
-steps are left — and nothing in this step applies: the plan runs exactly as before. Short questions and a change of
-a line or two are never delegated. A sub-session is used in place of a subagent only when the person says so; say
+steps are left — and the plan runs exactly as before. Outside a plan the per-turn text of the lead way still holds
+(0.128.0+): every tool-using job of this session, a small one too, goes to a background agent; a message about a file
+or a job an agent already has goes to that agent; only a question answered with one look, screen control, what the person told this session to do itself, and asking
+the person stay here (`core/contracts/guard.md` Rule L). A sub-session is used in place of a subagent only when the person says so; say
 first what `lead.sh session-notice <seconds>` prints (a message sent mid-turn reaches a session only when its turn ends).
 
 **Steps a background worker cannot finish go to a dedicated session.** A worker's input through a screen-control
