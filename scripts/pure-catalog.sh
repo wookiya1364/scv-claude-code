@@ -295,7 +295,7 @@ if [[ "$MODE" == "build" || "$MODE" == "import" ]]; then
   for old in "$CATALOG"/*.md; do
     [[ -e "$old" ]] || continue
     case "$(basename "$old")" in effects.md|notes.md) continue ;; esac   # 원본 사전의 부수효과 · 메모는 렌더하지 않는다
-    _pc_files_in_render | grep -qxF "$(basename "$old")" || rm -f "$old"
+    grep -qxF "$(basename "$old")" <<<"$(_pc_files_in_render)" || rm -f "$old"
   done
   while IFS= read -r f; do
     _pc_file_text "$f" > "$CATALOG/$f"
@@ -383,7 +383,7 @@ done < <(_pc_files_in_render)
 [[ $NO_HOME -eq 1 ]] || for old in "$CATALOG"/*.md; do
   [[ -e "$old" ]] || continue
   case "$(basename "$old")" in effects.md|notes.md) continue ;; esac
-  _pc_files_in_render | grep -qxF "$(basename "$old")" || STALE+=" $(basename "$old")"
+  grep -qxF "$(basename "$old")" <<<"$(_pc_files_in_render)" || STALE+=" $(basename "$old")"
 done
 # 0.98.0+ — 사전이 원본: 항목의 함수가 코드에 없으면 낡음(지워졌거나 이름이 바뀜), 코드에 남은 주석은 위반.
 if [[ $SRC -eq 1 ]]; then

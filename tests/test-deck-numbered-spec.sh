@@ -198,13 +198,13 @@ NOPIC_LOG="$(cat "$TMP/log")"
 echo "T9. 그림 없는 기획서는 경고로 드러난다"
 ck "T9 종료 코드 0 (막지 않는다)" "0" "$NOPIC_EXIT"
 [[ -s "$TMP/nopic.html" ]] && pass=$((pass+1)) || { echo "  ✗ T9 결과 파일 생성"; fail=$((fail+1)); }
-if printf '%s' "$NOPIC_LOG" | grep -q '그림'; then pass=$((pass+1)); else echo "  ✗ T9 그림 없음 경고 — got: $NOPIC_LOG"; fail=$((fail+1)); fi
+if grep -q '그림' <<<"$NOPIC_LOG"; then pass=$((pass+1)); else echo "  ✗ T9 그림 없음 경고 — got: $NOPIC_LOG"; fail=$((fail+1)); fi
 
 printf '# 그림 있는 기획서\n\n## Why\n\n설명.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n' >"$TMP/pic.md"
 build "$TMP/pic.md" "$TMP/pic.html"
 PIC_LOG="$(cat "$TMP/log")"
 echo "T10. 그림이 있으면 그 경고는 뜨지 않는다"
-if printf '%s' "$PIC_LOG" | grep -q '그림'; then echo "  ✗ T10 거짓 경고 — got: $PIC_LOG"; fail=$((fail+1)); else pass=$((pass+1)); fi
+if grep -q '그림' <<<"$PIC_LOG"; then echo "  ✗ T10 거짓 경고 — got: $PIC_LOG"; fail=$((fail+1)); else pass=$((pass+1)); fi
 
 # ── T11. promote.md requires the spec material, warn-not-block ───────────────
 echo "T11. 계획 작성 지침이 양식 재료를 요구한다"
@@ -285,7 +285,7 @@ hasre "$S2" 'wf-marker wf-marker-action">B<' "T22 자동 문자 B"
 # 캡션(header)은 번호를 받지 않는다 — 받으면 실제 항목의 번호가 밀린다
 ck "T22 마커 총 4개 (헤더 제외)" "4" "$(grep -o 'class="wf-marker[^"]*"' "$S2" | wc -l | tr -d ' ')"
 # 자동 번호는 변환 단계에서 붙으므로 짝 검사가 오탐하지 않는다
-if printf '%s' "$SPEC2_LOG" | grep -q '그림에 없는 번호'; then echo "  ✗ T22 짝 검사 오탐 — got: $SPEC2_LOG"; fail=$((fail+1)); else pass=$((pass+1)); fi
+if grep -q '그림에 없는 번호' <<<"$SPEC2_LOG"; then echo "  ✗ T22 짝 검사 오탐 — got: $SPEC2_LOG"; fail=$((fail+1)); else pass=$((pass+1)); fi
 
 echo "T23. autoMarkers=false 면 자동 번호를 붙이지 않는다"
 python3 - "$TMP/spec2.md" "$TMP/spec3.md" <<'PYEOF'
@@ -306,15 +306,15 @@ NOPIPE_LOG="$(cat "$TMP/log")"
 echo "T14. 순수함수·파이프라인 섹션이 없으면 경고로 드러난다"
 ck "T14 종료 코드 0 (막지 않는다)" "0" "$NOPIPE_EXIT"
 [[ -s "$TMP/nopipe.html" ]] && pass=$((pass+1)) || { echo "  ✗ T14 결과 파일 생성"; fail=$((fail+1)); }
-if printf '%s' "$NOPIPE_LOG" | grep -q '파이프라인'; then pass=$((pass+1)); else echo "  ✗ T14 파이프라인 경고 — got: $NOPIPE_LOG"; fail=$((fail+1)); fi
+if grep -q '파이프라인' <<<"$NOPIPE_LOG"; then pass=$((pass+1)); else echo "  ✗ T14 파이프라인 경고 — got: $NOPIPE_LOG"; fail=$((fail+1)); fi
 # the DOC TITLE contains the word — a title must never satisfy the section requirement
-if printf '%s' "$NOPIPE_LOG" | grep -q '파이프라인 개선 계획'; then :; fi
+if grep -q '파이프라인 개선 계획' <<<"$NOPIPE_LOG"; then :; fi
 
 printf '# 어떤 계획\n\n## 순수함수 · 파이프라인 (Pure functions & pipeline)\n\nflow(normalize, validate, build)\n\n```mermaid\nflowchart LR\n  A --> B\n```\n' >"$TMP/haspipe.md"
 build "$TMP/haspipe.md" "$TMP/haspipe.html"
 HASPIPE_LOG="$(cat "$TMP/log")"
 echo "T15. 섹션이 있으면 그 경고는 뜨지 않는다 (거짓 경고 방지)"
-if printf '%s' "$HASPIPE_LOG" | grep -q '파이프라인 섹션이 없습니다'; then echo "  ✗ T15 거짓 경고 — got: $HASPIPE_LOG"; fail=$((fail+1)); else pass=$((pass+1)); fi
+if grep -q '파이프라인 섹션이 없습니다' <<<"$HASPIPE_LOG"; then echo "  ✗ T15 거짓 경고 — got: $HASPIPE_LOG"; fail=$((fail+1)); else pass=$((pass+1)); fi
 
 echo "T16. 계획·구현 지침이 순수함수·파이프라인을 강제한다"
 hasre "$PROMOTE_MD" '순수함수|pure function'          "T16 계획 지침 — 규칙"
@@ -334,7 +334,7 @@ echo "T18. 화면설계서는 본문 폭이 아니라 전체 폭을 쓴다 (그�
 has "$FE" 'wf-speclayout' "T18 레이아웃 래퍼"
 RENDER="$DECKDOC/render.mjs"
 has "$RENDER" '.wf-speclayout{' "T18 레이아웃 규칙 존재"
-grep -A6 '@supports (width:100cqw)' "$RENDER" | grep -q 'wf-speclayout' && pass=$((pass+1)) || { echo "  ✗ T18 전체 폭(bleed) 미적용"; fail=$((fail+1)); }
+grep -q 'wf-speclayout' <<<"$(grep -A6 '@supports (width:100cqw)' "$RENDER")" && pass=$((pass+1)) || { echo "  ✗ T18 전체 폭(bleed) 미적용"; fail=$((fail+1)); }
 
 echo "T24. 스크롤 영역은 하나뿐이다 (이중 스크롤 금지)"
 # The app shell owns the scrolling; the document behind it must never scroll too —

@@ -249,7 +249,7 @@ scv_autosync() {
     # actually happened, from what it reported. When anything was refused the
     # stamp did not advance, so "will retry" is a fact, not a hope.
     local refused=0
-    printf '%s\n' "$out" | grep -qE '^  (DIRTY|WARN|UNKNOWN)' && refused=1
+    grep -qE '^  (DIRTY|WARN|UNKNOWN)' <<<"$out" && refused=1
     # 무엇 때문에 갱신했는지 말한다. 번호가 같은데 갱신되는 경우가 이제 정상이라
     # "2.3.0 → 2.3.0" 만 찍으면 사용자가 오해한다. 번호가 실제로 다를 때의 문구는
     # 그대로 둔다 — 기존 계약이고 테스트가 그 모양을 검사한다.

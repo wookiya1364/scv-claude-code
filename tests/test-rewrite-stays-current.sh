@@ -192,10 +192,10 @@ jl_asst()  { jq -cn --arg t "$1" '{type:"assistant",message:{model:"vendor-model
 jl_bash()  { jq -cn --arg c "$1" '{type:"assistant",message:{model:"vendor-model-a",content:[{type:"tool_use",name:"Bash",input:{command:$c}}]}}'; }
 jl_res()   { jq -cn --arg t "$1" '{type:"user",message:{content:[{type:"tool_result",content:$t}]}}'; }
 jl_bound() { printf '%s\n' '{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}'; }
-# 0.111.0+ — 읽음의 근거는 읽은 증거다: 원문 파일을 든 호출과, 그 결과로 모델에게 간 글의 크기(표시 명령은 근거가 아니다).
+# 0.129.0+ — 읽음의 근거는 받은 글이다: 도구 결과에 원문의 줄이 들어 있어야 한다(표시 명령 · 파일 이름 · 크기는 근거가 아니다).
 jl_open()  { jq -cn --arg i "$1" --arg p "$2" '{type:"assistant",message:{model:"vendor-model-a",content:[{type:"tool_use",id:$i,name:"FileTool",input:{file_path:$p}}]}}'; }
-jl_out()   { jq -cn --arg i "$1" --argjson n "$2" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$i,content:("x" * $n)}]}}'; }
-read_a()   { jl_open "${1:-r}1" "$WORK/guides/model-a.md"; jl_out "${1:-r}1" 300; jl_open "${1:-r}2" "$WORK/guides/common.md"; jl_out "${1:-r}2" 300; }   # model-a 의 원문 둘을 끝까지 읽은 줄들
+jl_out()   { jq -cn --arg i "$1" --rawfile t "$2" '{type:"user",uuid:("u-" + $i),message:{content:[{type:"tool_result",tool_use_id:$i,content:$t}]}}'; }   # <id> <결과로 받은 글의 파일>
+read_a()   { jl_open "${1:-r}1" "$WORK/guides/model-a.md"; jl_out "${1:-r}1" "$WORK/guides/model-a.md"; jl_open "${1:-r}2" "$WORK/guides/common.md"; jl_out "${1:-r}2" "$WORK/guides/common.md"; }   # model-a 의 원문 둘을 끝까지 읽은 줄들
 turns() { local i; for (( i = 1; i <= $1; i++ )); do jl_user "turn $i"; jl_asst "answer $i"; done; }
 help_guide() {  # 출력을 다 받은 뒤 고른다 — 앞줄만 읽고 파이프를 닫으면 help 가 뒤따르는 기록(.help-guide-last)을 쓰기 전에 끊긴다
   local o; o="$(cd "$1" && bash "$HELP" --with-context --model vendor-model-a 2>/dev/null)"; grep -m1 '^GUIDE:' <<<"$o"
@@ -218,13 +218,13 @@ R="$(new_repo t6c)"; TC="$WORK/t6c.jsonl"; { jl_user "새로"; jl_asst "네"; } 
 help_guide "$R" >/dev/null; hook "$R" s2 "새로" "$TC" >/dev/null
 [[ "$(help_guide "$R")" == "GUIDE: load model-a" ]] && c=$((c + 1)) || echo "      (c) after /clear: $(help_guide "$R")"
 # (d) 다른 모델의 가이드만 읽음 → load
-R="$(new_repo t6d)"; TD="$WORK/t6d.jsonl"; { jl_user "x"; jl_open d1 "$WORK/guides/model-b.md"; jl_out d1 300; turns 2; } > "$TD"
+R="$(new_repo t6d)"; TD="$WORK/t6d.jsonl"; { jl_user "x"; jl_open d1 "$WORK/guides/model-b.md"; jl_out d1 "$WORK/guides/model-b.md"; turns 2; } > "$TD"
 help_guide "$R" >/dev/null; hook "$R" s1 "x" "$TD" >/dev/null
 [[ "$(help_guide "$R")" == "GUIDE: load model-a" ]] && c=$((c + 1)) || echo "      (d) another model's guide only: $(help_guide "$R")"
 # (e) 덜 적힌 마지막 줄 — 다음에 다시 읽어 잡는다(읽은 자리가 그 줄을 건너뛰지 않는다)
-R="$(new_repo t6e)"; TE="$WORK/t6e.jsonl"; { jl_user "x"; jl_open e1 "$WORK/guides/common.md"; jl_out e1 300; jl_open e2 "$WORK/guides/model-a.md"; turns 2; } > "$TE"
+R="$(new_repo t6e)"; TE="$WORK/t6e.jsonl"; { jl_user "x"; jl_open e1 "$WORK/guides/common.md"; jl_out e1 "$WORK/guides/common.md"; jl_open e2 "$WORK/guides/model-a.md"; turns 2; } > "$TE"
 help_guide "$R" >/dev/null; hook "$R" s1 "x" "$TE" >/dev/null
-full="$(jl_out e2 300)"; printf '%s' "${full:0:40}" >> "$TE"
+full="$(jl_out e2 "$WORK/guides/model-a.md")"; printf '%s' "${full:0:40}" >> "$TE"
 [[ "$(help_guide "$R")" == "GUIDE: load model-a" ]] || echo "      (e) setup: a partial line is not yet a read"
 printf '%s\n' "${full:40}" >> "$TE"
 [[ "$(help_guide "$R")" == "GUIDE: loaded model-a" ]] && c=$((c + 1)) || echo "      (e) the completed line must be read: $(help_guide "$R")"
@@ -423,8 +423,8 @@ pure_dump() {  # <bash> → 이 계획 순수부의 출력 묶음
     printf "wgf=%s|%s\n" "$(scv_mp_write_gate t1 "t1${us}m${us}a" "" 1 1)" "$(scv_mp_write_gate t1 "t1${us}m${us}a" "" 1 0)"
     for v in "파일 · 코드는 바꾸지 않는다" "변경 없음 — x" "No changes to the API" "보고만"; do printf "sf=%s\n" "$(scv_mp_scope_forbid "$v")"; done
     printf "top=%s%s%s\n" "$(scv_mp_answer_rewrite_on_top "> **다시 쓴 요청**: x")" "$(scv_mp_answer_rewrite_on_top "$(printf "a\n> **다시 쓴 요청**: x")")" "$(scv_mp_answer_rewrite_on_top "> **Rewritten request**: x")"
-    printf "fold=%s\n" "$(scv_mp_guide_fold "" "$(printf "C${us}t1${us}g.md\nO${us}t1${us}900\nB\nC${us}t2${us}g.md\nO${us}t2${us}400\nC${us}t3${us}c.md\n")" "g.md=1000 c.md=500")"
-    printf "dec=%s|%s|%s\n" "$(scv_mp_guide_decide "r:g.md:950" "g.md=1000")" "$(scv_mp_guide_decide N "g.md=1000")" "$(scv_mp_guide_decide "" "g.md=1000")"
+    printf "fold=%s\n" "$(scv_mp_guide_fold "" "$(printf "O${us}u1${us}g.md=1-9\nO${us}u2${us}c.md=1-5+7\nB${us}u2+u9\nO${us}u3${us}g.md=1-4\nL12\n")")"
+    printf "dec=%s|%s|%s|%s\n" "$(scv_mp_guide_decide "m:u1:g.md=1-5 m:u2:g.md=4-9" "g.md=10")" "$(scv_mp_guide_decide "m:u1:g.md=1-8" "g.md=10")" "$(scv_mp_guide_decide N "g.md=10")" "$(scv_mp_guide_decide "" "g.md=10")"
     for g in "1 1 0 1" "1 1 0 0" "1 0 0 1" "0 1 0 1" "1 1 1 0"; do set -- $g; printf "sg=%s\n" "$(scv_mp_stop_gate "$1" "$2" "$3" "$4")"; done
   ' _ "$LIB"
 }

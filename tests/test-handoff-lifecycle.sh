@@ -37,7 +37,7 @@ eq "initial status open" "open" "$(yaml_get "$HF" status)"
 # mark claimed (from the child)
 ( cd "$WORK/be" && bash "$HANDOFF" mark "$HID" claimed >/dev/null 2>&1 )
 eq "after mark claimed" "claimed" "$(yaml_get "$HF" status)"
-git -C "$WORK/root" log --oneline -1 | grep -q "status → claimed" && ok "root committed claimed" || fail "no claimed commit"
+grep -q "status → claimed" <<<"$(git -C "$WORK/root" log --oneline -1)" && ok "root committed claimed" || fail "no claimed commit"
 
 # status [7] in umbrella reflects claimed
 SOUT="$( cd "$WORK/root" && bash "$STATUS" 2>/dev/null )"

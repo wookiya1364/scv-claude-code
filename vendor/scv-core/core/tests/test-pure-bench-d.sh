@@ -45,7 +45,7 @@ printf '# 시험\n\n### u_fast\n- 역할: 빨라진다\n- 위치: lib/u.sh · @p
 : > "$TMP/pairs.log"
 SCV_PB_PAIRS_LOG="$TMP/pairs.log" SCV_PB_GPU_TOOL=none "$BASH" "$PB" compare --before "$B2" --base "$A2" --catalog "$B2/cat" --only u_fast --only u_same --only u_slow --full > "$TMP/early.md"; st=$?
 eq "S22 a slower function is still caught: exit 1" 1 "$st"
-eq "S22 clearly faster → 2 pairs, the same and the slower → all 6" "u_fast=2 u_same=6 u_slow=6" "$(sort "$TMP/pairs.log" | awk -F'\t' '{ printf "%s%s=%s", (NR > 1 ? " " : ""), $1, $2 }')"
+eq "S22 clearly faster → 2 pairs, the same and the slower → all 6" "u_fast=2 u_same=6 u_slow=6" "$(awk -F'\t' '!seen[$1]++ { printf "%s%s=%s", (n++ ? " " : ""), $1, $2 }' "$TMP/pairs.log")"   # 함수마다 첫 번째로 잰 쌍 — 흔들려서 한 번 더 잰 줄(0.129.0+)은 세지 않는다
 grep -q '^| u_fast | 통과 |' "$TMP/early.md" && grep -q '^| u_same | 통과 |' "$TMP/early.md" && grep -q '^| u_slow | 한도 넘음 |' "$TMP/early.md" && ok "OK [S22] verdicts: faster passes, same passes, slower is over the limit" || fail "[S22] $(grep '^| u_' "$TMP/early.md")"
 : > "$TMP/pairs.log"
 SCV_PB_PAIRS_LOG="$TMP/pairs.log" SCV_PB_GPU_TOOL=none "$BASH" "$PB" compare --before "$B2" --base "$A2" --catalog "$B2/cat" --only u_fast --pairs 3 >/dev/null

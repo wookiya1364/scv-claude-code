@@ -280,7 +280,7 @@ fi
 # from an SCV install (a path with "scv" in it — a project's own help.sh does not count). The per-turn
 # registration and other helper scripts live beside them and must not count.
 is_action_script() {
-  printf '%s' "$1" | grep -qE "scv[^[:space:]]*/(${ACTIONS_RE})(-helper)?\.sh([^a-z-]|$)"
+  grep -qE "scv[^[:space:]]*/(${ACTIONS_RE})(-helper)?\.sh([^a-z-]|$)" <<<"$1"
 }
 
 # ---------- mint mode: an action is starting --------------------------------
@@ -290,7 +290,7 @@ if [[ "$MODE" == "mint" ]]; then
   [[ -n "$reported" ]] || reported="$(field '.tool_input.command_name')"
   if [[ -n "$reported" ]]; then
     # Hosts spell the id with their own prefix; match the id itself.
-    if printf '%s' "$reported" | grep -qE "(^|[^a-z-])(${ACTIONS_RE})([^a-z-]|$)"; then
+    if grep -qE "(^|[^a-z-])(${ACTIONS_RE})([^a-z-]|$)" <<<"$reported"; then
       mint "$reported"
     fi
   fi
@@ -367,7 +367,7 @@ if [[ "$MODE" == "gate-any" ]]; then
   _scv_skill="$(field '.tool_input.skill')"
   # An SCV action starting (a skill call, or a shell command that runs an action's entry script) is
   # neither a summary nor a choice call — it passes here, as it always did.
-  if [[ -n "$_scv_skill" ]] && printf '%s' "$_scv_skill" | grep -qE "(^|[^a-z-])(${ACTIONS_RE})([^a-z-]|$)"; then
+  if [[ -n "$_scv_skill" ]] && grep -qE "(^|[^a-z-])(${ACTIONS_RE})([^a-z-]|$)" <<<"$_scv_skill"; then
     allow
   fi
   _scv_cmd="$(field '.tool_input.command')"
@@ -457,6 +457,13 @@ if [[ "$MODE" == "gate-bash" ]]; then
       --transcript "$(field '.transcript_path')" --cwd "$CWD" --command "$cmd" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
   fi
+  # 0.129.0+ — 하위 에이전트의 가이드 읽음 표시 · 요청 등록: 에이전트의 읽기는 에이전트의 기록에 있어 이 세션의 기록에서
+  # 찾을 수 없고, 받아 주면 이 세션의 등록을 덮는다. 등록이 필요 없다고 알리고 맡은 일을 이어서 하게 한다.
+  if [[ -n "$_scv_lagent" && "$cmd" == *model-prompting.sh* && "${SCV_GUARD_RULE_P:-on}" != "off" ]]; then
+    _scv_lwhy="$( source "$_scv_mp_dir/lib/lead.sh" 2>/dev/null || exit 0
+      [[ "$(scv_lead_agent_registers "$cmd")" != 1 ]] || scv_lead_agent_register_text )"
+    [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
+  fi
   # Colon-separated list; each entry keeps the original fixed-string match.
   # One directory was not enough in the field: an adapter's own action scripts
   # live outside the vendored core/scripts, and with a single value the
@@ -476,7 +483,7 @@ if [[ "$MODE" == "gate-bash" ]]; then
       _scv_dir="${_scv_dir#"${_scv_dir%%[![:space:]]*}"}"
       _scv_dir="${_scv_dir%"${_scv_dir##*[![:space:]]}"}"
       [[ "$_scv_dir" == /* ]] || continue
-      if printf '%s' "$cmd" | grep -qF -- "$_scv_dir"; then
+      if grep -qF -- "$_scv_dir" <<<"$cmd"; then
         mint "script"
         allow
       fi

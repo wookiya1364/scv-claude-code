@@ -79,9 +79,9 @@ pr_await_mergeable() {
         for pair in $(printf '%s' "$json" | jq -r '.statusCheckRollup[]?
             | select(.conclusion=="CANCELLED") | (.detailsUrl // "")
             | capture("/actions/runs/(?<r>[0-9]+)/job/(?<j>[0-9]+)")? | "\(.r):\(.j)"'); do
-          if gh api "repos/${GITHUB_REPOSITORY}/check-runs/${pair#*:}/annotations" \
-               --jq '[.[]?.message // "" | select(test("not acquired by Runner"))] | length' 2>/dev/null \
-               | grep -qx '[1-9][0-9]*'; then
+          unstarted="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${pair#*:}/annotations" \
+               --jq '[.[]?.message // "" | select(test("not acquired by Runner"))] | length' 2>/dev/null || true)"
+          if grep -qx '[1-9][0-9]*' <<<"$unstarted"; then
             never="${never} ${pair%%:*}"
           fi
         done

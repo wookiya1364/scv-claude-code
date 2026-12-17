@@ -89,10 +89,11 @@ if node "$DECKDOC/static-mermaid.mjs" "$TMP/deck.html" > "$TMP/embed.out" 2> "$T
   # Look inside the SVG only. The page's own stylesheet carries a comment that
   # quotes the very attribute this checks for, and a whole-file grep reported the
   # explanation of the fix as the bug.
-  if sed -n '/<svg/,/<\/svg>/p' "$TMP/deck.html" | grep -qE 'style="[^"]*(fill|stroke):'; then
+  svg_only="$(sed -n '/<svg/,/<\/svg>/p' "$TMP/deck.html")"
+  if grep -qE 'style="[^"]*(fill|stroke):' <<<"$svg_only"; then
     echo "  ✗ inline colour attributes survived — classDef nodes stay frozen"; fail=$((fail+1))
   else pass=$((pass+1)); fi
-  head -c 15 "$TMP/deck.html" | grep -qi '<!doctype' \
+  grep -qi '<!doctype' <<<"$(head -c 15 "$TMP/deck.html")" \
     && pass=$((pass+1)) || { echo "  ✗ doctype preserved/prepended"; fail=$((fail+1)); }
 else
   rc=$?

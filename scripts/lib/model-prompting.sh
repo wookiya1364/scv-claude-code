@@ -1071,84 +1071,60 @@ scv_mp_gate_reason_sub() {
 }
 
 # @pure
-# 역할: 한 호출의 결과 바이트를 그 호출이 든 가이드 파일들에 크기 비율로 나눈다
-# 종류: 세기
-# 예: 'g.md' 900 'g.md=1000 c.md=500' → 'g.md=900'
-# 예: 'g.md+c.md' 1500 'g.md=1000 c.md=500' → 'g.md=1000 c.md=500'
-# 예: 'x.md' 900 'g.md=1000' → ""
-# <이름들("+" 구분)> <결과 바이트> <크기 표("이름=바이트" 공백 구분)> → 이름마다 더할 바이트("이름=바이트" 공백 구분).
-# 크기 표에 없는 이름은 뺀다. 이름이 하나면 결과 바이트 전부를, 여럿이면 크기 비율로 나눈다(소수는 버린다).
-scv_mp_guide_credit() {
-  local names="${1:-}" bytes="${2:-0}" sizes="${3:-}" n s total=0 out="" known="" rest
-  [[ "$bytes" =~ ^[0-9]+$ ]] || return 0
-  rest="$names+"
-  while [[ -n "$rest" ]]; do
-    n="${rest%%+*}"; rest="${rest#*+}"
-    [[ -n "$n" && " $sizes " == *" $n="* ]] || continue
-    s="${sizes#*" $n="}"; [[ " $sizes" == " $n="* ]] && s="${sizes#"$n="}"; s="${s%% *}"
-    [[ "$s" =~ ^[0-9]+$ ]] && (( s > 0 )) || continue
-    known="${known:+$known }$n=$s"; total=$(( total + s ))
-  done
-  (( total > 0 )) || return 0
-  for n in $known; do
-    s="${n#*=}"; n="${n%%=*}"
-    if [[ "$known" == *" "* ]]; then out="${out:+$out }$n=$(( bytes * s / total ))"; else out="$n=$bytes"; fi
-  done
-  printf '%s' "$out"
-}
-
-# @pure
-# 역할: 대화 기록의 사건 줄들을 접어 가이드 파일마다 모델에게 간 바이트를 쌓는다(경계 "B" 는 모두 비운다)
+# 역할: 대화 기록의 사건 줄들을 접어, 모델에게 간 원문 줄을 그 줄을 실은 메시지마다 쌓는다(요약 경계는 남긴 메시지의 것만 둔다)
 # 종류: 꺼내기
-# 예: '' $'C\x1ft1\x1fg.md\nO\x1ft1\x1f900' 'g.md=1000' → 'r:g.md:900'
-# 예: 'r:g.md:900' 'B' 'g.md=1000' → ""
-# 예: '' $'C\x1ft1\x1fg.md' 'g.md=1000' → 'p:t1:g.md'
-# <상태(공백 구분 낱말)> <사건 줄들> <크기 표> → 새 상태. 상태의 낱말: "r:<이름>:<쌓인 바이트>" = 그 파일을 든 호출들의 결과 글 크기,
-# "p:<호출 id>:<이름들>" = 결과를 아직 못 본 호출(다음 훑기가 이어받는다). 사건 줄(효과부가 대화 기록에서 차례대로 뽑는다):
-# "B" = 요약 경계 — 상태를 비운다(경계 앞의 읽기는 그 뒤 컨텍스트에 없다). "C\x1f<id>\x1f<이름들>" = 가이드 파일을 이름으로 든
-# 도구 호출. "O\x1f<id>\x1f<바이트>" = 그 호출의 결과 글 크기 — 기다리던 호출이면 나눠 쌓는다. 모르는 줄 · 모르는 id 는 버린다.
+# 예: '' $'O\x1fu1\x1fg.md=1-9' → 'm:u1:g.md=1-9'
+# 예: 'm:u1:g.md=1-9 m:u2:c.md=1-5' $'B\x1fu2+u7' → 'm:u2:c.md=1-5'
+# 예: 'm:u1:g.md=1-9' 'B' → ""
+# <상태(공백 구분 낱말)> <사건 줄들> → 새 상태. 상태의 낱말 "m:<메시지 id>:<이름>=<칸들>" = 그 메시지가 실은 원문의 칸 번호
+# ("1-9+12" 꼴 — 칸은 원문의 글 50바이트마다 하나). 사건 줄(효과부가 대화 기록에서 차례대로 뽑는다):
+# "O\x1f<메시지 id>\x1f<이름>=<칸들>" = 도구 결과에 든 원문 줄의 칸.
+# "B\x1f<메시지 id>+<메시지 id>…" = 요약 경계와, 경계 뒤에도 문맥에 남긴 메시지들 — 남기지 않은 메시지의 읽기는 그 뒤 문맥에 없다.
+# 목록이 없는 경계("B")는 모두 비운다. 모르는 줄은 버린다.
 scv_mp_guide_fold() {
-  local st="${1:-}" ev="${2:-}" sizes="${3:-}" line kind id val us=$'\x1f' w new names add a n cur
+  local st="${1:-}" ev="${2:-}" line id val us=$'\x1f' w new
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" == "B" ]]; then st=""; continue; fi
-    kind="${line%%"$us"*}"; [[ "$kind" == "C" || "$kind" == "O" ]] || continue
-    id="${line#*"$us"}"; val="${id#*"$us"}"; id="${id%%"$us"*}"
-    [[ -n "$id" && -n "$val" && "$id$val" != *[[:space:]:\*\?\[]* ]] || continue
-    if [[ "$kind" == "C" ]]; then
-      [[ " $st " == *" p:$id:"* ]] || st="${st:+$st }p:$id:$val"
-      continue
-    fi
-    names=""; new=""
-    for w in $st; do
-      if [[ "$w" == "p:$id:"* ]]; then names="${w#p:"$id":}"; else new="${new:+$new }$w"; fi
-    done
-    [[ -n "$names" ]] || continue
-    st="$new"; add="$(scv_mp_guide_credit "$names" "$val" "$sizes")"
-    for a in $add; do
-      n="${a%%=*}"; a="${a#*=}"; cur=0; new=""
+    if [[ "$line" == "B" || "$line" == "B$us"* ]]; then
+      id="${line#B}"; id="${id#"$us"}"; new=""
       for w in $st; do
-        if [[ "$w" == "r:$n:"* ]]; then cur="${w##*:}"; [[ "$cur" =~ ^[0-9]+$ ]] || cur=0; else new="${new:+$new }$w"; fi
+        val="${w#m:}"; val="${val%%:*}"
+        [[ "$w" == m:*:*=* && -n "$val" && "+$id+" == *"+$val+"* ]] && new="${new:+$new }$w"
       done
-      st="${new:+$new }r:$n:$(( cur + a ))"
-    done
+      st="$new"; continue
+    fi
+    [[ "$line" == "O$us"*"$us"* ]] || continue
+    id="${line#"O$us"}"; val="${id#*"$us"}"; id="${id%%"$us"*}"
+    [[ "$id" =~ ^[A-Za-z0-9._-]+$ && "$val" =~ ^[A-Za-z0-9._-]+=[0-9][0-9+-]*$ ]] || continue
+    [[ " $st " == *" m:$id:$val "* ]] || st="${st:+$st }m:$id:$val"
   done <<< "$ev"
   printf '%s' "$st"
 }
 
 # @pure
-# 역할: 필요한 가이드 파일 중 모델에게 간 글이 크기의 90% 에 못 미친 것의 이름을 고른다
+# 역할: 필요한 가이드 파일 중 모델에게 간 칸이 원문 칸의 90% 에 못 미친 것의 이름을 고른다
 # 종류: 꺼내기
-# 예: 'r:g.md:900' 'g.md=1000 c.md=500' → 'c.md'
-# 예: 'r:g.md:899' 'g.md=1000' → 'g.md'
-# 예: 'r:g.md:900 r:c.md:450' 'g.md=1000 c.md=500' → ""
-# <상태> <필요한 파일의 크기 표> → 덜 읽은 이름들(공백 구분, 표의 차례). 크기를 모르는 파일(0 · 숫자 아님)은 따지지 않는다.
+# 예: 'm:u1:g.md=1-9' 'g.md=10 c.md=5' → 'c.md'
+# 예: 'm:u1:g.md=1-8' 'g.md=10' → 'g.md'
+# 예: 'm:u1:g.md=1-5 m:u2:g.md=4-8+10' 'g.md=10' → ""
+# <상태> <필요한 파일의 칸 수 표("이름=칸 수" 공백 구분)> → 덜 읽은 이름들(공백 구분, 표의 차례). 여러 메시지가 실은 칸은
+# 합쳐 세고, 같은 칸은 한 번만 센다. 칸 수를 모르는 파일(0 · 숫자 아님)은 따지지 않는다.
 scv_mp_guide_missing() {
-  local st="${1:-}" need="${2:-}" e n s w got out=""
+  local st="${1:-}" need="${2:-}" e n s w r a b i got out="" seen
   for e in $need; do
     n="${e%%=*}"; s="${e#*=}"
     [[ -n "$n" && "$s" =~ ^[0-9]+$ ]] && (( s > 0 )) || continue
-    got=0
-    for w in $st; do [[ "$w" == "r:$n:"* ]] && { got="${w##*:}"; [[ "$got" =~ ^[0-9]+$ ]] || got=0; }; done
+    got=0; seen=()
+    for w in $st; do
+      [[ "$w" == m:*:"$n="* ]] || continue
+      (( got * 100 < s * 90 )) || break
+      r="${w##*=}+"
+      while [[ -n "$r" ]]; do
+        a="${r%%+*}"; r="${r#*+}"; b="${a##*-}"; a="${a%%-*}"
+        [[ "$a" =~ ^[1-9][0-9]*$ && "$b" =~ ^[1-9][0-9]*$ ]] || continue
+        (( b <= s )) || b=$s
+        for (( i = a; i <= b; i++ )); do [[ -n "${seen[i]:-}" ]] || { seen[i]=1; got=$((got + 1)); }; done
+      done
+    done
     (( got * 100 >= s * 90 )) || out="${out:+$out }$n"
   done
   printf '%s' "$out"
@@ -1157,10 +1133,10 @@ scv_mp_guide_missing() {
 # @pure
 # 역할: 필요한 가이드 파일을 모두 읽었으면 loaded, 덜 읽은 것이 있으면 load 로 정한다
 # 종류: 판정/gate
-# 예: 'r:g.md:950' 'g.md=1000' → "loaded"
-# 예: '' 'g.md=1000' → "load"
-# 예: N 'g.md=1000' → ""
-# <상태 또는 "N"(판단 못 함)> <필요한 파일의 크기 표> → loaded(마지막 요약 경계 뒤에 필요한 글이 모델에게 갔다) | load | 빈 값
+# 예: 'm:u1:g.md=1-10' 'g.md=10' → "loaded"
+# 예: '' 'g.md=10' → "load"
+# 예: N 'g.md=10' → ""
+# <상태 또는 "N"(판단 못 함)> <필요한 파일의 칸 수 표> → loaded(필요한 글이 모델에게 갔고 문맥에 남아 있다) | load | 빈 값
 # (판단 못 함 · 따질 파일 없음 — 이 기능 전의 판단으로 간다).
 scv_mp_guide_decide() {
   local st="${1:-}" need="${2:-}"

@@ -148,7 +148,7 @@ matches_tag() {
   [[ -z "$TAG_FILTER" ]] && return 0
   [[ ! -f "$plan" ]] && return 1
   local tags; tags=$(yaml_get_list "$plan" tags | tr '\n' ' ')
-  printf ' %s ' "$tags" | grep -qF " $TAG_FILTER "
+  grep -qF " $TAG_FILTER " <<<" $tags "
 }
 
 # Check --only / --skip list membership
@@ -381,7 +381,7 @@ memo_prerun_shared() {
   if [[ $has_loop -eq 1 ]]; then
     for f in core/tests/test-*.sh; do
       [[ -f "$f" ]] || continue
-      head -30 "$f" | grep -q '^# scv-test: aggregate' && continue   # 묶음은 조각이 대신 돈다
+      grep -q '^# scv-test: aggregate' <<<"$(head -30 "$f")" && continue  # 묶음은 조각이 대신 돈다
       key="bash $f"; core_keys+=("$key")
       [[ $'\n'"$(printf '%s\n' "${keys[@]}")"$'\n' == *$'\n'"$key"$'\n'* ]] || keys+=("$key")
     done
@@ -393,7 +393,7 @@ memo_prerun_shared() {
   [[ $QUIET -eq 0 ]] && echo "  ↺ shared tests: ${#keys[@]} distinct, $jobs at a time"
   for (( i = 0; i != ${#keys[@]}; i++ )); do
     key="${keys[i]}"; file="${key#bash }"; file="${file%% *}"
-    if [[ -f "$file" ]] && head -30 "$file" | grep -q '^# scv-test: serial'; then serial+=("$i"); continue; fi
+    if [[ -f "$file" ]] && grep -q '^# scv-test: serial' <<<"$(head -30 "$file")"; then serial+=("$i"); continue; fi
     while (( $(jobs -rp | wc -l) >= jobs )); do wait -n; done
     # 0.81.0+ — 겹쳐 도는 묶음 안은 하나씩(SCV_TEST_JOBS=1): 묶음마다 다시 코어 수만큼 돌면 동시에 100개 넘게 겹쳐
     # 컴퓨터가 멈춘 듯 느려지고(부하 75 / 코어 11, 2026-11-04) 시간 한도 시험이 흔들렸다. 혼자 다시 도는 아래 단계는 그대로.

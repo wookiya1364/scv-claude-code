@@ -21,6 +21,7 @@ A="$TMP/after"; mkdir -p "$A/lib"; cp "$B/lib/t.sh" "$A/lib/t.sh"
 SCV_PB_GPU_TOOL=none "$BASH" "$PB" compare --before "$B" --base "$A" --catalog "$B/cat" --only t_once --only t_up --only t_rev --only t_both --only t_each --pairs 6 > "$TMP/same.md"; st=$?
 eq "S15 the same code before and after: exit 0" 0 "$st"
 eq "S15 all five pass" 5 "$(grep -c '^| t_[a-z]* | 통과 |' "$TMP/same.md")"
+[[ $st -eq 0 ]] || grep '^| t_' "$TMP/same.md" | sed 's/^/      /'   # 실패하면 잰 값을 보인다 — 무엇이 넘었는지 로그에 남게
 # 답은 같고 느리기만 한 판: 한 번 부르던 것을 줄마다 부른다
 cat >> "$A/lib/t.sh" <<'LIB'
 t_once() { local l; while IFS= read -r l; do printf '%s\n' "$l" | tr 'a-z' 'A-Z'; done <<< "$1"; }

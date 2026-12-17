@@ -127,8 +127,8 @@ if (( IS_CORE_REPO )); then
   n="$( cd "$REPO" && grep -ril "$W" docs README.md tests 2>/dev/null | wc -l )"; (( n == 0 )) && ok "docs·README·루트 tests 에 옛 스킬 이름 없음" || fail "옛 스킬 이름 남음(저장소): $( cd "$REPO" && grep -ril "$W" docs README.md tests | head -5 | tr '\n' ' ')"
 fi
 ! grep -q 'scv_graph_skill_available' "$CORE/scripts/lib/host-profile.sh" && ok "감지 함수 제거" || fail "scv_graph_skill_available 남음"
-! bash "$CORE/scripts/install-deps.sh" --check 2>&1 | grep -qi "$W" && ! bash "$CORE/scripts/install-deps.sh" --print 2>&1 | grep -qi "$W" && ok "install-deps 출력에 옛 스킬 이름 없음" || fail "install-deps 옛 스킬 이름"
-! ( cd "$P" && bash "$CORE/scripts/help.sh" 2>&1 | grep -qi "$W" ) && ok "help.sh 의존성 표에 옛 스킬 이름 없음" || fail "help.sh 옛 스킬 이름"
+! grep -qi "$W" <<<"$(bash "$CORE/scripts/install-deps.sh" --check 2>&1; bash "$CORE/scripts/install-deps.sh" --print 2>&1)" && ok "install-deps 출력에 옛 스킬 이름 없음" || fail "install-deps 옛 스킬 이름"
+! grep -qi "$W" <<<"$(cd "$P" && bash "$CORE/scripts/help.sh" 2>&1)" && ok "help.sh 의존성 표에 옛 스킬 이름 없음" || fail "help.sh 옛 스킬 이름"
 
 echo "── [T11] gitignore · 설정 ──"
 grep -q '^scv/\.graph/' "$CORE/template/.gitignore.fragment" && ! grep -qi "$W" "$CORE/template/.gitignore.fragment" && ok "템플릿 fragment: scv/.graph/, 옛 항목 없음" || fail "fragment"

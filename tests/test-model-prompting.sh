@@ -157,7 +157,7 @@ grep -qx 'GUIDE_MARK: model-a' <<<"$o_mark" && c=$((c + 1))
 grep -qx 'GUIDE: loaded model-a' <<<"$o2" && ! grep -q 'GUIDE_FILE' <<<"$o2" && c=$((c + 1))
 grep -qx 'GUIDE: load model-b' <<<"$o3" && grep -qx "GUIDE_FILE: $WORK/guides/model-b.md" <<<"$o3" && grep -q '^GUIDE_STALE: 149 days old' <<<"$o3" && c=$((c + 1))
 # 요청이 실린 호출은 가이드 줄만 낸다 — 옛 대화 머리(ARG_CONTEXT · PROTOCOL …)는 없다
-head -1 <<<"$o1" | grep -qx 'GUIDE: load model-a' && ! grep -qE '^(ARG_CONTEXT|ARG_CONVERSATION|UNFINISHED_CONVERSATIONS|LEGACY_CONVERSATIONS|PROTOCOL): ' <<<"$o1" && c=$((c + 1))
+[[ "${o1%%$'\n'*}" == 'GUIDE: load model-a' ]] &&! grep -qE '^(ARG_CONTEXT|ARG_CONVERSATION|UNFINISHED_CONVERSATIONS|LEGACY_CONVERSATIONS|PROTOCOL): ' <<<"$o1" && c=$((c + 1))
 if [[ $c -eq 5 ]]; then ok "OK [T2] load→loaded→load"; else fail "[T2] $c/5"; printf '%s\n---\n%s\n---\n%s\n' "$o1" "$o2" "$o3" | sed 's/^/      /'; fi
 
 echo

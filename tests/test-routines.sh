@@ -45,7 +45,7 @@ PASS=0; FAIL=0
 fail() { echo "  ✖ FAIL: $1"; FAIL=$((FAIL + 1)); }
 ok()   { echo "  ✓ $1"; PASS=$((PASS + 1)); }
 has()  { grep -qF -- "$2" "$1" && ok "$3" || fail "$3 — '$2' not in ${1#"$REPO_ROOT/"}"; }
-out_has() { printf '%s' "$2" | grep -qF -- "$1" && ok "$3" || fail "$3 — got: $(printf '%s' "$2" | head -3)"; }
+out_has() { grep -qF -- "$1" <<<"$2" && ok "$3" || fail "$3 — got: $(printf '%s' "$2" | head -3)"; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -216,11 +216,11 @@ N_IDS="$(grep -c '"id":' "$ACTIONS")"
 [[ "$N_IDS" -eq 23 ]] && ok "actions.json declares 23 actions" || fail "expected 23 actions, got $N_IDS"
 N_ROUTINE="$(grep -c '"id": "routine"' "$ACTIONS")"
 [[ "$N_ROUTINE" -eq 1 ]] && ok "routine appears exactly once" || fail "routine appears $N_ROUTINE times"
-grep -A4 '"id": "routine"' "$ACTIONS" | grep -q '"owner": "core"' \
+grep -q '"owner": "core"' <<<"$(grep -A4 '"id": "routine"' "$ACTIONS")" \
   && ok "routine is core-owned" || fail "routine owner is not core"
-grep -A4 '"id": "routine"' "$ACTIONS" | grep -q '"protocol": "protocols/routine.md"' \
+grep -q '"protocol": "protocols/routine.md"' <<<"$(grep -A4 '"id": "routine"' "$ACTIONS")" \
   && ok "routine protocol path declared" || fail "routine protocol path wrong"
-grep -A4 '"id": "routine"' "$ACTIONS" | grep -q '"entrypoint": "scripts/routine.sh"' \
+grep -q '"entrypoint": "scripts/routine.sh"' <<<"$(grep -A4 '"id": "routine"' "$ACTIONS")" \
   && ok "routine entrypoint declared" || fail "routine entrypoint wrong"
 [[ -f "$STANDARD_ROOT/protocols/routine.md" && -f "$STANDARD_ROOT/scripts/routine.sh" ]] \
   && ok "declared protocol + entrypoint exist on disk" || fail "declared routine files missing"

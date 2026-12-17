@@ -238,6 +238,12 @@ equivalents; a cell naming an exception is never refused). A subagent's write fo
 session that delegated it, with a reason that hands the edit back to the lead. Writes inside the workflow tree
 (the records) are never refused for the scope.
 
+Since v0.129.0 a subagent's shell command that calls `model-prompting.sh mark` or `register` is refused, in
+`gate-bash`, with one line that says no registration is needed and the work goes on without it: what the
+subagent read is in the subagent's own transcript, so the call could only be refused as "not read", or — if
+accepted — overwrite the registration of the session that delegated the work. Reading the script, its `status`,
+and text that only mentions the command are not touched; `SCV_GUARD_RULE_P=off` switches this off too.
+
 ## Rule H — removed (was: a person's turn calls help before any other tool, v0.80.0 – 0.109.0)
 
 Removed: it refused every tool until the turn had called help, because the model wrote the conversation record

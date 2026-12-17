@@ -543,7 +543,7 @@ fi
 # 아직 없으면 아무것도 하지 않는다.
 if [[ $DRY_RUN -eq 0 && -f "$STANDARD_ROOT/scripts/settings-merge.sh" ]]; then
   MERGE_OUT="$(bash "$STANDARD_ROOT/scripts/settings-merge.sh" --project-dir "$PROJECT_DIR" 2>&1 || true)"
-  if printf '%s' "$MERGE_OUT" | grep -q '^added '; then
+  if grep -q '^added ' <<<"$MERGE_OUT"; then
     CHANGES+=("SETTINGS  $(printf '%s' "$MERGE_OUT" | head -n 1)")
   fi
 fi

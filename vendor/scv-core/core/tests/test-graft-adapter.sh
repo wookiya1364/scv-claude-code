@@ -141,7 +141,7 @@ printf '{"SCV_GRAFT":"off"}\n' > "$P/scv/scv_settings.json"; rm -f "$WORK/calls.
 [[ "$(run_in "$P" "$F" bash "$GRAFT" status)" == "GRAFT_STATUS: off" && ! -e "$WORK/calls.log" ]] && ok "SCV_GRAFT=off → off, 호출 없음" || fail "off"
 rm -f "$P/scv/scv_settings.json"
 pr="$(bash "$ID" --print 2>/dev/null)"; grep -q 'graft' <<<"$pr" && grep -q -- '--no-hooks --no-statusline' <<<"$pr" && grep -q 'telemetry disable' <<<"$pr" && ok "--print 에 graft 안내 한 줄" || fail "install-deps print"
-c1="$(bash "$ID" --check >/dev/null 2>&1; echo $?)"; c2="$(PATH="$F:$PATH" bash "$ID" --check >/dev/null 2>&1; echo $?)"; [[ "$c1" == "$c2" ]] && ! bash "$ID" --check 2>&1 | grep -q '\[.\] graft' && ok "--check 는 graft 를 세지 않는다" || fail "check counts graft: $c1 vs $c2"
+c1="$(bash "$ID" --check >/dev/null 2>&1; echo $?)"; c2="$(PATH="$F:$PATH" bash "$ID" --check >/dev/null 2>&1; echo $?)"; [[ "$c1" == "$c2" ]] && ! grep -q '\[.\] graft' <<<"$(bash "$ID" --check 2>&1)" && ok "--check 는 graft 를 세지 않는다" || fail "check counts graft: $c1 vs $c2"
 jq -e '._doc.SCV_GRAFT and .SCV_GRAFT=="auto"' "$CORE/template/scv/scv_settings.example.json" >/dev/null && ok "설정 예시 SCV_GRAFT" || fail "settings example"
 if [[ -f "$CORE/scripts/check-purity.sh" ]]; then
   OUT="$(bash "$CORE/scripts/check-purity.sh" "$LIB" 2>&1)"; grep -q '^OK  purity' <<<"$OUT" && ok "순수성 계약 통과" || fail "순수성: $(head -2 <<<"$OUT")"
@@ -152,7 +152,7 @@ echo "── [T10] 안내 한 줄 (0.55.0) — 언제 나오고 언제 침묵하
 h="$(printf 'a/b.ts\nc.sh\nREADME\nd.py\n' | scv_graft_ext_histogram)"; [[ "$(scv_graft_supported_count "$h")" == "2" ]] && ok "히스토그램 → 지원 파일 수 2 (ts, py; sh·확장자 없음 제외)" || fail "supported_count: $(scv_graft_supported_count "$h")"
 [[ -z "$(scv_graft_notice absent 0)" && -z "$(scv_graft_notice ready 5)" && -z "$(scv_graft_notice off 5)" ]] && ok "지원 파일 0 · ready · off → 침묵" || fail "notice 침묵 조건"
 [[ "$(scv_graft_notice absent 3)" == *"$SCV_GRAFT_INSTALL_CMD"* && "$(scv_graft_notice no-graph 3)" == *"$SCV_GRAFT_INIT_CMD"* ]] && ok "absent → 설치 명령, no-graph → init 명령" || fail "notice 문구"
-! scv_graft_notice absent 3 | grep -qiE 'overrid|precedence|우선' && ok "안내 문구에 우선순위 어휘 없음 (규칙 헌법 검사 a)" || fail "안내에 우선순위 어휘"
+! grep -qiE 'overrid|precedence|우선' <<<"$(scv_graft_notice absent 3)" && ok "안내 문구에 우선순위 어휘 없음 (규칙 헌법 검사 a)" || fail "안내에 우선순위 어휘"
 # 효과부: 지원 언어가 없는 저장소는 침묵
 P=$(mkproj p10); rm -f "$P/a.ts"; ( cd "$P" && git rm -q --cached a.ts && git -c user.name=t -c user.email=t@t commit -qm rm ) 2>/dev/null; printf 'x\n' > "$P/only.sh"; ( cd "$P" && git add -A && git -c user.name=t -c user.email=t@t commit -qm sh ) 2>/dev/null
 o="$(run_in "$P" "" bash "$GRAFT" status)"; [[ "$o" == "GRAFT_STATUS: absent" ]] && ok "셸 파일만 있는 저장소 → 안내 없음" || fail "shell-only: $o"

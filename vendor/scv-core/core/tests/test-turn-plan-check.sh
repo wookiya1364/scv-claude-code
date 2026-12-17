@@ -45,6 +45,9 @@ W() { bash "$TC" touch --session s1 --kind write "$1"; }
 SH() { bash "$TC" touch --session s1 --kind shell; }
 ed() { W src/a.ts; printf 'x\n' >> src/a.ts; }
 plan() { cat scv/promote/p1/PLAN.md; }
+# @effect has
+# 이유: 계획 파일을 읽는다
+has() { grep -q -- "$1" scv/promote/p1/PLAN.md; }   # <찾을 글> → 계획에 그 글이 있으면 0
 
 # T1 — 셸로 코드 수정, 계획 기록 없음 → 막힘 · 막는 말 한 줄에 명령
 reset; start; ed
@@ -57,7 +60,7 @@ else bad "T1 $out"; fi
 reset; start "방패 옵션 바꿔라"; ed
 H "bash $PL append p1 --after 2 --step '방패 옵션 글 바꿈 — x' --why '사용자 요청'"
 v="$(verdict)"; id="$(tid)"
-if [[ "$v" == pass ]] && plan | grep -q "요청: 방패 옵션 바꿔라 (요청 $id)"; then ok "T2 append → pass, 원문 · 번호 붙음"
+if [[ "$v" == pass ]] && has "요청: 방패 옵션 바꿔라 (요청 $id)"; then ok "T2 append → pass, 원문 · 번호 붙음"
 else bad "T2 v=$v"; plan | tail -5 >&2; fi
 
 # T3 — 계획 안 일 + progress 한 줄 → 통과
@@ -82,7 +85,7 @@ printf -- '- **2026-11-09 진행** — 1단계 끝: x\n' >> scv/promote/p1/PLAN.
 reset; start "칼 갈기 옵션 이상하다"; ed
 H "bash $PL append p1 --after 1 --step x --why x"
 v="$(verdict)"
-if [[ "$v" == pass ]] && plan | grep -q '요청: 칼 갈기 옵션 이상하다 (요청 '; then ok "T5 엉터리 append → pass, 원문 붙음"
+if [[ "$v" == pass ]] && has '요청: 칼 갈기 옵션 이상하다 (요청 '; then ok "T5 엉터리 append → pass, 원문 붙음"
 else bad "T5 v=$v"; fi
 
 # T6 — 이번 턴 것만 (D · D2 · E · F)
@@ -101,9 +104,15 @@ grep -qx 'TURN_PLAN: block' <<<"$out" && grep -q '진행 중 계획이 없다' <
 G="$WORK/nogit"; mkdir -p "$G/scv/journal" "$G/d"
 ( cd "$G/d" && i=0; while (( i < 1000 )); do printf '%s' "$i" > "f$i.txt"; i=$((i + 1)); done )
 cd "$G"
-t0="$(now_ms)"; printf 'x' | bash "$TC" start --session s1; t1="$(now_ms)"
+# 넘으면 처음 상태부터 다시 재서 세 번 가운데 가장 빠른 값을 본다(T12 도 같다) — 느려진 코드는 세 번 다 넘고, 잠깐 바쁜
+# 컴퓨터는 그렇지 않다(2026-12 맥 러너 14번: T8 119 ~ 238ms · T12 923 ~ 1,610ms). 한도는 그대로다.
+for _ in 1 2 3; do
+  rm -rf "$G/scv/journal"; mkdir -p "$G/scv/journal"
+  t0="$(now_ms)"; printf 'x' | bash "$TC" start --session s1; t1="$(now_ms)"; ms=$((t1 - t0))
+  [[ $ms -ge 300 ]] || break
+done
 W d/f1.txt; printf 'z' >> d/f1.txt
-v="$(verdict)"; ms=$((t1 - t0))
+v="$(verdict)"
 cd "$R"
 [[ "$v" == block && $ms -lt 300 ]] && ok "T8 git 아님 → block, 사진 ${ms}ms" || bad "T8 v=$v ms=$ms"
 
@@ -126,21 +135,24 @@ printf 'bash %s exempt --kind misc --why x' "$PL" | bash "$TC" receipt --session
 # T11 — 2번 막히면 통과 + 기록 없음 한 줄
 reset; start; ed
 v1="$(verdict)"; v2="$(verdict)"; v3="$(verdict)"
-if [[ "$v1 $v2 $v3" == "block block pass-unrecorded" ]] && plan | grep -q '기록 없음\*\* — 파일 1개를 바꾼 턴' \
+if [[ "$v1 $v2 $v3" == "block block pass-unrecorded" ]] && has '기록 없음\*\* — 파일 1개를 바꾼 턴' \
    && grep -q '계획 기록 없음' scv/journal/.turn-plan.log; then ok "T11 block · block · pass-unrecorded + 기록 없음 줄"
 else bad "T11 $v1 $v2 $v3"; fi
 
 # T12 — 선택 답 17개를 이력에 바로 · 1초 안, 훅 입력(JSON) 한 개도
 # 답은 이번 턴이 다룬 계획에 적힌다 — 그래서 턴을 시작하고 계획에 진행을 먼저 남긴다.
-reset; start; H "bash $PL progress p1 --step 1 --note '버튼 자리 잡음'"
-t0="$(now_ms)"
-i=1; while (( i <= 17 )); do bash "$TC" choice --question "질문 $i" --answer "답 $i" >/dev/null; i=$((i + 1)); done
-t1="$(now_ms)"
+for _ in 1 2 3; do
+  reset; start; H "bash $PL progress p1 --step 1 --note '버튼 자리 잡음'"
+  t0="$(now_ms)"
+  i=1; while (( i <= 17 )); do bash "$TC" choice --question "질문 $i" --answer "답 $i" >/dev/null; i=$((i + 1)); done
+  t1="$(now_ms)"; ms=$((t1 - t0))
+  [[ $ms -ge 2000 ]] || break
+done
 printf '%s' '{"session_id":"s1","tool_input":{"questions":[{"question":"어떻게 할까요?"}]},"tool_response":{"answers":{"어떻게 할까요?":"추천대로"}}}' \
   | CLAUDE_PLUGIN_ROOT="$CORE" bash "$CORE/template/hooks/on-choice-answer.sh"
-nq="$(plan | grep -c ' 선택\*\* — 답: ')"; ms=$((t1 - t0))
+nq="$(plan | grep -c ' 선택\*\* — 답: ')"
 first="$(plan | grep -m1 ' 선택\*\* — 답: ' | sed 's/.*답: //')"
-if [[ $nq == 18 && "$first" == "답 1" && $ms -lt 2000 ]] && plan | grep -q '답: 추천대로'; then ok "T12 선택 답 17 + 훅 1 = 18줄, 순서 그대로, ${ms}ms"
+if [[ $nq == 18 && "$first" == "답 1" && $ms -lt 2000 ]] && has '답: 추천대로'; then ok "T12 선택 답 17 + 훅 1 = 18줄, 순서 그대로, ${ms}ms"
 else bad "T12 nq=$nq first=$first ms=$ms"; fi
 
 
@@ -151,7 +163,7 @@ r2=0; bash "$PL" append p1 --after 1 --step '환불 버튼 — z' --why x >/dev/
 v1="$(verdict)"
 r3=0; bash "$PL" progress p1 --step 1 --note '결제 버튼 색' >/dev/null 2>&1 || r3=$?
 r4=0; bash "$PL" append p1 --after 1 --step '환불 버튼 — z' --why '사용자가 같은 목표라 함' --accept-conflict >/dev/null 2>&1 || r4=$?
-if [[ "$r1 $r2 $v1 $r3 $r4" == "3 3 block 0 0" ]] && plan | grep -q '^2\. 환불 버튼 — z$'; then ok "T16 하지 않음 겹침 → progress 3 · append 3 · 판정 block, 겹치지 않으면 0, 물은 뒤 적힘"
+if [[ "$r1 $r2 $v1 $r3 $r4" == "3 3 block 0 0" ]] && has '^2\. 환불 버튼 — z$'; then ok "T16 하지 않음 겹침 → progress 3 · append 3 · 판정 block, 겹치지 않으면 0, 물은 뒤 적힘"
 else bad "T16 $r1 $r2 $v1 $r3 $r4"; fi
 
 # T17 — 대시보드가 켜져 있으면 단계 보고 도구 호출이 있어야 끝남, 꺼져 있으면 진행 줄로 충분
@@ -265,7 +277,7 @@ else bad "T18 $out / $v2"; fi
 
 # T19 — 진행 줄의 시작 · 막힘 상태
 reset; bash "$PL" progress p1 --step 1 --state doing --note 시작함 >/dev/null; bash "$PL" progress p1 --step 2 --state blocked --note '키 없음' >/dev/null
-if plan | grep -q '1단계 시작: 시작함' && plan | grep -q '2단계 막힘: 키 없음'; then ok "T19 진행 줄 시작 · 막힘"; else bad "T19"; fi
+if has '1단계 시작: 시작함' && has '2단계 막힘: 키 없음'; then ok "T19 진행 줄 시작 · 막힘"; else bad "T19"; fi
 
 
 # T20 — 호스트 프로필 검사가 대시보드 켜짐 두 키를 받고, 짝이 없거나 상대 경로면 거절 (0.87.1 — 0.87.0 래퍼 릴리스가 여기서 막혔다)
@@ -337,11 +349,11 @@ a="$(scv_tc_abs_paths /r $'a.ts\nsrc/b.ts')"; m="$(scv_tc_mine_only $'/r/a\n/r/b
 
 # T27 — --state 없는 progress 는 '시작' (끝은 직접 말할 때만, 0.87.4)
 reset; bash "$PL" progress p1 --step 2 --note '측정 중' >/dev/null
-if plan | grep -q '2단계 시작: 측정 중$' && ! plan | grep -q '2단계 끝'; then ok "T27 상태 없는 progress → 시작"; else bad "T27 $(plan | grep 단계)"; fi
+if has '2단계 시작: 측정 중$' && ! has '2단계 끝'; then ok "T27 상태 없는 progress → 시작"; else bad "T27 $(plan | grep 단계)"; fi
 
 # T28 — --state done 은 그대로 '끝'
 reset; bash "$PL" progress p1 --step 2 --state done --note '다 함' >/dev/null
-plan | grep -q '2단계 끝: 다 함$' && ok "T28 --state done → 끝" || bad "T28 $(plan | grep 단계)"
+has '2단계 끝: 다 함$' && ok "T28 --state done → 끝" || bad "T28 $(plan | grep 단계)"
 
 # T29 — 막힘 안내문이 끝 · 진행을 나눠 보여 줌
 # shellcheck source=../scripts/lib/turn-check.sh
@@ -353,8 +365,8 @@ if [[ "$m" == *"--state doing"* && "$m" == *"--state done"* && "$m" == *"끝났�
 reset
 printf -- '---\ntitle: t\nslug: p1\nstatus: in_progress\n---\n\n## Suggested path\n\n1. 하나\n2. 둘\n3. 셋\n\n## 변경 이력\n\n- **2026-11-09 진행** — 1단계 끝: a\n\n- **2026-11-09 진행** — 2단계 끝: b\n  - 요청: x (요청 ab)\n\n- **2026-11-09 추가** — 1단계 뒤에 새 단계\n  - 새 단계: 옛것\n\n- **2026-11-09 진행** — 3단계 시작: c\n\n## Links\n' > scv/promote/p1/PLAN.md
 bash "$PL" append p1 --after 1 --step '새것 — n' --why x >/dev/null
-if plan | grep -q '1단계 끝: a$' && plan | grep -q '3단계 끝: b$' && plan | grep -q '4단계 시작: c$' \
-   && plan | grep -q '추가\*\* — 1단계 뒤에 새 단계$' && plan | grep -q '^2\. 새것 — n$' && ! plan | grep -q '2단계 끝: b'; then
+if has '1단계 끝: a$' && has '3단계 끝: b$' && has '4단계 시작: c$' \
+   && has '추가\*\* — 1단계 뒤에 새 단계$' && has '^2\. 새것 — n$' && ! has '2단계 끝: b'; then
   ok "T30 끼우기 → 뒤 진행 줄 번호 +1, 추가 줄 그대로"
 else bad "T30 $(plan | grep -E '단계|^[0-9]\.')"; fi
 
@@ -423,8 +435,8 @@ att='@"/Users/x/uploads/s1/shot@2x.png" 이 화면처럼 방패 옵션을 고쳐
 reset; start "$att"; ed
 H "bash $PL progress p1 --step 2 --note '방패 옵션 고침'"
 v="$(verdict)"; id="$(tid)"
-if [[ "$v" == pass ]] && plan | grep -q "요청: \[첨부\] 이 화면처럼 방패 옵션을 고쳐줘 (요청 $id)" \
-   && ! plan | grep -q '/Users/x' && ! grep -q '/Users/x' scv/journal/.turn-plan/req; then ok "T35 첨부 경로는 계획 기록 · 턴 상태에 없다, 나머지 글은 그대로"
+if [[ "$v" == pass ]] && has "요청: \[첨부\] 이 화면처럼 방패 옵션을 고쳐줘 (요청 $id)" \
+   && ! has '/Users/x' && ! grep -q '/Users/x' scv/journal/.turn-plan/req; then ok "T35 첨부 경로는 계획 기록 · 턴 상태에 없다, 나머지 글은 그대로"
 else bad "T35 v=$v"; plan | tail -3 >&2; fi
 # 첨부가 없는 요청은 한 글자도 바뀌지 않는다
 reset; start "방패 옵션 바꿔라 — 메일은 a@b.com"; ed

@@ -124,7 +124,7 @@ case "$cmd" in
     named="$(printf '%s\n%s\n' "$nodes" "$(printf '%s\n' "$marks" | sed 's/^.*=//')" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sort -u)"
     while IFS= read -r one; do
       [[ -z "$one" ]] && continue
-      printf '%s\n' "$known" | grep -qxF -- "$one" || { echo "✖ 흐름 자료에 없는 칸이다: $one — 명령을 돌리지 않았다" >&2; exit 2; }
+      grep -qxF -- "$one" <<<"$known" || { echo "✖ 흐름 자료에 없는 칸이다: $one — 명령을 돌리지 않았다" >&2; exit 2; }
     done <<< "$named"
     tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
     "$@" 2>&1 | tee "$tmp"

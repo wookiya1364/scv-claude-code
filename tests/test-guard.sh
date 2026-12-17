@@ -201,16 +201,16 @@ P="$(mk_project multi)"
 mkdir -p "$WORK/dirA" "$WORK/dirB"
 bashpay() { printf '{"cwd":"%s","session_id":"%s","tool_name":"Bash","tool_input":{"command":"bash %s/run.sh"}}' "$1" "$2" "$3"; }
 out="$(run "$P" gate-bash "$(bashpay "$P" m1 "$WORK/dirA")" SCV_GUARD_SCRIPTS="$WORK/dirA:$WORK/dirB")"
-ls "$P/state" 2>/dev/null | grep -q "^m1-" && pass "T29 the first listed directory mints" \
+grep -q "^m1-" <<<"$(ls "$P/state" 2>/dev/null)" && pass "T29 the first listed directory mints" \
                                            || fail "T29 the first listed directory did not mint"
 out="$(run "$P" gate-bash "$(bashpay "$P" m2 "$WORK/dirB")" SCV_GUARD_SCRIPTS="$WORK/dirA:$WORK/dirB")"
-ls "$P/state" 2>/dev/null | grep -q "^m2-" && pass "T29 the second listed directory mints" \
+grep -q "^m2-" <<<"$(ls "$P/state" 2>/dev/null)" && pass "T29 the second listed directory mints" \
                                            || fail "T29 the second listed directory did not mint (single-string regression)"
 out="$(run "$P" gate-bash "$(bashpay "$P" m3 "$WORK/dirC")" SCV_GUARD_SCRIPTS="$WORK/dirA:$WORK/dirB")"
-ls "$P/state" 2>/dev/null | grep -q "^m3-" && fail "T29 an unlisted directory minted" \
+grep -q "^m3-" <<<"$(ls "$P/state" 2>/dev/null)" && fail "T29 an unlisted directory minted" \
                                            || pass "T29 an unlisted directory does not mint"
 out="$(run "$P" gate-bash "$(bashpay "$P" m4 "$WORK/dirA")" SCV_GUARD_SCRIPTS="$WORK/dirA")"
-ls "$P/state" 2>/dev/null | grep -q "^m4-" && pass "T29 the single-value form still mints (compatibility)" \
+grep -q "^m4-" <<<"$(ls "$P/state" 2>/dev/null)" && pass "T29 the single-value form still mints (compatibility)" \
                                            || fail "T29 the single-value form broke"
 
 echo "=== patch-style payloads (no file_path field) ==="
@@ -315,13 +315,13 @@ echo "=== T32 — malformed SCV_GUARD_SCRIPTS entries are dropped, not matched =
 # mint-everything, which unlocks Rule A for free.
 P="$(mk_project malformed)"
 out="$(run "$P" gate-bash "$(printf '{"cwd":"%s","session_id":"w1","tool_name":"Bash","tool_input":{"command":"echo hello"}}' "$P")" SCV_GUARD_SCRIPTS="$WORK/dirA: :$WORK/dirB")"
-ls "$P/state" 2>/dev/null | grep -q "^w1-" && fail "T32 a whitespace entry minted on an arbitrary command" \
+grep -q "^w1-" <<<"$(ls "$P/state" 2>/dev/null)" && fail "T32 a whitespace entry minted on an arbitrary command" \
                                            || pass "T32 a whitespace-only entry does not mint"
 out="$(run "$P" gate-bash "$(printf '{"cwd":"%s","session_id":"w2","tool_name":"Bash","tool_input":{"command":"echo scripts"}}' "$P")" SCV_GUARD_SCRIPTS="scripts")"
-ls "$P/state" 2>/dev/null | grep -q "^w2-" && fail "T32 a relative entry minted on an arbitrary command" \
+grep -q "^w2-" <<<"$(ls "$P/state" 2>/dev/null)" && fail "T32 a relative entry minted on an arbitrary command" \
                                            || pass "T32 a relative entry does not mint"
 out="$(run "$P" gate-bash "$(bashpay "$P" w3 "$WORK/dirA")" SCV_GUARD_SCRIPTS=" $WORK/dirA : $WORK/dirB ")"
-ls "$P/state" 2>/dev/null | grep -q "^w3-" && pass "T32 surrounding whitespace is trimmed, the real entry mints" \
+grep -q "^w3-" <<<"$(ls "$P/state" 2>/dev/null)" && pass "T32 surrounding whitespace is trimmed, the real entry mints" \
                                            || fail "T32 a hand-wrapped list stopped minting"
 
 echo "=== T33 — an unwritable receipt FILE gets the same honest reason ==="

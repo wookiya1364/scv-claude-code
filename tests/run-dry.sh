@@ -1946,19 +1946,20 @@ grep -qF "Migrated v0.3.0 layout → scv/" <<<"$MIGRATE_OUT" \
   && pass "attachments migrate: stderr notice emitted" \
   || fail "attachments migrate: stderr notice missing"
 
-printf '%s' "$MIGRATE_OUT" | awk '/---FILES---/,/---LOG---/' | grep -qE '^scv/manifest\.json$' \
+MIGRATE_FILES="$(awk '/---FILES---/,/---LOG---/' <<<"$MIGRATE_OUT")"
+grep -qE '^scv/manifest\.json$' <<<"$MIGRATE_FILES" \
   && pass "attachments migrate: scv/manifest.json present on origin" \
   || fail "attachments migrate: scv/manifest.json absent"
 
-printf '%s' "$MIGRATE_OUT" | awk '/---FILES---/,/---LOG---/' | grep -qE '^manifest\.json$' \
+grep -qE '^manifest\.json$' <<<"$MIGRATE_FILES" \
   && fail "attachments migrate: root manifest.json still in tree" \
   || pass "attachments migrate: root manifest.json removed"
 
-printf '%s' "$MIGRATE_OUT" | awk '/---FILES---/,/---LOG---/' | grep -qE '^scv/old-slug/legacy\.webm$' \
+grep -qE '^scv/old-slug/legacy\.webm$' <<<"$MIGRATE_FILES" \
   && pass "attachments migrate: legacy slug folder moved to scv/" \
   || fail "attachments migrate: legacy slug not under scv/"
 
-printf '%s' "$MIGRATE_OUT" | awk '/---FILES---/,/---LOG---/' | grep -qE '^old-slug/' \
+grep -qE '^old-slug/' <<<"$MIGRATE_FILES" \
   && fail "attachments migrate: old root slug folder still in tree" \
   || pass "attachments migrate: old root slug folder removed"
 
@@ -2073,23 +2074,29 @@ cd /; rm -rf "$WORK" "$MOCK" /tmp/scv-attachments-status-x_y-3.json /tmp/scv-att
 INNER_EOF
 )
 
-printf '%s' "$STATUS_OUT" | awk '/---FRESH-3---/{f=1;next} /---CACHE-FILE-3---/{f=0} f' | grep -qE 'stale=1\b' \
+# 긴 글에서 앞 토막과 끝 토막 사이만 꺼낸다 — 다 받은 뒤 찾는다(파이프로 이은 grep -q 는 먼저 끝나 헛되이 실패한다)
+# @pure
+# 역할: 긴 글에서 앞 표시 줄과 뒤 표시 줄 사이의 줄만 꺼낸다(뒤 표시가 비면 끝까지)
+# 종류: 꺼내기
+# 예: $'--A--\nx\n--B--\ny' '--A--' '--B--' → "x"
+between() { awk -v a="$2" -v b="${3:-}" 'index($0, a) { f = 1; next } b != "" && index($0, b) { f = 0 } f' <<<"$1"; }
+grep -qE 'stale=1\b' <<<"$(between "$STATUS_OUT" ---FRESH-3--- ---CACHE-FILE-3---)" \
   && pass "attachments status: fresh count retention=3 → stale=1" \
   || fail "attachments status: expected stale=1 at retention=3"
 
-printf '%s' "$STATUS_OUT" | awk '/---CACHE-FILE-3---/{f=1;next} /---HIT-3---/{f=0} f' | grep -qF "EXISTS" \
+grep -qF "EXISTS" <<<"$(between "$STATUS_OUT" ---CACHE-FILE-3--- ---HIT-3---)" \
   && pass "attachments status: cache file created" \
   || fail "attachments status: cache file not created"
 
-printf '%s' "$STATUS_OUT" | awk '/---HIT-3---/{f=1;next} /---FRESH-7---/{f=0} f' | grep -qE 'stale=1\b' \
+grep -qE 'stale=1\b' <<<"$(between "$STATUS_OUT" ---HIT-3--- ---FRESH-7---)" \
   && pass "attachments status: cache hit serves cached value (gh ignored)" \
   || fail "attachments status: cache miss (cache not used)"
 
-printf '%s' "$STATUS_OUT" | awk '/---FRESH-7---/{f=1;next} /---CACHE-FILE-7---/{f=0} f' | grep -qE 'stale=0\b' \
+grep -qE 'stale=0\b' <<<"$(between "$STATUS_OUT" ---FRESH-7--- ---CACHE-FILE-7---)" \
   && pass "attachments status: retention=7 → stale=0 (separate cache key)" \
   || fail "attachments status: retention=7 expected stale=0"
 
-printf '%s' "$STATUS_OUT" | awk '/---INVALIDATED-3---/{f=1;next} f' | grep -qE 'stale=1\b' \
+grep -qE 'stale=1\b' <<<"$(between "$STATUS_OUT" ---INVALIDATED-3---)" \
   && pass "attachments status: SHA mismatch invalidates cache (recomputes)" \
   || fail "attachments status: stale SHA cache used (poisoning)"
 
@@ -2217,39 +2224,39 @@ cd /; rm -rf "$WORK"
 INNER_EOF
 )
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---DETECT-GH---/{f=1;next} /---OWNER-GH---/{f=0} f' | grep -qx 'github' \
+grep -qx 'github' <<<"$(between "$PR_PLATFORM_OUT" ---DETECT-GH--- ---OWNER-GH---)" \
   && pass "pr-platform: github.com origin → github" \
   || fail "pr-platform: github auto-detect failed"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---OWNER-GH---/{f=1;next} /---RAWURL-GH---/{f=0} f' | grep -qx 'wookiya1364/foo' \
+grep -qx 'wookiya1364/foo' <<<"$(between "$PR_PLATFORM_OUT" ---OWNER-GH--- ---RAWURL-GH---)" \
   && pass "pr-platform: github owner_repo = 'wookiya1364/foo'" \
   || fail "pr-platform: github owner_repo wrong"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---RAWURL-GH---/{f=1;next} /---OVERRIDE-GL---/{f=0} f' | grep -qx 'https://github.com/wookiya1364/foo/raw/scv-attachments/scv/slug-x/file.webm' \
+grep -qx 'https://github.com/wookiya1364/foo/raw/scv-attachments/scv/slug-x/file.webm' <<<"$(between "$PR_PLATFORM_OUT" ---RAWURL-GH--- ---OVERRIDE-GL---)" \
   && pass "pr-platform: github raw URL format" \
   || fail "pr-platform: github raw URL wrong"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---OVERRIDE-GL---/{f=1;next} /---DETECT-GL---/{f=0} f' | grep -qx 'gitlab' \
+grep -qx 'gitlab' <<<"$(between "$PR_PLATFORM_OUT" ---OVERRIDE-GL--- ---DETECT-GL---)" \
   && pass "pr-platform: SCV_PR_PLATFORM env override beats auto-detect" \
   || fail "pr-platform: env override failed"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---DETECT-GL---/{f=1;next} /---PROJPATH-GL---/{f=0} f' | grep -qx 'gitlab' \
+grep -qx 'gitlab' <<<"$(between "$PR_PLATFORM_OUT" ---DETECT-GL--- ---PROJPATH-GL---)" \
   && pass "pr-platform: gitlab.com origin → gitlab" \
   || fail "pr-platform: gitlab auto-detect failed"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---PROJPATH-GL---/{f=1;next} /---RAWURL-GL---/{f=0} f' | grep -qx 'wookiya1364%2Fscv-test-pr-flow' \
+grep -qx 'wookiya1364%2Fscv-test-pr-flow' <<<"$(between "$PR_PLATFORM_OUT" ---PROJPATH-GL--- ---RAWURL-GL---)" \
   && pass "pr-platform: gitlab project path URL-encoded" \
   || fail "pr-platform: gitlab project path encoding wrong"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---RAWURL-GL---/{f=1;next} /---DETECT-SELFHOSTED---/{f=0} f' | grep -qx 'https://gitlab.com/wookiya1364/scv-test-pr-flow/-/raw/scv-attachments/scv/slug-y/clip.gif' \
+grep -qx 'https://gitlab.com/wookiya1364/scv-test-pr-flow/-/raw/scv-attachments/scv/slug-y/clip.gif' <<<"$(between "$PR_PLATFORM_OUT" ---RAWURL-GL--- ---DETECT-SELFHOSTED---)" \
   && pass "pr-platform: gitlab raw URL format (with /-/raw/)" \
   || fail "pr-platform: gitlab raw URL wrong"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---RAWURL-SELFHOSTED---/{f=1;next} /---UNKNOWN-ENV---/{f=0} f' | grep -qx 'https://gitlab.example.com/team/proj/-/raw/main/scv/slug-z/file.mp4' \
+grep -qx 'https://gitlab.example.com/team/proj/-/raw/main/scv/slug-z/file.mp4' <<<"$(between "$PR_PLATFORM_OUT" ---RAWURL-SELFHOSTED--- ---UNKNOWN-ENV---)" \
   && pass "pr-platform: self-hosted GitLab via GITLAB_HOST env" \
   || fail "pr-platform: self-hosted host override wrong"
 
-printf '%s' "$PR_PLATFORM_OUT" | awk '/---UNKNOWN-ENV---/{f=1;next} f' | grep -qx 'github' \
+grep -qx 'github' <<<"$(between "$PR_PLATFORM_OUT" ---UNKNOWN-ENV---)" \
   && pass "pr-platform: unknown SCV_PR_PLATFORM falls back to github" \
   || fail "pr-platform: unknown env value not falling back"
 
@@ -2893,7 +2900,7 @@ if grep -qF "### 2. Position in whole architecture" <<<"$EXTRACTED"; then
 else
   fail "pr-helper awk: heading 2 not found"
 fi
-if grep -c '```mermaid' <<<"$EXTRACTED" | grep -q '^2$'; then
+if [[ "$(grep -c '```mermaid' <<<"$EXTRACTED")" == 2 ]]; then
   pass "pr-helper awk: exactly 2 mermaid fences (both blocks)"
 else
   fail "pr-helper awk: mermaid fence count != 2"
@@ -2946,9 +2953,9 @@ sequenceDiagram
 EOF_SA
 RESULT_A=$(awk_extract "$TF_A")
 rm -f "$TF_A"
-if printf '%s\n' "$RESULT_A" | grep -qF "### 1. Component data flow" && \
-   printf '%s\n' "$RESULT_A" | grep -qF "### 2. Position in whole architecture" && \
-   printf '%s\n' "$RESULT_A" | grep -qF "### 3. Sequence"; then
+if grep -qF "### 1. Component data flow" <<<"$RESULT_A" && \
+   grep -qF "### 2. Position in whole architecture" <<<"$RESULT_A" && \
+   grep -qF "### 3. Sequence" <<<"$RESULT_A"; then
   pass "[11ccc] Scenario A: 3 headings extracted as ### subsections"
 else
   fail "[11ccc] Scenario A: missing one of 3 headings"
@@ -3002,8 +3009,8 @@ EOF_SC
 RESULT_C=$(awk_extract "$TF_C")
 rm -f "$TF_C"
 # Should still extract both headings + both fences (empty + real)
-if printf '%s\n' "$RESULT_C" | grep -qF "### 1. Empty diagram" && \
-   printf '%s\n' "$RESULT_C" | grep -qF "### 2. Real diagram"; then
+if grep -qF "### 1. Empty diagram" <<<"$RESULT_C" && \
+   grep -qF "### 2. Real diagram" <<<"$RESULT_C"; then
   pass "[11ccc] Scenario C: empty block does not break extraction"
 else
   fail "[11ccc] Scenario C: empty block disrupts heading extraction"
@@ -3037,12 +3044,12 @@ flowchart TB
 EOF_SD
 RESULT_D=$(awk_extract "$TF_D")
 rm -f "$TF_D"
-if printf '%s\n' "$RESULT_D" | grep -qF 'echo "hello"'; then
+if grep -qF 'echo "hello"' <<<"$RESULT_D"; then
   fail "[11ccc] Scenario D: bash content leaked into output"
 else
   pass "[11ccc] Scenario D: non-mermaid fences excluded (bash/yaml not in output)"
 fi
-if printf '%s\n' "$RESULT_D" | grep -qF "key: value"; then
+if grep -qF "key: value" <<<"$RESULT_D"; then
   fail "[11ccc] Scenario D: yaml content leaked into output"
 else
   pass "[11ccc] Scenario D: yaml content correctly excluded"
@@ -3075,17 +3082,17 @@ flowchart TB
 EOF_SE
 RESULT_E=$(awk_extract "$TF_E")
 rm -f "$TF_E"
-if printf '%s\n' "$RESULT_E" | grep -qF "Description paragraph"; then
+if grep -qF "Description paragraph" <<<"$RESULT_E"; then
   fail "[11ccc] Scenario E: description paragraph leaked"
 else
   pass "[11ccc] Scenario E: description paragraph excluded"
 fi
-if printf '%s\n' "$RESULT_E" | grep -qF "Source: scv graph (built 2026-01-01)"; then
+if grep -qF "Source: scv graph (built 2026-01-01)" <<<"$RESULT_E"; then
   fail "[11ccc] Scenario E: Source line leaked"
 else
   pass "[11ccc] Scenario E: Source line excluded"
 fi
-if printf '%s\n' "$RESULT_E" | grep -qF "Some intro text"; then
+if grep -qF "Some intro text" <<<"$RESULT_E"; then
   fail "[11ccc] Scenario E: intro text leaked"
 else
   pass "[11ccc] Scenario E: intro text excluded"
@@ -3585,7 +3592,7 @@ for f in DOMAIN.md ARCHITECTURE.md DESIGN.md AGENTS.md TESTING.md INTAKE.md RALP
     || fail "sync: scv/$f still present"
 done
 # No backup of the deleted docs anywhere under .scv-backup (user decision)
-if find "$OLD_APP/.scv-backup" -name 'DOMAIN.md' -o -name 'INTAKE.md' -o -name 'RALPH_PROMPT.md' 2>/dev/null | grep -q .; then
+if [[ -n "$(find "$OLD_APP/.scv-backup" -name 'DOMAIN.md' -o -name 'INTAKE.md' -o -name 'RALPH_PROMPT.md' 2>/dev/null)" ]]; then
   fail "sync: deleted docs were backed up (should be no backup)"
 else
   pass "sync: deleted docs have no backup (deliberate)"
@@ -3614,7 +3621,7 @@ grep -qF "REPORTING" "$OLD_APP/scv/REPORTING.md" \
 
 # Scenario 3 (idempotence) — second sync reports no further deletions
 OUT=$("$SYNC" --project-dir "$OLD_APP" 2>&1)
-printf '%s\n' "$OUT" | grep -q "DELETED" \
+grep -q "DELETED" <<<"$OUT" \
   && fail "sync: second run still reports DELETED (not idempotent)" \
   || pass "sync: second run reports no DELETED (idempotent)"
 
@@ -3634,7 +3641,7 @@ assert_out_contains "WARN      scv/DESIGN.md" "$OUT" "sync: symlink warned, not 
 [[ -f "$SYM_APP/scv/NOTES-KEEP.md" ]] \
   && pass "sync: symlink target file untouched" \
   || fail "sync: symlink target file deleted"
-printf '%s\n' "$OUT" | grep -q "DELETED   scv/DESIGN.md" \
+grep -q "DELETED   scv/DESIGN.md" <<<"$OUT" \
   && fail "sync: symlink also reported DELETED" \
   || pass "sync: symlink not reported as DELETED"
 
@@ -3645,7 +3652,7 @@ bash "$HYDRATE" init "$GATE_APP" >/dev/null 2>&1   # fresh hydrate stamps 2.0.0
 printf '# user-authored, post-migration\n' > "$GATE_APP/scv/DOMAIN.md"
 OUT=$("$SYNC" --project-dir "$GATE_APP" 2>&1)
 assert_ok_exit "$?" "sync (post-2.0.0 recreation): exit 0"
-printf '%s\n' "$OUT" | grep -q "DELETED" \
+grep -q "DELETED" <<<"$OUT" \
   && fail "sync: post-2.0.0 user file re-deleted (version gate broken)" \
   || pass "sync: post-2.0.0 recreated DOMAIN.md survives (version gate)"
 [[ -f "$GATE_APP/scv/DOMAIN.md" ]] \
@@ -3661,7 +3668,7 @@ printf '# foreign-tree file that must survive\n' > "$LNK_TARGET/scv/DOMAIN.md"
 mkdir -p "$LNK_APP"
 ln -s "$LNK_TARGET/scv" "$LNK_APP/scv"
 OUT=$("$SYNC" --project-dir "$LNK_APP" 2>&1)
-printf '%s\n' "$OUT" | grep -q "WARN      scv/  (symlinked directory" \
+grep -q "WARN      scv/  (symlinked directory" <<<"$OUT" \
   && pass "sync: symlinked scv/ dir warns and skips migration" \
   || fail "sync: symlinked scv/ dir not warned"
 [[ -f "$LNK_TARGET/scv/DOMAIN.md" ]] \

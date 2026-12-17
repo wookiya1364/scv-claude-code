@@ -77,7 +77,7 @@ P=$(mk_plan k "effort_class: standard
 parallel_groups: [[1]]
 " "wrapper everywhere")
 [[ "$(cls "$P")" == "standard" ]] && pass "T3 declared down wins over judged orchestration" || fail "T3 down-declare lost"
-rsn "$P" | grep -q "declared" && pass "T3 the reason says it was declared" || fail "T3 declared reason missing"
+grep -q "declared" <<<"$(rsn "$P")" && pass "T3 the reason says it was declared" || fail "T3 declared reason missing"
 
 echo "=== T4 — the backtest replays: every archive gets its recorded band ==="
 # The bands below are the classifier's own recorded output at introduction

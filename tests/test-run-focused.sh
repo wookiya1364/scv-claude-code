@@ -140,7 +140,7 @@ serial_missing() {  # <시험 폴더> — 표시가 있어야 하는데 없는 �
   for f in "$d"/test-*.sh; do
     [[ -f "$f" ]] || continue
     grep -Eq 'scripts/(pure-bench|pipe-arrange)\.sh' "$f" || [[ "${f##*/}" == test-slow-pure-functions.sh ]] || continue
-    head -n 30 "$f" | grep -Eq '^# scv-test: serial([[:space:]]|$)' || printf '%s\n' "${f##*/}"
+    grep -Eq '^# scv-test: serial([[:space:]]|$)' <<<"$(head -n 30 "$f")" || printf '%s\n' "${f##*/}"
   done
 }
 D="$WORK/marks"
@@ -156,7 +156,7 @@ miss="$(serial_missing "$HERE")"
 n_marked="$(for f in "$HERE"/test-pure-bench-a.sh "$HERE"/test-pure-bench-b.sh "$HERE"/test-pure-bench-c.sh "$HERE"/test-pure-bench-d.sh "$HERE"/test-pipe-arrange.sh "$HERE"/test-slow-pure-functions.sh "$HERE"/test-turn-plan-check.sh; do [[ -f "$f" ]] && head -n 30 "$f" | grep -Ec '^# scv-test: serial([[:space:]]|$)'; done | awk '{ s += $1 } END { print s + 0 }')"
 [[ "$n_marked" == 7 ]] && ok "T13 재는 시험 일곱(재는 명령 넷 · 엮음 고르기 · 느린 함수 · 턴 끝 검사)에 표시가 있다" || fail "T13 표시가 있는 재는 시험: $n_marked / 7"
 # 재는 명령 시험은 넷으로 나뉘었다 — 옛 이름은 넷을 차례로 부르는 묶음이고, 실행기가 모으는 목록에는 넷만 있다
-head -n 30 "$HERE/test-pure-bench.sh" | grep -Eq '^# scv-test: aggregate([[:space:]]|$)' \
+grep -Eq '^# scv-test: aggregate([[:space:]]|$)' <<<"$(head -n 30 "$HERE/test-pure-bench.sh")" \
   && ok "T13 옛 이름(test-pure-bench.sh)은 묶음 표시가 있다" || fail "T13 test-pure-bench.sh 에 묶음 표시가 없다 — 넷이 두 번 돈다"
 listed="$(pure rf_list_tests "D:$HERE" | cut -f1 | sed 's#.*/##' | grep '^test-pure-bench' | tr '\n' ' ')"
 [[ "$listed" == "test-pure-bench-a.sh test-pure-bench-b.sh test-pure-bench-c.sh test-pure-bench-d.sh " ]] \

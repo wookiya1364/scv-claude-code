@@ -121,10 +121,10 @@ n_clauses="$(printf '%s\n' "$SECTION" | grep -cE '^[0-9]+\. ')"
 n_sources="$(printf '%s\n' "$SECTION" | grep -c 'Source:')"
 if (( n_clauses >= 3 && n_clauses <= 7 )); then ok "조항 ${n_clauses}개 (허용 3~7)"; else fail "조항 수 ${n_clauses} — 허용 3~7"; fi
 if (( n_sources >= n_clauses )); then ok "모든 조항에 Source: 가 있다 (${n_sources})"; else fail "Source: 가 조항 수보다 적다 (${n_sources} < ${n_clauses})"; fi
-printf '%s\n' "$SECTION" | grep -q 'Resolution order' && ok "해소 순서 문단이 있다" || fail "해소 순서 문단 없음"
+grep -q 'Resolution order' <<<"$SECTION" && ok "해소 순서 문단이 있다" || fail "해소 순서 문단 없음"
 
 echo "── T4. 사용자 지침 양보 조항 ──"
-printf '%s\n' "$SECTION" | grep -q 'Yield to the user' && printf '%s\n' "$SECTION" | grep -q 'one line' \
+grep -q 'Yield to the user' <<<"$SECTION" && grep -q 'one line' <<<"$SECTION" \
   && ok "7조: 사용자에게 양보하고 한 줄로 밝힌다" || fail "양보 조항 없음"
 
 echo "── T3. 옛 우선순위 문장 3곳 → 참조 ──"
@@ -153,7 +153,7 @@ grep -q "turn-end hook" "$CORE/protocols/help.md" \
   && ok "기록: help · 기록 계약이 같은 말(턴 끝 훅이 쓴다)" || fail "기록 규칙이 기록 계약과 다르다"
 grep -q "marking an incoming handoff \`claimed\`" "$CORE/protocols/promote.md" && ok "promote 금지 목록에 handoff 예외" || fail "promote 금지 목록에 handoff 예외 없음"
 grep -q "^- Touch files outside the plan's scope\.$" "$CORE/protocols/codegen.md" && fail "codegen 금지 목록이 아직 '범위 밖 금지'" || ok "codegen 금지 목록: 묻지 않고는 금지"
-printf '%s\n' "$SECTION" | grep -q "measured to be harmful" \
+grep -q "measured to be harmful" <<<"$SECTION" \
   && ok "7조에 해로운 변경 예외" || fail "7조에 해로운 변경 예외 없음"
 grep -q "comes before those words\|그 말들보다 앞선다" "$CORE/contracts/rewrite-principle.md" \
   && fail "rewrite-principle 이 아직 스스로 우선순위를 선언" || ok "rewrite-principle: 자기 우선순위 선언 없음"

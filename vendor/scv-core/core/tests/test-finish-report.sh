@@ -153,7 +153,7 @@ if [[ -n "${SCV_FINISH_REPLAY:-}" && -f "${SCV_FINISH_REPLAY}/expected.txt" ]]; 
     for s in $starts $((total + 1)); do
       if [[ -n "$prev" ]]; then
         led="$(scv_evidence_build "$(scv_turn_group "$(sed -n "1,$((s - 1))p" "$f")")")"
-        if grep -qE "^edit${us}" <<<"$led" && grep -E "^edit${us}" <<<"$led" | grep -qE '(^|/)(tests?|__tests__|e2e)/|[._-](test|spec)\.[A-Za-z]+$|(^|/)test-[A-Za-z0-9_-]+\.sh$'; then
+        if grep -qE '(^|/)(tests?|__tests__|e2e)/|[._-](test|spec)\.[A-Za-z]+$|(^|/)test-[A-Za-z0-9_-]+\.sh$' <<<"$(grep -E "^edit${us}" <<<"$led")"; then
           tf=$((tf + 1)); [[ -n "$(scv_evidence_test_first "$led")" ]] && miss=$((miss + 1))
         fi
       fi

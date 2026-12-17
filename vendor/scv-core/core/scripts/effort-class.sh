@@ -78,7 +78,7 @@ fi
 
 # ---- signals ------------------------------------------------------------------
 has_parallel=0
-frontmatter | grep -qE '^parallel_groups:' && has_parallel=1
+grep -qE '^parallel_groups:' <<<"$(frontmatter)" && has_parallel=1
 
 cross_repo=0
 grep -qiE 'wrapper|래퍼' "$PLAN" && cross_repo=1
