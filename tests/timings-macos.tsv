@@ -117,7 +117,7 @@ tests/test-host-neutral.sh	1
 tests/test-host-runtime-materialization.sh	21
 tests/test-legacy-state.sh	3
 tests/test-profile-and-export.sh	61
-tests/test-promote-wait.sh	41
+tests/test-promote-wait.sh	67
 tests/test-release-verify.sh	1
 tests/test-state-index.sh	9
 tests/test-sync-dry-run.sh	0

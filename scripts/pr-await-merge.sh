@@ -44,12 +44,13 @@ pr_await_mergeable() {
   # nothing is still running, and GitHub itself no longer calls the PR
   # BLOCKED. Only the last one knows what the required set is.
   echo "Waiting for #${number} to become mergeable..."
-  local waited=0 state=UNKNOWN failed=0 pending=0 ready=0 json="" reruns=0 never="" pair=""
-  # 1800s, not 900s (2026-11-05): while GitHub's arm64 macOS pool is short, a mac job can
-  # queue for minutes before it runs — 2026-11-05 a wrapper promotion gave up one minute
-  # before its mac job finished (5 min queued + 8 min running). A failed check still
-  # stops at once; only "still running" waits longer.
-  while [ "$waited" -lt 1800 ]; do
+  local waited=0 total=0 state=UNKNOWN failed=0 pending=0 queued=0 ready=0 json="" reruns=0 never="" pair="" nap=10 verdicts=0
+  # Two clocks (0.127.0). `waited` is the time in which the checks could have moved on: 1800s at most.
+  # `total` also counts the time spent waiting for a machine — a job still queued, or one GitHub gave up
+  # on — and ends the wait at 5400s: the wrappers' sync job has 120 minutes in all. While GitHub's arm64
+  # macOS pool is short a job can wait for a machine far longer than it runs. A check that ran and failed
+  # still stops at once.
+  while [ "$waited" -lt 1800 ] && [ "$total" -lt 5400 ]; do
     json="$(gh pr view "$number" --json mergeStateStatus,statusCheckRollup 2>/dev/null || true)"
     if [ -n "$json" ]; then
       state="$(printf '%s' "$json" | jq -r '.mergeStateStatus // "UNKNOWN"')"
@@ -63,12 +64,16 @@ pr_await_mergeable() {
       pending="$(printf '%s' "$json" | jq '[.statusCheckRollup[]?
         | select((.status? // "COMPLETED") != "COMPLETED" or .state=="PENDING"
               or .state=="EXPECTED")] | length')"
+      queued="$(printf '%s' "$json" | jq '[.statusCheckRollup[]? | select(.status=="QUEUED")] | length')"
 
       # A job GitHub never started is not a test result (0.81.3). When a hosted
       # pool runs dry (arm64 macOS, 2026-11-04/05) the job ends CANCELLED with the
       # annotation "The job was not acquired by Runner ...". If every failure is
-      # one of those, re-run them — at most three times — and keep waiting. Anything
-      # that ran and failed, or was cancelled for any other reason, still stops.
+      # one of those, re-run them and keep waiting until the total time is over
+      # (0.127.0). GitHub refuses a re-run while the run is still going, so wait for the
+      # rest of it first; a re-run takes 120s or more, which keeps the number of them
+      # under GitHub's limit of 50 per run. Anything that ran and failed, or was
+      # cancelled for any other reason, still stops.
       if [ "${failed:-0}" -gt 0 ]; then
         never=""
         for pair in $(printf '%s' "$json" | jq -r '.statusCheckRollup[]?
@@ -80,14 +85,32 @@ pr_await_mergeable() {
             never="${never} ${pair%%:*}"
           fi
         done
-        if [ "$(printf '%s\n' $never | grep -c .)" -eq "$failed" ] && [ "$reruns" -lt 3 ]; then
-          reruns=$((reruns + 1))
-          for pair in $(printf '%s\n' $never | sort -u); do
-            echo "No runner ever picked up a job in run ${pair} — re-running it (${reruns}/3)."
-            gh run rerun "$pair" --failed >/dev/null 2>&1 || true
+        # The result job of such a run fails with it ("Contracts (macos-latest)": one step, Verdict, that only
+        # repeats how its shards ended). A shard that ran and failed is in this list on its own, so the result
+        # job is not a failure of its own — but only beside a job no runner picked up.
+        verdicts=0
+        if [ -n "$never" ]; then
+          for pair in $(printf '%s' "$json" | jq -r '.statusCheckRollup[]?
+              | select(.conclusion=="FAILURE") | (.detailsUrl // "")
+              | capture("/actions/runs/[0-9]+/job/(?<j>[0-9]+)")? | .j'); do
+            if [ "$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${pair}" \
+                 --jq '[.steps[]? | select(.conclusion=="failure") | .name] | join(",")' 2>/dev/null)" = "Verdict" ]; then
+              verdicts=$((verdicts + 1))
+            fi
           done
-          waited=0
-          sleep 30
+        fi
+        if [ -n "$never" ] && [ "$(($(printf '%s\n' $never | grep -c .) + verdicts))" -eq "$failed" ]; then
+          nap=30
+          if [ "${pending:-0}" -eq 0 ]; then
+            for pair in $(printf '%s\n' $never | sort -u); do
+              if gh run rerun "$pair" --failed >/dev/null 2>&1; then
+                reruns=$((reruns + 1)); waited=0; nap=120
+                echo "No runner ever picked up a job in run ${pair} — re-running it (re-run ${reruns}, ${total}s in)."
+              fi
+            done
+          fi
+          sleep "$nap"
+          total=$((total + nap))
           continue
         fi
         echo "::error::Checks failed on #${number} (${head} → ${base}). The chain stops here; the PR stays open."
@@ -110,9 +133,14 @@ pr_await_mergeable() {
       fi
     fi
     sleep 10
-    waited=$((waited + 10))
+    total=$((total + 10))
+    [ "${queued:-0}" -gt 0 ] || waited=$((waited + 10))
   done
 
+  if [ "$ready" -ne 1 ] && [ "$total" -ge 5400 ]; then
+    echo "::error::#${number} was still ${state} after ${total}s: no runner came for every job (${reruns} re-runs) — not merging. The PR stays open."
+    return 1
+  fi
   if [ "$ready" -ne 1 ]; then
     echo "::error::#${number} was still ${state} with ${pending} check(s) running after ${waited}s — not merging. Nothing is left half-promoted; the PR stays open."
     return 1
