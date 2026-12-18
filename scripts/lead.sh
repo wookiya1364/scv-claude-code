@@ -21,7 +21,7 @@
 #   lead.sh auto-launch | auto-message | auto-end --session <S> --agent <A> …
 #                                                      훅이 부른다 — 에이전트를 띄움 · 이미 띄운 에이전트에게 말을 보냄 · 에이전트가 끝남을 장부에 적는다
 #   lead.sh gate-tool --session <S> --agent <A> --tool <도구 이름>
-#                                                      에이전트의 화면 조작 도구 호출 — 막는 글을 내고 화면 조작 막음 줄(block)을 범위마다 한 번 적는다
+#                                                      에이전트의 화면 조작 도구 호출 — 막지 않는다(아무것도 내지 않고 적지 않는다). 옛 래퍼의 훅이 불러도 지나간다
 #   lead.sh plan-made --session <S> --agent <A> [<쓰려는 파일> | --command <명령>]
 #                                                      에이전트가 아직 없는 계획 글을 쓰려 한다 — 새 계획 줄(made)을 에이전트 · 계획마다 한 번 적는다
 #   lead.sh scope --session <S> --agent <A>            도는 에이전트의 범위(쓰기 판정이 읽는다)
@@ -31,7 +31,7 @@
 #   lead.sh session-notice <초>                        하위 세션으로 맡길 때의 알림 한 줄
 #
 # 입력: 설정 SCV_LEAD(기본 켜짐) · SCV_LEAD_BUNDLE(기본 3) · SCV_LEAD_STOP_AT(기본 3, 0 이면 멈추지 않음) · SCV_ASK_MODE, 호스트 프로필 SCV_LEAD_AGENT_TOOL · SCV_STEP_TOOL ·
-# SCV_LEAD_SCREEN_TOOLS(에이전트에게 막을 화면 조작 도구) · SCV_LEAD_SESSION_TOOL(전용 세션을 여는 도구),
+# SCV_LEAD_SCREEN_TOOLS(화면 조작 도구 — 에이전트에게는 허가 목록 먼저 규칙, 본 세션에서는 일로 센다) · SCV_LEAD_SESSION_TOOL(전용 세션을 여는 도구),
 # 지휘 장부 <저널>/.lead-ledger(덧붙이기만 한다). 판단과 글은 lib/lead.sh 의 순수함수가 하고 여기는 읽기 · 쓰기 · 시각만 한다.
 # 스위치가 꺼졌거나 호스트에 뒤에서 도는 에이전트 도구가 없으면 아무것도 내지 않고 아무것도 쓰지 않는다. 어떤 실패도 exit 0.
 set -u
@@ -261,7 +261,7 @@ case "$CMD" in
     out="$(scv_lead_brief "$(scv_lead_plan_section "$text" "Guardrails")" "$(scv_lead_plan_section "$text" "Exit criteria")" \
       "$(scv_plan_steps "$text")" "$BUNDLE" "$(scv_ask_mode "$(lead_setting SCV_ASK_MODE)")" "$slug" "${SCV_STEP_TOOL:-}")"
     [[ -n "$out" ]] && printf '%s\n' "$out"
-    # 호스트가 화면 조작 도구를 이름 지었으면, 에이전트는 그 도구를 쓰지 않는다는 규칙 한 줄을 덧붙인다.
+    # 호스트가 화면 조작 도구를 이름 지었으면, 허가 목록을 먼저 읽고 없을 때만 요청을 한 번 부르라는 규칙 한 줄을 덧붙인다.
     [[ -n "$out" && -n "${SCV_LEAD_SCREEN_TOOLS:-}" ]] && printf '%s\n' "$(scv_lead_screen_text brief)"
     ;;
   turn)
@@ -380,20 +380,9 @@ case "$CMD" in
     lead_append "$(scv_lead_ledger_row resume "$(lead_now)" "$SESSION" "$AGENT" "${given%%$'\t'*}" "${given#*$'\t'}" "$KIND" "" "$NOTE")"
     ;;
   gate-tool)
-    # 훅(on-lead-tool.sh)이 부른다: 뒤에서 도는 에이전트가 화면 조작 도구를 부르려 한다. 그 입력은 호스트 세션의 턴이 끝나면
-    # 도중에 끊기므로 첫 호출에서 막는다 — 막는 글을 내고, 그 범위에 화면 조작 막음 줄을 한 번 적는다(매 턴 글이 전용 세션을 권한다).
-    # 호스트 세션 자신의 호출(에이전트 이름이 없다) · 지휘 장부에 없는 에이전트 · 다른 도구는 건드리지 않는다.
-    lead_on || exit 0
-    [[ -n "$SESSION" && -n "$AGENT" && -n "$TOOL" ]] || exit 0
-    [[ -n "$(scv_lead_screen_tool "$TOOL" "${SCV_LEAD_SCREEN_TOOLS:-}")" ]] || exit 0
-    mine="$(lead_my_rows)"
-    state="$(scv_lead_ledger_state "$mine")"
-    plan="$(scv_lead_agent_field "$state" "$AGENT" plan)"
-    [[ -n "$plan" ]] || exit 0
-    steps="$(scv_lead_agent_field "$state" "$AGENT" steps)"
-    [[ $'\n'"$(scv_lead_dedicated "$mine")"$'\n' == *$'\n'"$plan"$'\t'"$steps"$'\t'screen$'\n'* ]] \
-      || lead_append "$(scv_lead_ledger_row block "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$steps" "screen" "" "$TOOL")"
-    printf '%s\n' "$(scv_lead_screen_text deny "$TOOL")"
+    # 훅(on-lead-tool.sh)이 부른다: 뒤에서 도는 에이전트가 화면 조작 도구를 부르려 한다. 막지 않는다 — 에이전트는 허가 목록을
+    # 먼저 읽고 없을 때만 허가 요청을 한 번 부른다(맡기는 글의 규칙). 옛 래퍼가 이 훅을 걸어 두어도 아무것도 내지 않고 적지 않는다.
+    exit 0
     ;;
   plan-made)
     # 쓰기 훅(guard.sh)이 부른다: 뒤에서 도는 에이전트가 아직 없는 계획 글(PLAN.md)을 쓰려 한다. 그 사실을 지휘 장부에 한 번 적는다 —
