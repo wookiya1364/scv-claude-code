@@ -2,10 +2,9 @@
 # on-lead-tool.sh — host hook template (SCV Core, 0.124.0+).
 #
 # Purpose: a background agent of the lead session is about to call one of the host's screen-control tools (the
-# tools that click and type in another app). That input is cut off part-way when the session that started the
-# agent ends its turn, so the step never finishes in an agent. Refuse the call at once — the first one — tell the
-# agent to stop and report, and note the scope in the lead ledger (scv/journal/.lead-ledger) so the per-turn text
-# asks for a dedicated session (scripts/lead.sh gate-tool). The session's own calls are never touched.
+# tools that click and type in another app). Such calls are not refused: agents do the screen work
+# (reading the granted-apps list first, asking for access once only when the app is missing), and
+# scripts/lead.sh gate-tool returns nothing. The hook stays so wrappers that register it keep working unchanged.
 #
 # Contract: register BEFORE the host's screen-control tools (the wrapper's tool-before event, matching those
 # tool names — the same names the host profile lists in SCV_LEAD_SCREEN_TOOLS). stdin carries ONE JSON object;
