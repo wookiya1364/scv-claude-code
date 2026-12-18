@@ -3,7 +3,8 @@
 #
 # Purpose: a background agent of the lead session just ended — with an end report, or cut off. Write its end row
 # into the lead ledger (scv/journal/.lead-ledger) so the SCV pane and the per-turn text stop showing it as running
-# (scripts/lead.sh auto-end). Only an agent the ledger names as running gets a row, and only once.
+# (scripts/lead.sh auto-end). Any agent the ledger holds a launch row for gets one row per end (0.130.0+): an agent
+# that was sent another message, or woken by its own background work, ends again. The same end heard twice is one row.
 #
 # Contract: register for the event the host sends when a subagent stops (the wrapper names the event). stdin carries
 # ONE JSON object; session_id, agent_id and last_assistant_message are read.

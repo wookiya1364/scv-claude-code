@@ -299,7 +299,8 @@ finishes in a worker however often it is started again. Three signs send a step 
 - **A worker called a screen-control tool.** Where the host names those tools (host profile `SCV_LEAD_SCREEN_TOOLS`),
   the first such call by a worker is refused, the worker is told to stop and report, and the ledger notes the scope.
   This session's own calls are never refused.
-- **Two workers ended on the same scope without an end report.**
+- **Two workers ended on the same scope without an end report** — cut off with no last words, or saying they stopped
+  short. Only a worker's latest end counts (0.130.0+): one that told its result, or was sent on, is not counted.
 
 For the last two the per-turn text names the scope and the reason under `[SCV 지휘 · 전용 세션]`. Do not start another
 worker for that scope. Open one dedicated session with the tool the text names (`SCV_LEAD_SESSION_TOOL`; when the
@@ -346,6 +347,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" ask-route <first|end|bundle|questio
      takes the step later reads it. `ROUTE: launch` (no worker of that plan is running): start a new background
      worker, write its `launch` row, and run the same `route` again. For an addition also add the step to the plan.
    - **Other work** is added to its plan or gets its own worker (`row forward` records a plain forward).
+   - Where the host runs `on-agent-message.sh` after its message tool (0.130.0+), each message this session sends to a
+     worker leaves a `resume` row with the message's title: the worker counts as running again and the pane counts the
+     message. Give the message a title that says what is asked; write no row for it. A message `route` made is not counted twice.
    - **A question** is answered at once; no worker is stopped.
 3. **A worker says it is finished — never take its word.** Run `report-check` with the evidence files it named.
    `back:<reason>` (no file, a file that is not a picture · video · page, a file older than the bundle): send the
@@ -370,6 +374,10 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/lead.sh" ask-route <first|end|bundle|questio
    variable, a path outside the project, a folder change before the remove, or a file the request did not name is
    not covered: the worker stops and reports as above. Only `route` writes a grant, and a worker cannot run `route`.
    A PR, a push and a release are asked as before.
+   **A worker started without a plan is held the same way (0.130.0+)** — the same stop, answer and permit. One delete
+   needs no permit from any worker: its own temp folder, when every path can be read from the command and really lies
+   in the system temp folder. A `..`, a link that leads outside, a variable whose value is not written in the same
+   command, a project file, another session's folder, or a folder another running worker edits is asked as above.
 6. **Close** a bundle with `row close` once the person has confirmed it (ask mode "every") or it was shown
    (ask mode "ends"). After a compaction, a clear or a reopened session the hook loads the lead state again from the
    ledger — running workers, acts awaiting a permit, the last closed step — so nothing has to be remembered.

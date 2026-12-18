@@ -56,3 +56,23 @@ scv_pr_stray_changes() {
   done <<< "$records"
   return 0
 }
+
+# @pure
+# 역할: PR 합치기 명령이 실패하며 낸 글을 보고 다시 해 볼지 정한다 — GitHub 서버의 잠깐 오류 · 5xx · 끊긴 연결이면 "again", 충돌 · 초안 · 필수 검사 같은 거절이거나 모르는 글이면 "stop"
+# 종류: 판정
+# 예: 'GraphQL: Something went wrong while executing your query on 2026-12-17T16:03:49Z.' → "again"
+# 예: 'HTTP 502: Bad Gateway (https://api.github.com/graphql)' → "again"
+# 예: 'GraphQL: Pull request is not mergeable: the merge commit cannot be cleanly created. (mergePullRequest)' → "stop"
+# 예: 'GraphQL: Pull request is in draft state. Something went wrong? No. (mergePullRequest)' → "stop"
+# 예: '' → "stop"
+# <합치기 명령의 오류 글> → again | stop. 거절하는 말이 하나라도 있으면 서버 오류의 말이 함께 있어도 stop 이다.
+scv_pr_merge_fail_kind() {
+  local t="${1:-}"
+  case "$t" in
+    *"(mergePullRequest)"*|*"ot mergeable"*|*"raft"*|*"onflict"*|*"equired status"*|*"eview"*|*"rotected branch"*|*"olicy"*|*"ot found"*|*"HTTP 401"*|*"HTTP 403"*|*"HTTP 404"*|*"HTTP 405"*|*"HTTP 409"*|*"HTTP 422"*)
+      printf 'stop' ;;
+    *"omething went wrong while executing your query"*|*"HTTP 500"*|*"HTTP 502"*|*"HTTP 503"*|*"HTTP 504"*|*"Bad Gateway"*|*"ervice Unavailable"*|*"ateway Time"*|*"i/o timeout"*|*"onnection reset"*|*"onnection refused"*|*"unexpected EOF"*|*"TLS handshake timeout"*)
+      printf 'again' ;;
+    *) printf 'stop' ;;
+  esac
+}
