@@ -38,9 +38,9 @@ judge() {  # <FC_MODE> [환경 이름=값…] → JO(출력) · rc
 echo "── 판정자 명령 ──"
 rm -f "$W/fc/"*; judge ok
 [[ "$rc" == 0 && "$JO" == '["yes"]' ]] && ok "답 글(result)만 낸다" || fail "답: rc=$rc [$JO]"
-grep -qx 'sonnet' "$W/fc/args" && grep -B1 -x 'sonnet' "$W/fc/args" | head -1 | grep -qx -- '--model' \
+grep -qx 'sonnet' "$W/fc/args" && grep -qx -- '--model' <<<"$(grep -B1 -x 'sonnet' "$W/fc/args" | head -1)" \
   && ok "모델은 Sonnet" || fail "모델: [$(tr '\n' ' ' < "$W/fc/args")]"
-grep -A1 -x -- '--tools' "$W/fc/args" | sed -n 2p | grep -qx '' && grep -qx -- '--strict-mcp-config' "$W/fc/args" \
+[[ "$(grep -A1 -x -- '--tools' "$W/fc/args" | sed -n 2p | grep -cx '')" == 1 ]] && grep -qx -- '--strict-mcp-config' "$W/fc/args" \
   && grep -qF '"scv@scv-claude-code":false' "$W/fc/args" && grep -qx -- '-p' "$W/fc/args" \
   && ok "도구 없이 · MCP 없이 · 이 플러그인을 끈 채 · 한 번 묻고 끝냄" || fail "인자: [$(tr '\n' ' ' < "$W/fc/args")]"
 ! grep -qE '^(CLAUDECODE|CLAUDE_CODE_SESSION_ID)=' "$W/fc/env" && ok "부른 세션의 환경 변수(CLAUDECODE · 세션 id)를 물려주지 않는다" || fail "환경 변수가 넘어감"

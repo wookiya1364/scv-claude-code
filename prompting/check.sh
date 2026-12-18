@@ -26,9 +26,9 @@ while IFS=$'\t' read -r mid key file url fetched || [[ -n "$mid" ]]; do
   [[ -f "$DIR/$file" ]] || { err "missing file: $file"; continue; }
   [[ "$files" == *" $file "* ]] && continue
   files+="$file "; nfile=$((nfile + 1))
-  head -n 6 "$DIR/$file" | grep -qxF "Source: $url" || err "$file: Source line does not match the index"
-  head -n 6 "$DIR/$file" | grep -qxF "Fetched: $fetched" || err "$file: Fetched line does not match the index ($fetched)"
-  head -n 6 "$DIR/$file" | grep -q "^Copyright: $HOLDER\. Verbatim copy" || err "$file: Copyright line missing"
+  grep -qxF "Source: $url" <<<"$(head -n 6 "$DIR/$file")" || err "$file: Source line does not match the index"
+  grep -qxF "Fetched: $fetched" <<<"$(head -n 6 "$DIR/$file")" || err "$file: Fetched line does not match the index ($fetched)"
+  grep -q "^Copyright: $HOLDER\. Verbatim copy" <<<"$(head -n 6 "$DIR/$file")" || err "$file: Copyright line missing"
   if (( ONLINE )); then
     start="$(grep -n '^-->$' "$DIR/$file" | head -1 | cut -d: -f1)"
     tmpl="$(mktemp)"; tmpr="$(mktemp)"

@@ -675,7 +675,7 @@ eq "T37 적힌 에이전트가 상태에 도는 에이전트로 나온다" 1 "$(
 END_HOOK="$CORE/template/hooks/on-agent-end.sh"
 end_hook() { (cd "$1" && jq -cn --arg s "$2" --arg a "$3" '{hook_event_name:"SubagentStop",session_id:$s,agent_id:$a}' | bash "$END_HOOK" 2>/dev/null); }
 end_hook "$R" s1 X; end_hook "$R" s1 X
-eq "T39 끝 훅 → 끝남 줄 1개(두 번 불러도 한 번 · 계획과 묶음은 띄움 줄의 것)" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}X${T}20261215-demo-lead${T}2-3${T}-${T}-${T}auto$")"
+eq "T39 끝 훅 → 끝남 줄 1개(두 번 불러도 한 번 · 계획과 묶음은 띄움 줄의 것)" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}X${T}20261215-demo-lead${T}2-3${T}auto${T}-${T}auto$")"
 eq "T39 끝난 에이전트는 도는 에이전트에서 빠진다" 0 "$(lead "$R" state --session s1 | grep -c "^worker${T}X${T}")"
 end_hook "$R" s1 Q; end_hook "$R" s2 X
 eq "T39 장부에 없는 에이전트 · 다른 세션은 적지 않는다" 1 "$(ledger "$R" | grep -c "^end${T}")"
@@ -796,9 +796,9 @@ end_note_hook() { (cd "$1" && jq -cn --arg s "$2" --arg a "$3" --arg m "$4" '{ho
 R="$(new_repo ded-note)"
 lead "$R" row launch --session s1 --agent A --plan "$P" --steps 4 --scope "배경 그림"
 end_note_hook "$R" s1 A $'## 화면 조작이 필요해 멈춤\n\n- 끝낸 것: 없음\n- 남은 것: 4단계'
-eq "T43 끝 훅 — 마지막 말의 첫 줄이 끝남 줄의 메모가 된다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}A${T}$P${T}4${T}-${T}-${T}화면 조작이 필요해 멈춤$")"
+eq "T43 끝 훅 — 마지막 말의 첫 줄이 끝남 줄의 메모가 된다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}A${T}$P${T}4${T}auto${T}-${T}화면 조작이 필요해 멈춤$")"
 lead "$R" row launch --session s1 --agent B --plan "$P" --steps 4 --scope "배경 그림"; end_hook "$R" s1 B
-eq "T43 끝 훅 — 마지막 말이 없으면 auto" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}B${T}$P${T}4${T}-${T}-${T}auto$")"
+eq "T43 끝 훅 — 마지막 말이 없으면 auto" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}B${T}$P${T}4${T}auto${T}-${T}auto$")"
 eq "T43 장부의 줄은 모두 9칸" 0 "$(ledger "$R" | awk -F'\t' 'NF != 9' | grep -c .)"
 
 # T45 — 같은 범위를 두 이름으로 띄워 적어도(훅이 적은 에이전트 이름 · 호스트가 지은 이름) 에이전트는 하나다
@@ -941,7 +941,8 @@ hasnt "T54 임시 계획뿐인 세션을 비우면 실을 상태가 없다" "비
 end_hook "$R" s2 LATE
 eq "T54 비운 뒤의 세션에서 끝나도 끝남 줄이 적힌다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s2${T}LATE${T}temp-20261214-1${T}")"
 
-# T55 — 임시 줄은 다른 길을 바꾸지 않는다: 임시 줄만 있으면 장부가 없는 것과 같고, 섞여 있으면 임시 줄이 없는 장부와 글자까지 같다
+# T55 — 임시 줄은 다른 길을 바꾸지 않는다: 임시 줄만 있으면 장부가 없는 것과 같고, 섞여 있으면 임시 줄이 없는 장부와 글자까지 같다.
+# 명령 막기 하나만 다르다 — 계획 없이 맡긴 에이전트의 되돌릴 수 없는 명령도 허가를 받는다(계획 20261217-wookiya1364-lead-pane-shows-what-happened).
 REAL="$(row launch 1 A 1-3 "src/a.js")"$'\n'"$(row launch 2 B 4-6 "src/b.js")"
 MADE="made${T}4${T}s1${T}L1${T}p-new${T}-${T}-${T}-${T}-"
 LOOSE="$(temp_row 3 L1 temp-20261215-1)"$'\n'"$MADE"$'\n'"end${T}5${T}s1${T}L1${T}temp-20261215-1${T}-${T}-${T}-${T}결과"$'\n'"$(temp_row 6 L2 temp-20261215-1)"
@@ -960,12 +961,13 @@ printf '%s\n%s\n' "$REAL" "$LOOSE" > "$RB/scv/journal/.lead-ledger"
 printf '%s\n' "$LOOSE" > "$RC/scv/journal/.lead-ledger"
 eq "T55 섞인 장부 — 상태 · 범위 · 명령 막기 · 비운 뒤의 글이 같다(계획의 에이전트)" "$(four "$RA" A)" "$(four "$RB" A)"
 eq "T55 섞인 장부 — 네 길이 같다(임시 계획의 에이전트)" "$(four "$RA" L2)" "$(four "$RB" L2)"
-eq "T55 임시 줄뿐인 장부 — 네 길이 장부가 없는 것과 같다" "$(four "$(new_repo t55d)" L2)" "$(four "$RC" L2)"
+eq "T55 임시 줄뿐인 장부 — 명령 막기를 뺀 길이 장부가 없는 것과 같다" "$(four "$(new_repo t55d)" L2)" "$(four "$RC" L2 | grep -v '^SCV 지휘: 되돌릴 수 없는 일(push)')"
+eq "T55 임시 줄뿐인 장부 — 명령 막기는 계획의 에이전트에게와 같은 글" "$(lead "$RA" gate-cmd --session s1 --agent A --command "git push origin main")" "$(lead "$RC" gate-cmd --session s1 --agent L2 --command "git push origin main")"
 O="$(lead "$RB" turn --session s1)"
 has "T55 매 턴 글에는 임시 계획의 도는 에이전트도 보인다 — 같은 파일의 말을 이어 보낼 상대" "도는 에이전트: L2" "$O"
 hasnt "T55 매 턴 글에 끝난 임시 에이전트는 없다" "도는 에이전트: L1" "$O"
 printf '%s\n' '{"type":"derived-from","sessions":[{"id":"s1"}]}' > "$RC/tr.jsonl"
-eq "T55 임시 줄뿐인 앞 세션 — 비운 뒤의 명령 막기도 빈 글" "" "$(lead "$RC" gate-cmd --session s7 --agent L2 --transcript "$RC/tr.jsonl" --command "git push origin main")"
+has "T55 임시 줄뿐인 앞 세션 — 비운 뒤에도 명령은 막힌다" "멈추고 보고하라" "$(lead "$RC" gate-cmd --session s7 --agent L2 --transcript "$RC/tr.jsonl" --command "git push origin main")"
 
 echo
 echo "PASS $pass · FAIL $failc"

@@ -118,6 +118,15 @@ h = json.load(open("hooks/hooks.json"))["hooks"]
 cmds = [x.get("command", "") for e in h.get("PostToolUse", []) if "matcher" not in e for x in e.get("hooks", [])]
 assert any("on-lang-check.sh" in c and "SCV_CORE_ROOT=" in c and "CLAUDE_PLUGIN_ROOT" in c for c in cmds), cmds
 PY
+# Core 0.130.0+: a word the lead session sends on to its agent is written into the lead ledger (SendMessage, after it ran).
+python3 - <<'PY' || fail "hooks.json: PostToolUse on SendMessage must run on-agent-message.sh, and Core must carry that hook"
+import json, os
+h = json.load(open("hooks/hooks.json"))["hooks"]
+hook = "vendor/scv-core/core/template/hooks/on-agent-message.sh"
+cmds = [x.get("command", "") for e in h.get("PostToolUse", []) if e.get("matcher") == "SendMessage" for x in e.get("hooks", [])]
+assert len(cmds) == 1 and "SCV_CORE_ROOT=" in cmds[0] and cmds[0].endswith("-- " + hook), cmds
+assert os.path.isfile(hook), hook
+PY
 wrapper_version=$(tr -d '[:space:]' < VERSION)
 [[ "$(python3 -c 'import json; print(json.load(open(".claude-plugin/plugin.json"))["version"])')" == "$wrapper_version" ]] ||
   fail "Claude plugin manifest version does not match wrapper VERSION"

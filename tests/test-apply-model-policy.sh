@@ -32,7 +32,7 @@ PROJ1="$WORK/proj-no-env"
 mkdir -p "$PROJ1"
 OUT1="$(SCV_PROJECT_DIR="$PROJ1" "$SCRIPT" --from-env 2>&1)"; RC1=$?
 [[ $RC1 -eq 0 ]] && ok "no .env: exit 0" || fail "no .env: exit $RC1"
-printf '%s' "$OUT1" | grep -q "no .env at" && ok "no .env: correct message" || { fail "no .env: wrong message"; echo "[$OUT1]"; }
+grep -q "no .env at" <<<"$OUT1" && ok "no .env: correct message" || { fail "no .env: wrong message"; echo "[$OUT1]"; }
 
 # 2. .env present, no SCV_MODEL_POLICY= line at all (the reported crash) → graceful skip, exit 0
 PROJ2="$WORK/proj-no-key"
@@ -40,7 +40,7 @@ mkdir -p "$PROJ2"
 printf 'SOME_OTHER_VAR=1\n' > "$PROJ2/.env"
 OUT2="$(SCV_PROJECT_DIR="$PROJ2" "$SCRIPT" --from-env 2>&1)"; RC2=$?
 [[ $RC2 -eq 0 ]] && ok "no SCV_MODEL_POLICY key: exit 0 (regression: used to abort under set -e)" || { fail "no SCV_MODEL_POLICY key: exit $RC2"; echo "[$OUT2]"; }
-printf '%s' "$OUT2" | grep -q "SCV_MODEL_POLICY not set" && ok "no SCV_MODEL_POLICY key: correct skip message" || { fail "no SCV_MODEL_POLICY key: wrong message"; echo "[$OUT2]"; }
+grep -q "SCV_MODEL_POLICY not set" <<<"$OUT2" && ok "no SCV_MODEL_POLICY key: correct skip message" || { fail "no SCV_MODEL_POLICY key: wrong message"; echo "[$OUT2]"; }
 
 # 3. .env present, SCV_MODEL_POLICY= set but empty → same graceful skip
 PROJ3="$WORK/proj-empty-value"
@@ -48,7 +48,7 @@ mkdir -p "$PROJ3"
 printf 'SCV_MODEL_POLICY=\n' > "$PROJ3/.env"
 OUT3="$(SCV_PROJECT_DIR="$PROJ3" "$SCRIPT" --from-env 2>&1)"; RC3=$?
 [[ $RC3 -eq 0 ]] && ok "empty SCV_MODEL_POLICY value: exit 0" || { fail "empty SCV_MODEL_POLICY value: exit $RC3"; echo "[$OUT3]"; }
-printf '%s' "$OUT3" | grep -q "SCV_MODEL_POLICY not set" && ok "empty SCV_MODEL_POLICY value: correct skip message" || fail "empty SCV_MODEL_POLICY value: wrong message"
+grep -q "SCV_MODEL_POLICY not set" <<<"$OUT3" && ok "empty SCV_MODEL_POLICY value: correct skip message" || fail "empty SCV_MODEL_POLICY value: wrong message"
 
 # 4. .env present, SCV_MODEL_POLICY=<invalid> → error exit 2, no crash-before-validation
 PROJ4="$WORK/proj-invalid"
@@ -56,7 +56,7 @@ mkdir -p "$PROJ4"
 printf 'SCV_MODEL_POLICY=not-a-real-policy\n' > "$PROJ4/.env"
 OUT4="$(SCV_PROJECT_DIR="$PROJ4" "$SCRIPT" --from-env 2>&1)"; RC4=$?
 [[ $RC4 -eq 2 ]] && ok "invalid policy value: exit 2" || { fail "invalid policy value: exit $RC4"; echo "[$OUT4]"; }
-printf '%s' "$OUT4" | grep -qi "invalid policy" && ok "invalid policy value: correct error message" || fail "invalid policy value: wrong message"
+grep -qi "invalid policy" <<<"$OUT4" && ok "invalid policy value: correct error message" || fail "invalid policy value: wrong message"
 
 # 5. Isolated scratch copy: SCV_MODEL_POLICY=all-opus actually applies (still works after the fix)
 SCRATCH="$WORK/scratch-plugin"

@@ -7,11 +7,14 @@
 #
 # 환경: GH_TOKEN(gh 가 쓰는 토큰) · GITHUB_REPOSITORY(owner/repo — 러너가 오지 않은 작업을 다시 돌릴 때 쓴다)
 # 끝 코드: 0 합쳤다(--no-merge 면 합칠 수 있다) · 1 검사 실패 · 충돌 · 초안 · 시간 초과 · 합치기 실패 · 2 잘못된 인자
+# 합치기 명령이 GitHub 서버의 잠깐 오류로 실패하면 네 번까지 다시 한다(0.130.0+). 거절은 한 번에 실패한다.
 #
 # 래퍼가 본체를 싣는 PR 을 사람 손 없이 합칠 때 쓴다. 기다리는 구간은 예전 승격 실행에 있던 것을 그대로 옮겼다 —
 # 두 번 틀렸던 자리라 긴 설명과 표식을 함께 옮겼고, tests/test-promote-wait.sh 가 표식 사이를 잘라 녹화된 PR 상태로 다시 돌린다.
 # 필요한 도구: gh · jq.
 set -uo pipefail
+# shellcheck source=lib/pr-flow.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/pr-flow.sh"
 
 # @effect pr_await_mergeable
 # 이유: gh 로 PR 의 상태와 검사를 되풀이해 읽고, 러너가 오지 않은 작업을 다시 돌리고, 뒤처진 가지를 기준 가지에 맞춘다
@@ -148,6 +151,41 @@ pr_await_mergeable() {
   # <<< await-mergeable
 }
 
+# @effect pr_merge_patient
+# 이유: gh 로 PR 을 합치고, GitHub 서버의 잠깐 오류면 PR 의 상태를 읽은 뒤 기다렸다 다시 합친다
+pr_merge_patient() {
+  # The merge call (0.130.0). On 2026-12-17 every check of a wrapper's sync PR had passed and the one merge call got
+  # "GraphQL: Something went wrong while executing your query"; the run failed and nothing was released. A short
+  # server error is tried again: four calls in all, 15 · 30 · 60 seconds apart. Before each new call the PR's state
+  # is read — an error answer to a merge that went through must not start a second merge. A real refusal (a
+  # conflict, a draft, a required check) and an answer this does not know still fail at the first call.
+  local number="$1" tries=0 max=4 nap=15 out="" state=""
+  while :; do
+    tries=$((tries + 1))
+    if out="$(gh pr merge "$number" --merge 2>&1)"; then
+      [ -z "$out" ] || printf '%s\n' "$out"
+      return 0
+    fi
+    [ -z "$out" ] || printf '%s\n' "$out"
+    if [ "$(scv_pr_merge_fail_kind "$out")" != again ]; then
+      echo "::error::Could not merge #${number}."
+      return 1
+    fi
+    state="$(gh pr view "$number" --json state 2>/dev/null | jq -r '.state // empty' 2>/dev/null || true)"
+    if [ "$state" = MERGED ]; then
+      echo "GitHub answered the merge of #${number} with an error, but the pull request is merged."
+      return 0
+    fi
+    if [ "$tries" -ge "$max" ]; then
+      echo "::error::Could not merge #${number}: GitHub's server error stayed over ${tries} tries. The checks passed; merge it by hand or re-run this job."
+      return 1
+    fi
+    echo "GitHub's server error at the merge of #${number} (try ${tries} of ${max}) — trying again in ${nap}s."
+    sleep "$nap"
+    nap=$((nap * 2))
+  done
+}
+
 # @effect pam_usage
 # 이유: 사용법을 표준 오류에 쓰고 끝낸다
 pam_usage() { sed -n '4,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -179,8 +217,5 @@ if [[ $MERGE -eq 0 ]]; then
   echo "#${NUMBER} (${HEAD_REF} → ${BASE_REF}) is mergeable — not merging (--no-merge)."
   exit 0
 fi
-gh pr merge "$NUMBER" --merge || {
-  echo "::error::Could not merge #${NUMBER}."
-  exit 1
-}
+pr_merge_patient "$NUMBER" || exit 1
 echo "Merged #${NUMBER} (${HEAD_REF} → ${BASE_REF})."

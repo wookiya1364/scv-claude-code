@@ -138,10 +138,10 @@ mods_summary() {
     # 마켓 단계는 저장소를 받는다 — 'not found' 도 권한 없음일 수 있다. 모드 단계의 'not found' 는 마켓에 그
     # 이름이 없다는 뜻(이름이 바뀌었거나 빠짐)이라 인증 안내가 원인과 맞지 않는다.
     local auth='auth|permission denied|could not read|403|terminal prompts disabled'
-    if [[ "$failed" != marketplace* ]] && ! printf '%s' "$ftext" | grep -qiE "$auth" \
-        && printf '%s' "$ftext" | grep -qiE 'not found'; then
+    if [[ "$failed" != marketplace* ]] && ! grep -qiE "$auth" <<<"$ftext" \
+        && grep -qiE 'not found' <<<"$ftext"; then
       echo "NEXT: ${failed#* } 은(는) 모드 마켓에 없다 — 이름이 바뀌었거나 빠졌다: /scv:mods-install 로 새 모드를 설치하고, 목록에 옛 모드가 남아 있으면 /scv:mods-remove 로 지운다"
-    elif printf '%s' "$ftext" | grep -qiE "$auth|not found|404|repository"; then
+    elif grep -qiE "$auth|not found|404|repository" <<<"$ftext"; then
       echo "NEXT: 모드 마켓($MKT_SOURCE)을 읽지 못했다 — 비공개 마켓이면 이 컴퓨터에 github 읽기 권한을 준다: gh auth login 다음 gh auth setup-git (또는 SSH 키), 그 뒤 다시 실행"
     fi
     return 0
@@ -253,7 +253,7 @@ read_home_dashboard() {
 run_dashboard() {
   local out rc=0
   out="$(SCV_CLAUDE_BIN="$CLAUDE_BIN" "${BASH:-bash}" "$MODS_ROOT/scripts/dashboard-move.sh" "$1" 2>&1)" || rc=$?
-  printf '%s\n' "$out" | grep -qE '^DASHBOARD: skipped' && return 0
+  grep -qE '^DASHBOARD: skipped' <<<"$out" && return 0
   [[ -n "$out" ]] && printf '%s\n' "$out"
   return $rc
 }

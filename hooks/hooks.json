@@ -119,6 +119,16 @@
         ]
       },
       {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_CORE_ROOT=\"@/vendor/scv-core/core\" -- vendor/scv-core/core/template/hooks/on-agent-message.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",

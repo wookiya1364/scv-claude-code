@@ -113,7 +113,7 @@ jobs:
       - name: --from-env with missing .env (silent skip)
         run: |
           out=$(SCV_PROJECT_DIR=/tmp/no-such-dir-$$ ./scripts/apply-model-policy.sh --from-env)
-          echo "$out" | grep -q 'skipping' || { echo "expected skip message, got: $out"; exit 1; }
+          grep -q 'skipping' <<<"$out" || { echo "expected skip message, got: $out"; exit 1; }
 
       - name: CRLF input — replace + insert paths
         run: |
