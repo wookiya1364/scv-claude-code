@@ -1,6 +1,6 @@
 <!--
 Source: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices.md
-Fetched: 2026-11-11
+Fetched: 2026-12-22
 Copyright: Anthropic PBC. Verbatim copy of the official documentation, kept offline for SCV help. Do not edit; run prompting/refresh.sh to update.
 Excerpt: only the sections named in the excerpt list, each copied verbatim from this source.
 -->
