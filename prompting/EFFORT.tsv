@@ -7,6 +7,8 @@ claude-fable-5-2	high	-	Start at `high`, the default on the Claude API.	fable-5-
 claude-opus-4-8	xhigh	코딩 · 에이전트 일은 xhigh, 그 밖의 일은 high 이상	Start with the `xhigh` effort level for coding and agentic use cases, and use a minimum of `high` effort for most intelligence-sensitive use cases.	opus-4-8.md
 claude-opus-5	high	-	Start with the default (`high`) and adjust based on your evals	opus-5.md
 claude-opus-5-5	medium	-	Start at `medium`, the default on Claude Opus 5.5	opus-5-5.md
+claude-opus-5-6	medium	-	Start with `output_config.effort` (java, php: `outputConfig.effort`; csharp, go: `OutputConfig.Effort`) set to `medium`, the default.	opus-5-6.md
 claude-sonnet-5	high	-	On Claude Sonnet 5, effort defaults to `high`, the same as on Claude Sonnet 4.6.	sonnet-5.md
 claude-sonnet-5-5	high	잘 정의된 에이전트 코딩 · 여러 단계 도구 쓰기는 medium 에서 시작, 더 어렵거나 긴 일은 high	Start at `high`, the default on the Claude API, unless your workload is agentic or latency-sensitive. For agentic coding and multistep tool use, start at `medium` for well-specified tasks and move to `high` for harder or longer ones.	sonnet-5-5.md
+claude-sonnet-5-6	medium	-	Start Claude Sonnet 5.6 with `output_config.effort` (java, php: `outputConfig.effort`; csharp, go: `OutputConfig.Effort`) set to `medium`, the default.	sonnet-5-6.md
 claude-haiku-5-5	medium	-	`medium` is the default. Start here for most work, including agentic coding.	haiku-5-5.md
