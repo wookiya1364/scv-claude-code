@@ -72,6 +72,20 @@ scv_tc_diff() {
   printf '%s\n\036\n%s\n' "${1:-}" "${2:-}" | LC_ALL=C awk "$_SCV_TC_AWK_DIFF" | LC_ALL=C sort   # 끝 줄바꿈까지 옛 출력과 같게
 }
 
+# @deterministic
+# 역할: git 이 HEAD 를 옮긴 기록("커밋 번호<TAB>까닭" 줄들)과 새로 보이는 커밋 번호들을 견줘, 이 자리에서 만든 커밋(commit · cherry-pick · revert · am · rebase 로 다시 쓴 것)만 낸다 — pull · merge · checkout 으로 받아 온 커밋은 내지 않는다
+# 종류: 고르기
+# 예: $'c3\tcommit: 고침\nc2\tpull: Fast-forward\nc1\tcommit (initial): 처음' $'c3\nc2' → "c3"
+# 예: $'c5\tpull --rebase origin main (finish): returning to refs/heads/main\nc5\tpull --rebase origin main (pick): 고침' $'c5\nc4' → "c5"
+# 예: $'c4\tpull origin main: Merge made by the recursive strategy.\nc3\tcheckout: moving from main to w' $'c4\nc3' → ""
+# 예: "" "c1" → ""
+scv_tc_made_here() {
+  printf '%s\n\036\n%s\n' "${1:-}" "${2:-}" | LC_ALL=C awk -F'\t' '
+    $0 == "\036" { part = 1; next }
+    part == 0 { if ($2 ~ /^(commit|cherry-pick|revert|am)([: (]|$)/ || $2 ~ /^[^:]*\((pick|reword|edit|squash|fixup|continue)\):/) m[$1] = 1; next }
+    $0 != "" && ($0 in m) { print }'
+}
+
 # @pure
 # 역할: 바뀐 경로 목록에서 SCV 기록 폴더 · graft 그래프와 호스트가 알려 준 설정 경로(: 로 이은 글롭)를 뺀다 — 계획 · 저널 · 대화는 '일'이 아니다
 # 종류: 고르기

@@ -3,7 +3,7 @@
 #
 # 계획: scv/archive/20261101-wookiya1364-regression-dedupe-parallel/TESTS.md
 #   R1. 세 계획이 같은 시험 줄 → 한 번만 돈다, 셋 다 통과
-#   R2. 2초짜리 서로 다른 시험 넷 → 동시에 돌아 5초 안
+#   R2. 2초짜리 서로 다른 시험 넷 → 실행이 겹친다(걸린 시간이 아니라 겹침으로 본다)
 #   R3. 공유 시험이 실패하면 그것을 적은 계획만 실패
 #   R4. serial 표시 시험은 다른 시험과 겹치지 않는다
 #   R5. --no-memo 는 계획마다 돈다
@@ -54,11 +54,16 @@ run "$P"
 grep -q 'PASSED_SLUGS: 3' <<<"$OUT" && ok "셋 다 통과" || fail "R1b 판정"
 
 echo "R2. 서로 다른 시험 넷이 동시에"
+# 걸린 시간이 아니라 겹침으로 본다(느린 러너에서도 같다): 각 시험은 시작을 적고, 2초 뒤 끝날 때 그 사이 시작한 시험이 몇인지 적는다.
+# 동시에 도는 한 네 시험이 모두 시작한 뒤에 가장 먼저 끝나는 시험이 있으니 가장 큰 값이 4다. 차례로 돌면 1이다.
 P="$(mk_project r2)"
-for n in w1 w2 w3 w4; do mk_test "$P" "$n" "sleep 2"; mk_slug "$P" "20261101-tester-$n" "bash t/$n.sh"; done
-t0=$(date +%s); run "$P"; t1=$(date +%s)
-el=$((t1 - t0))
-[[ $el -lt 5 ]] && ok "8초 분량을 ${el}초에" || fail "R2 ${el}초 — 동시에 돌지 않았다"
+for n in w1 w2 w3 w4; do
+  mk_test "$P" "$n" "mkdir -p \"$P/mark\"" "touch \"$P/mark/start-$n\"" "sleep 2" "ls \"$P/mark\" | grep -c '^start-' > \"$P/mark/seen-$n\""
+  mk_slug "$P" "20261101-tester-$n" "bash t/$n.sh"
+done
+run "$P"
+seen_max=0; for n in w1 w2 w3 w4; do v="$(cat "$P/mark/seen-$n" 2>/dev/null || echo 0)"; [[ "$v" -gt "$seen_max" ]] && seen_max="$v"; done
+[[ "$seen_max" -eq 4 ]] && ok "넷의 실행이 겹쳤다(한 시험이 끝날 때 넷이 모두 시작해 있었다)" || fail "R2 가장 많이 겹친 수 ${seen_max} — 동시에 돌지 않았다"
 grep -q 'PASSED_SLUGS: 4' <<<"$OUT" && ok "넷 다 통과" || fail "R2 판정"
 
 echo "R3. 공유 시험 실패는 그것을 적은 계획만"

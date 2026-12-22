@@ -48,17 +48,109 @@ scv_pr_files() {
 # 예: "a" "" → "빠짐: a"
 scv_pr_diff() {
   local changed="${1:-}" named="${2:-}"
-  SCV_PR_CHANGED="$changed" SCV_PR_NAMED="$named" LC_ALL=C awk '
+  printf '%s\n\036\n%s\n' "$changed" "$named" | LC_ALL=C awk '
     function keep(p) { return p != "" && p !~ /^scv\// && p !~ /\/scv\// }
     function list(order, n,   i, s) { s = ""; for (i = 1; i != n + 1; i++) s = s (s == "" ? "" : ", ") order[i]; return s }
-    BEGIN {
-      changed = ENVIRON["SCV_PR_CHANGED"]; named = ENVIRON["SCV_PR_NAMED"]
-      n1 = split(changed, c, "\n"); for (i = 1; i != n1 + 1; i++) if (keep(c[i])) { inc[c[i]] = 1 }
-      n2 = split(named, d, "\n");   for (i = 1; i != n2 + 1; i++) if (keep(d[i])) { inn[d[i]] = 1 }
-      for (i = 1; i != n1 + 1; i++) if (keep(c[i]) && !(c[i] in inn) && !(c[i] in sm)) { sm[c[i]] = 1; m[++mc] = c[i] }
-      for (i = 1; i != n2 + 1; i++) if (keep(d[i]) && !(d[i] in inc) && !(d[i] in se)) { se[d[i]] = 1; e[++ec] = d[i] }
+    part == 0 && $0 == "\036" { part = 1; next }
+    !keep($0) { next }
+    part == 0 { c[++n1] = $0; inc[$0] = 1; next }
+    { d[++n2] = $0; inn[$0] = 1 }
+    END {
+      for (i = 1; i != n1 + 1; i++) if (!(c[i] in inn) && !(c[i] in sm)) { sm[c[i]] = 1; m[++mc] = c[i] }
+      for (i = 1; i != n2 + 1; i++) if (!(d[i] in inc) && !(d[i] in se)) { se[d[i]] = 1; e[++ec] = d[i] }
       if (mc != 0) print "빠짐: " list(m, mc)
       if (ec != 0) print "남음: " list(e, ec)
+    }'
+}
+
+# @deterministic
+# 역할: 파일 경로를 프로젝트 기준 이름으로 바꾼다 — 폴더 목록(프로젝트와, 같은 저장소의 다른 작업 폴더에서 프로젝트에 해당하는 자리) 가운데 가장 길게 맞는 것을 앞에서 뗀다. 어느 폴더에서 고쳤든 같은 파일은 같은 이름이 된다. 맞는 폴더가 없으면 그대로 두고, 줄 수와 차례는 바꾸지 않는다. "=" 로 시작하는 폴더 줄은 프로젝트의 다른 표기(링크를 거친 경로)다
+# 종류: 변환/plan-record
+# 예: $'/w/p/src/a.txt\n/w/wt/src/b.txt\nsrc/c.txt' $'/w/p\n/w/wt' → $'src/a.txt\nsrc/b.txt\nsrc/c.txt'
+# 예: "/w/p/.wt/x/src/a.txt" $'/w/p\n/w/p/.wt/x' → "src/a.txt"
+# 예: $'./a.txt\n/other/a.txt' "/w/p" → $'a.txt\n/other/a.txt'
+# 예: "/w/p2/a.txt" "/w/p" → "/w/p2/a.txt"
+# 예: "/tmp/p/a.txt" $'/private/tmp/p\n=/tmp/p' → "a.txt"
+# 예: "" "/w/p" → ""
+scv_pr_canon() {
+  [[ -n "${1:-}" ]] || return 0
+  printf '%s\n\036\n%s\n' "${2:-}" "$1" | LC_ALL=C awk '
+    part == 0 && $0 == "\036" { part = 1; next }
+    part == 0 { sub(/^=/, ""); if ($0 != "") r[++n] = $0 "/"; next }
+    {
+      best = 0
+      for (i = 1; i != n + 1; i++) if (index($0, r[i]) == 1 && (length(r[i]) - best) !~ /^-/) best = length(r[i])
+      p = substr($0, best + 1)
+      while (substr(p, 1, 2) == "./") p = substr(p, 3)
+      print p
+    }'
+}
+
+# @deterministic
+# 역할: 커밋 기록(깃 log 의 --raw 줄들)에서 일이 시작된 뒤 만들어진 커밋의 파일을 "이름 탭 내용 번호 탭 커밋 탭 커밋 시각" 줄로 낸다 — 새 커밋이 먼저 온다. 지운 파일의 내용 번호는 gone. 합침 커밋은 부모 어느 쪽과도 다른 파일만 줄이 있으므로 합쳐 들어온 것은 여기 안 나온다. 셋째 값(저장소 안에서 프로젝트의 자리)을 주면 그 아래 파일만 그 자리 기준 이름으로 낸다. 기준 시각보다 오래된 커밋(받아 온 옛 커밋)은 뺀다
+# 종류: 고르기/plan-record
+# 예: $'@c1 200\n\n:100644 100644 aa bb M\ta.js\n@c0 50\n\n:100644 100644 aa cc M\tb.js' 100 → $'a.js\tbb\tc1\t200'
+# 예: $'@c1 200\n\n:100644 000000 aa 00 D\ta.js' 100 → $'a.js\tgone\tc1\t200'
+# 예: $'@c2 200\n\n::100644 100644 100644 aa bb cc MM\ta.js' 100 → $'a.js\tcc\tc2\t200'
+# 예: $'@c1 200\n\n:100644 100644 aa bb M\tsub/a.js\n:100644 100644 aa cc M\tb.js' 100 "sub/" → $'a.js\tbb\tc1\t200'
+# 예: "" 100 → ""
+scv_pr_commits() {
+  local since="${2:-0}" prefix="${3:-}"
+  [[ -n "${1:-}" ]] || return 0
+  [[ "$since" =~ ^[0-9]+$ ]] || since=0
+  printf '%s\n' "$1" | SCV_PR_PREFIX="$prefix" LC_ALL=C awk -v since="$since" '
+    BEGIN { pre = ENVIRON["SCV_PR_PREFIX"] }
+    /^@/ { split(substr($0, 2), h, " "); on = ((h[2] - since) !~ /^-/); next }
+    on && /^:/ {
+      at = index($0, "\t"); if (at == 0) next
+      name = substr($0, at + 1); head = substr($0, 1, at - 1)
+      if (pre != "") { if (index(name, pre) != 1) next; name = substr(name, length(pre) + 1) }
+      k = 0; while (substr(head, k + 1, 1) == ":") k++
+      split(head, p, " "); blob = p[2 * k + 2]
+      if (blob ~ /^0+$/) blob = "gone"
+      print name "\t" blob "\t" h[1] "\t" h[2]
+    }'
+}
+
+# @deterministic
+# 역할: 확인 에이전트가 차이를 읽을 자리를 글로 낸다 — 바뀐 것의 표("이름 탭 갈래 탭 내용 탭 자리")에서 이 에이전트의 파일이 다른 작업 폴더에 있으면(X) 그 폴더, 커밋됐으면(K) 커밋 번호(최근 다섯). 프로젝트에서 커밋 안 한 것뿐이면 빈 글
+# 종류: 조립/plan-record
+# 예: "a.js" $'a.js\tX\t1\t/w/wt\na.js\tK\tbb\tabcdef0123456 200\nb.js\tK\tcc\tffff 100' → " · 작업 폴더: /w/wt · 커밋: abcdef0123"
+# 예: "a.js" $'a.js\tU\t1\t-' → ""
+scv_pr_places() {
+  [[ -n "${1:-}" && -n "${2:-}" ]] || return 0
+  printf '%s\n\036\n%s\n' "$1" "$2" | LC_ALL=C awk -F'\t' '
+    part == 0 && $0 == "\036" { part = 1; next }
+    part == 0 { f[$0] = 1; next }
+    !($1 in f) { next }
+    $2 == "X" && !($4 in w) { w[$4] = 1; dirs = dirs (dirs == "" ? "" : ", ") $4 }
+    $2 == "K" { split($4, p, " "); c = substr(p[1], 1, 10); if (!(c in s) && n != 5) { s[c] = 1; n++; ids = ids (ids == "" ? "" : ", ") c } }
+    END { if (dirs != "") printf " · 작업 폴더: %s", dirs; if (ids != "") printf " · 커밋: %s", ids }'
+}
+
+# @deterministic
+# 역할: 에이전트가 스스로 한 커밋을 가려 커밋 번호 줄로 낸다 — 도구 줄 K(커밋 명령 · 번호 · 시각)와 R(그 결과 · 번호 · 시각 · 결과 글에 찍힌 커밋 번호들)을 짝지어, 결과에 커밋 번호가 찍혔으면 그것, 안 찍혔으면(조용한 커밋) 명령이 돌던 사이(120초 이하)에 생긴 커밋. 커밋 목록은 "커밋 탭 시각"
+# 종류: 고르기/plan-record
+# 예: $'K\tt1\t100\nR\tt1\t103\tabc1234' $'abc1234ff\t102\ndef5678aa\t102' → "abc1234ff"
+# 예: $'K\tt1\t100\nR\tt1\t103\t' $'abc1234ff\t102\ndef5678aa\t300' → "abc1234ff"
+# 예: $'K\tt1\t100\nR\tt1\t900\t' $'abc1234ff\t102' → ""
+# 예: $'R\tt1\t103\tabc1234' $'abc1234ff\t102' → ""
+scv_pr_own_commits() {
+  [[ -n "${1:-}" && -n "${2:-}" ]] || return 0
+  printf '%s\n\036\n%s\n' "$1" "$2" | LC_ALL=C awk -F'\t' '
+    function ge(a, b) { return (a - b) !~ /^-/ }
+    part == 0 && $0 == "\036" { part = 1; next }
+    part == 0 && $1 == "K" { k[$2] = $3; next }
+    part == 0 && $1 == "R" && ($2 in k) {
+      if ($4 != "") { m = split($4, x, ","); for (i = 1; i != m + 1; i++) if (x[i] != "") sha[++ns] = x[i] }
+      else if (ge(k[$2] + 120, $3)) { nt++; from[nt] = k[$2] + 0; to[nt] = $3 + 0 }
+      next
+    }
+    part == 1 && $1 != "" && !($1 in seen) {
+      hit = 0
+      for (i = 1; i != ns + 1; i++) if (index($1, sha[i]) == 1) hit = 1
+      for (i = 1; i != nt + 1; i++) if (ge($2, from[i]) && ge(to[i], $2)) hit = 1
+      if (hit) { seen[$1] = 1; print $1 }
     }'
 }
 
@@ -151,21 +243,23 @@ scv_pr_verify_text() {
 }
 
 # @pure
-# 역할: 끝 훅이 고친 에이전트에게 돌려줄 이유 글을 판정별로 만든다 — back-record 는 빠진 · 남는 파일과 기록 명령, verify 는 확인 에이전트를 띄워 줄 글, back-verify 는 다르다는 확인 결과. 그 밖의 판정은 빈 글
+# 역할: 끝 훅이 고친 에이전트에게 돌려줄 이유 글을 판정별로 만든다 — back-record 는 빠진 · 남는 파일과 기록 명령(프로젝트 폴더를 받으면 그 폴더에서 돌게 감싼다 — 다른 작업 폴더의 계획 사본에 적히지 않게), verify 는 확인 에이전트를 띄워 줄 글, back-verify 는 다르다는 확인 결과. 그 밖의 판정은 빈 글
 # 종류: 조립/plan-record
 # 예: back-verify A1 p 2 "" "" "" "" 1 2 → "[SCV 확인 · 되돌림 2/2] 확인 에이전트가 기록과 변경이 다르다고 했다. 코드나 기록을 바로잡고, 다시 끝내면 새 확인을 받는다."
 # 예: pass A1 p 2 "" "" "" "" 0 2 → ""
 scv_pr_reason() {
-  local verdict="${1:-}" agent="${2:-}" plan="${3:-}" step="${4:-1}" missing="${5:-}" extra="${6:-}" cmd="${7:-}" vtext="${8:-}" backs="${9:-0}" cap="${10:-2}" asks="${11:-0}" askcap="${12:-4}" n m
+  local verdict="${1:-}" agent="${2:-}" plan="${3:-}" step="${4:-1}" missing="${5:-}" extra="${6:-}" cmd="${7:-}" vtext="${8:-}" backs="${9:-0}" cap="${10:-2}" asks="${11:-0}" askcap="${12:-4}" home="${13:-}" n m run
   [[ "$backs" =~ ^[0-9]+$ ]] || backs=0
   [[ "$asks" =~ ^[0-9]+$ ]] || asks=0
   n=$((backs + 1)); m=$((asks + 1))
+  run="bash \"$cmd\" progress $plan --step $step --state doing --note \"한 일 한 줄\" --agent $agent --files \"파일, 파일\""
+  [[ -z "$home" ]] || run="(cd \"$home\" && $run)"
   case "$verdict" in
     back-record)
       printf '%s\n' "[SCV 기록 · 되돌림 $n/$cap] 코드를 고쳤는데 계획 기록과 고친 파일이 맞지 않는다."
       [[ -z "$missing" ]] || printf '%s\n' "$missing"
       [[ -z "$extra" ]] || printf '%s\n' "$extra"
-      printf '%s' "기록 명령(고친 파일을 모두 적는다): bash \"$cmd\" progress $plan --step $step --state doing --note \"한 일 한 줄\" --agent $agent --files \"파일, 파일\" — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 기록한 뒤 다시 끝낸다."
+      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 기록한 뒤 다시 끝낸다."
       ;;
     verify)
       printf '%s\n' "[SCV 확인 요청 $m/$askcap] 기록과 고친 파일은 맞다. 이제 다른 에이전트의 확인이 필요하다 — 고친 에이전트 스스로의 맞음은 인정되지 않는다."
@@ -179,7 +273,7 @@ scv_pr_reason() {
 }
 
 # @pure
-# 역할: 한 에이전트가 부른 도구의 입력 글에서, 바뀐 파일 가운데 이름이 나오는 것을 "에이전트 탭 파일 탭 세기" 줄로 낸다(세기 S = 쓰기 도구, W = 셸 명령). 셸 명령은 고치는 명령(리다이렉트 · tee · mv · cp · rm · touch · sed -i · perl -i · 한 줄 파이썬/노드 등)일 때만 센다 — 읽기만 하는 명령(cat · grep · ls)은 세지 않는다. 파일 이름은 앞뒤가 끊는 글자이거나 줄의 끝일 때만 나온 것으로 세고, 셸 명령은 cd 를 따라가 상대 경로를 풀어 본 뒤, 못 풀면 바뀐 파일 가운데 이름이 하나뿐인 것에 한해 이름만으로 센다(같은 이름이 둘 이상이면 세지 않는다). 변수에 든 경로 · 다른 명령이 만든 경로 · 스크립트 파일 안의 고침은 따라가지 못한다
+# 역할: 한 에이전트가 부른 도구의 입력 글에서, 바뀐 파일 가운데 이름이 나오는 것을 "에이전트 탭 파일 탭 세기" 줄로 낸다(세기 S = 쓰기 도구, W = 셸 명령). 셸 명령은 고치는 명령(리다이렉트 · tee · mv · cp · rm · touch · sed -i · perl -i · 한 줄 파이썬/노드 등)일 때만 센다 — 읽기만 하는 명령(cat · grep · ls)은 세지 않는다. 파일 이름은 앞뒤가 끊는 글자이거나 줄의 끝일 때만 나온 것으로 세고, 셸 명령은 cd 를 따라가 상대 경로를 풀어 본 뒤, 못 풀면 바뀐 파일 가운데 이름이 하나뿐인 것에 한해 이름만으로 센다(같은 이름이 둘 이상이면 세지 않는다). 폴더를 여러 줄로 받으면 첫 줄이 프로젝트이고 나머지는 같은 저장소의 다른 작업 폴더라, 거기서 고친 파일도 같은 이름으로 센다. 여섯째 값이 1 이면 이름만으로 세는 것을 cd 가 안 풀린 자리에서만 한다. 변수에 든 경로 · 다른 명령이 만든 경로 · 스크립트 파일 안의 고침은 따라가지 못한다
 # 종류: 판정/plan-record
 # 예: A1 W $'sed -i s/x/y/ src/a.txt\nls' $'src/a.txt\nsrc/b.txt' → $'A1\tsrc/a.txt\tW'
 # 예: A1 S "/w/p/src/a.txt" "src/a.txt" → $'A1\tsrc/a.txt\tS'
@@ -189,10 +283,13 @@ scv_pr_reason() {
 # 예: A1 W "cd /w/p/src && printf x >> d.txt" "src/d.txt" "/w/p" → $'A1\tsrc/d.txt\tW'
 # 예: A1 W "cd sub && printf x >> d.txt" $'src/d.txt\nsub/d.txt' "/w/p" → $'A1\tsub/d.txt\tW'
 # 예: A1 W "cd /elsewhere && printf x >> d.txt" $'src/d.txt\nsub/d.txt' "/w/p" → ""
+# 예: A1 W "cd /w/wt && printf x >> src/d.txt" "src/d.txt" $'/w/p\n/w/wt' 1 → $'A1\tsrc/d.txt\tW'
+# 예: A1 W "cd /elsewhere && printf x >> d.txt" "src/d.txt" "/w/p" 1 → ""
+# 예: A1 S "/w/wt/src/d.txt" "src/d.txt" $'/w/p\n/w/wt' → $'A1\tsrc/d.txt\tS'
 scv_pr_claims() {
-  local agent="${1:-}" strength="${2:-}" chunk="${3:-}" files="${4:-}" root="${5:-}"
+  local agent="${1:-}" strength="${2:-}" chunk="${3:-}" files="${4:-}" roots="${5:-}" strict="${6:-0}"
   [[ -n "$agent" && -n "$strength" && -n "$chunk" && -n "$files" ]] || return 0
-  SCV_PR_CHUNK="$chunk" SCV_PR_FILES="$files" SCV_PR_ROOT="$root" LC_ALL=C awk -v agent="$agent" -v st="$strength" '
+  printf '%s\n\036\n%s\n\036\n%s\n' "$roots" "$files" "$chunk" | LC_ALL=C awk -v agent="$agent" -v st="$strength" -v strict="$((strict))" '
     function norm(p,   n, a, i, k, stk, out) {
       n = split(p, a, "/"); k = 0
       for (i = 1; i != n + 1; i++) {
@@ -212,6 +309,7 @@ scv_pr_claims() {
       if (line ~ /sed +(-[^ ]+ +)*-[A-Za-z]*i/) return 1
       if (line ~ /perl +(-[^ ]+ +)*-[A-Za-z]*i/) return 1
       if (line ~ /(python3?|node|ruby|perl|php) +-[ce]/) return 1
+      if (index(line, sprintf("%c%c", 60, 60)) != 0 && line ~ /(python3?|node|ruby|perl|php)( +-)? /) return 1
       return 0
     }
     function edge(c) { return c == "" || c ~ /[ \t"\047=:,;()|&\/\\]/ }
@@ -225,73 +323,88 @@ scv_pr_claims() {
       }
       return 0
     }
-    BEGIN {
-      nl = split(ENVIRON["SCV_PR_CHUNK"], ls, "\n"); nf = split(ENVIRON["SCV_PR_FILES"], fs, "\n")
-      root = norm(ENVIRON["SCV_PR_ROOT"])
-      for (j = 1; j != nf + 1; j++) {
-        if (fs[j] == "") continue
-        bc[base(fs[j])]++; bf[base(fs[j])] = fs[j]
-        if (root != "") ab[norm(root "/" fs[j])] = fs[j]
-      }
+    function hit(f) { if (!(f in done)) { print agent "\t" f "\t" st; done[f] = 1 } }
+    function elsewhere(p,   i) { for (i = 2; i != nr + 1 && nr != 0; i++) if (!(i in same) && index(p "/", rs[i] "/") == 1) return 1; return 0 }
+    function ready(   i, j) {
+      root = (nr == 0) ? "" : rs[1]
       sep = "[\"\047();|&\074\076=,`{}]"
-      for (i = 1; i != nl + 1; i++) {
-        if (st == "W" && !writes(ls[i])) continue
-        for (j = 1; j != nf + 1; j++) {
-          if (fs[j] == "" || fs[j] in done) continue
-          if (mentioned(ls[i], fs[j])) { print agent "\t" fs[j] "\t" st; done[fs[j]] = 1 }
-        }
-        if (st != "W") continue
-        line = ls[i]; gsub(sep, " ", line)
-        nt = split(line, tk, /[ \t]+/); cwd = root
-        for (t = 1; t != nt + 1; t++) {
-          tok = tk[t]
-          if (tok == "" || substr(tok, 1, 1) == "-" || index(tok, "$") != 0) continue
-          if (tok == "cd" || tok == "pushd") {
-            t++; tok = tk[t]
-            if (tok == "" || substr(tok, 1, 1) == "-" || substr(tok, 1, 1) == "~" || index(tok, "$") != 0) continue
-            cwd = (substr(tok, 1, 1) == "/") ? norm(tok) : norm(cwd "/" tok)
-            continue
-          }
-          p = (substr(tok, 1, 1) == "/") ? norm(tok) : norm(cwd "/" tok)
-          if (p in ab) { f = ab[p]; if (!(f in done)) { print agent "\t" f "\t" st; done[f] = 1 }; continue }
-          if (substr(tok, 1, 1) == "/") continue
-          b = base(tok)
-          if (bc[b] == 1 && !(bf[b] in done)) { print agent "\t" bf[b] "\t" st; done[bf[b]] = 1 }
-        }
+      for (j = 1; j != nf + 1; j++) {
+        bc[base(fs[j])]++; bf[base(fs[j])] = fs[j]
+        for (i = 1; i != nr + 1; i++) ab[norm(rs[i] "/" fs[j])] = fs[j]
       }
-    }'
+    }
+    function claim(raw,   i, j, line, nt, tk, t, tok, p, b, cwd, lost, text) {
+      if (raw == "" || (st == "W" && !writes(raw))) return
+      if (st == "S" && nr != 0) {
+        p = (substr(raw, 1, 1) == "/") ? norm(raw) : norm(root "/" raw)
+        if (p in ab) hit(ab[p])
+        return
+      }
+      text = !strict
+      for (i = 2; i != nr + 1 && nr != 0; i++) if (!(i in same) && index(raw, rs[i]) != 0) text = 0
+      for (j = 1; j != nf + 1; j++) if ((text || index(fs[j], " ") != 0) && !(fs[j] in done) && mentioned(raw, fs[j])) hit(fs[j])
+      if (st != "W") return
+      line = raw; gsub(sep, " ", line)
+      nt = split(line, tk, /[ \t]+/); cwd = root; lost = 0
+      for (t = 1; t != nt + 1; t++) {
+        tok = tk[t]
+        if (tok == "" || substr(tok, 1, 1) == "-") continue
+        if (tok == "cd" || tok == "pushd") {
+          t++; tok = tk[t]
+          if (tok == "" || substr(tok, 1, 1) == "-" || substr(tok, 1, 1) == "~" || index(tok, "$") != 0) { lost = 1; continue }
+          if (substr(tok, 1, 1) == "/") { cwd = norm(tok); lost = 0 } else cwd = norm(cwd "/" tok)
+          continue
+        }
+        if (index(tok, "$") != 0) {
+          for (j = 1; j != nf + 1; j++) if (!(fs[j] in done) && mentioned(tok, fs[j])) hit(fs[j])
+          continue
+        }
+        p = (substr(tok, 1, 1) == "/") ? norm(tok) : norm(cwd "/" tok)
+        if (p in ab) { hit(ab[p]); continue }
+        if (substr(tok, 1, 1) == "/") continue
+        b = base(tok)
+        if (bc[b] != 1 || (!lost && (strict || elsewhere(p)))) continue
+        hit(bf[b])
+      }
+    }
+    $0 == "\036" { part++; if (part == 2) ready(); next }
+    part == 0 { if ($0 != "") { nr++; if (sub(/^=/, "")) same[nr] = 1; rs[nr] = norm($0) }; next }
+    part == 1 { if ($0 != "") fs[++nf] = $0; next }
+    { claim($0) }'
 }
 
 # @pure
-# 역할: 바뀐 파일마다 이 에이전트의 것인지 가린다 — 쓰기 도구로 고친 것(S)이 있으면 그 에이전트들의 것, 없으면 셸 명령에 이름이 나온 것(W)이 이 에이전트 하나뿐일 때만 이 에이전트의 것. 다른 에이전트만 고쳤거나 이름을 댔으면 other, 누구의 것인지 모르거나 둘 이상이 W 로 다투면 none. "파일 탭 mine|other|none" 줄을 낸다
+# 역할: 바뀐 파일마다 이 에이전트의 것인지 가린다 — 쓰기 도구로 고친 것(S)이 있으면 그 에이전트들의 것, 없으면 셸 명령에 이름이 나온 것(W)이 이 에이전트 하나뿐일 때만 이 에이전트의 것. 다른 에이전트만 고쳤거나 이름을 댔으면 other, 누구의 것인지 모르거나 둘 이상이 W 로 다투면 none. 남이 고친 흔적이 없고 이 에이전트가 스스로 커밋한 파일(C)이면 이 에이전트의 것 — 스크립트로 고친 뒤 커밋한 것이 여기 잡힌다. "파일 탭 mine|other|none" 줄을 낸다
 # 종류: 판정/plan-record
 # 예: $'a\nb\nc' $'A1\ta\tS\nB1\tb\tS' A1 → $'a\tmine\nb\tother\nc\tnone'
 # 예: "a" $'A1\ta\tW\nB1\ta\tW' A1 → $'a\tnone'
 # 예: "a" $'A1\ta\tW\nB1\ta\tS' A1 → $'a\tother'
 # 예: "a" $'A1\ta\tS\nB1\ta\tS' B1 → $'a\tmine'
 # 예: "a" $'A1\ta\tW' A1 → $'a\tmine'
+# 예: "a" $'A1\ta\tC' A1 → $'a\tmine'
+# 예: "a" $'A1\ta\tC\nB1\ta\tW' A1 → $'a\tother'
 # 예: "" $'A1\ta\tS' A1 → ""
 scv_pr_owned() {
   local files="${1:-}" claims="${2:-}" agent="${3:-}"
   [[ -n "$files" && -n "$agent" ]] || return 0
-  SCV_PR_FILES="$files" SCV_PR_CLAIMS="$claims" LC_ALL=C awk -F'\t' -v me="$agent" '
-    BEGIN {
-      nc = split(ENVIRON["SCV_PR_CLAIMS"], cs, "\n")
-      for (i = 1; i != nc + 1; i++) {
-        n = split(cs[i], p, "\t"); if (n != 3) continue
-        if (p[3] == "S" && !((p[2] SUBSEP p[1]) in seenS)) { seenS[p[2] SUBSEP p[1]] = 1; sc[p[2]]++; if (p[1] == me) sm[p[2]] = 1 }
-        if (p[3] == "W" && !((p[2] SUBSEP p[1]) in seenW)) { seenW[p[2] SUBSEP p[1]] = 1; wc[p[2]]++; if (p[1] == me) wm[p[2]] = 1 }
-      }
-      nf = split(ENVIRON["SCV_PR_FILES"], fs, "\n")
-      for (j = 1; j != nf + 1; j++) {
-        f = fs[j]; if (f == "") continue
-        if (f in sm) c = "mine"
-        else if ((f in wm) && sc[f] + 0 == 0 && wc[f] == 1) c = "mine"
-        else if (sc[f] + 0 != 0) c = "other"
-        else if ((f in wc) && !(f in wm)) c = "other"
-        else c = "none"
-        print f "\t" c
-      }
+  printf '%s\n\036\n%s\n' "$claims" "$files" | LC_ALL=C awk -F'\t' -v me="$agent" '
+    part == 0 && $0 == "\036" { part = 1; next }
+    part == 0 {
+      if (NF != 3) next
+      if ($3 == "S" && !(($2 SUBSEP $1) in seenS)) { seenS[$2 SUBSEP $1] = 1; sc[$2]++; if ($1 == me) sm[$2] = 1 }
+      if ($3 == "W" && !(($2 SUBSEP $1) in seenW)) { seenW[$2 SUBSEP $1] = 1; wc[$2]++; if ($1 == me) wm[$2] = 1 }
+      if ($3 == "C" && $1 == me) cm[$2] = 1
+      next
+    }
+    $0 != "" {
+      f = $0
+      if (f in sm) c = "mine"
+      else if ((f in wm) && sc[f] + 0 == 0 && wc[f] == 1) c = "mine"
+      else if (sc[f] + 0 != 0) c = "other"
+      else if ((f in wc) && !(f in wm)) c = "other"
+      else if (f in cm) c = "mine"
+      else c = "none"
+      print f "\t" c
     }'
 }
 
