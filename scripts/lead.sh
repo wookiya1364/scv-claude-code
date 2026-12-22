@@ -520,6 +520,8 @@ case "$CMD" in
       printf '%s\n' "SCV 지휘: 넘기는 명령(route)은 지휘 세션만 실행한다 — 에이전트는 지울 허가를 스스로 적지 못한다. 이 명령은 하지 말고, 필요하면 멈추고 보고하라."
       exit 0
     fi
+    # 커밋 글은 실행되지 않는 글이다 — 확실히 커밋 글인 것만 빼고 본다.
+    COMMAND="$(scv_lead_drop_commit_text "$COMMAND")"
     # rm 은 지울 곳을 하나하나 본다 — 자기 임시 폴더 안만 지우는 명령은 허가 없이 지나간다. 나머지 일은 명령 글로 가른다.
     root="$(pwd -P)"; wcwd="$root"; targets=""
     [[ -n "$WCWD" && -d "$WCWD" ]] && wcwd="$(cd "$WCWD" 2>/dev/null && pwd -P)"

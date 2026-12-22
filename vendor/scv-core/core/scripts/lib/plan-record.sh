@@ -409,31 +409,81 @@ scv_pr_owned() {
 }
 
 # @pure
-# 역할: 임시 계획의 일이 코드를 고쳤을 때 붙일 정식 계획을 점수로 고른다 — 후보 줄("이름 탭 계획 글")마다 고친 파일의 이름이 글에 나오면 3점, 말의 낱말(두 글자 이상)이 나오면 낱말마다 1점. 4점 이상이고 단독 1등이면 그 이름, 아니면 빈 글
+# 역할: 글에 그 파일 이름이 온전히 나오는지 본다 — 앞뒤에 이름을 잇는 글자가 붙어 있으면(data.js 속의 a.js) 다른 파일이다. 나오면 yes, 아니면 no
 # 종류: 판정/plan-record
-# 예: $'p-a\t로그인 화면 login.js 를 고친다\np-b\t결제 pay.js' "src/login.js" "로그인 버튼" → "p-a"
-# 예: $'p-a\t로그인 화면 login.js\np-b\t로그인 화면 login.js' "src/login.js" "로그인" → ""
-# 예: $'p-a\t로그인 화면' "src/x.js" "버튼" → ""
+# 예: "src/a.js 를 고친다" a.js → yes
+# 예: "data.js 를 고친다" a.js → no
+# 예: "a.json 다음 a.js" a.js → yes
+# 예: "" a.js → no
+scv_pr_file_named() {
+  local text="${1:-}" name="${2:-}" rest seg last=""
+  rest="$text"
+  while [[ -n "$name" && "$rest" == *"$name"* ]]; do
+    seg="${rest%%"$name"*}"; rest="${rest#*"$name"}"
+    [[ -z "$seg" ]] || last="${seg:${#seg}-1}"
+    if [[ "$last" != [A-Za-z0-9_.-] && "$rest" != [A-Za-z0-9_-]* ]]; then printf 'yes'; return 0; fi
+    last="${name:${#name}-1}"
+  done
+  printf 'no'
+}
+
+# @pure
+# 역할: 임시 계획의 일이 코드를 고쳤을 때 붙일 만한 계획을 "점수 탭 이름" 줄로 낸다 — 후보 줄("이름 탭 계획 글")마다 고친 파일의 이름이 글에 나오면 3점, 말의 낱말(두 글자 이상)이 나오면 1점(같은 이름 · 낱말은 한 번만). 셋 이상의 계획에 나오는 이름 · 낱말과 어느 프로젝트에나 있는 파일 이름(CHANGELOG · README · VERSION · package.json · index 등)은 세지 않는다. 파일이 하나도 안 맞으면 낱말이 아무리 많이 맞아도 내지 않고, 4점 이상만 낸다
+# 종류: 고르기/plan-record
+# 예: $'p-a\t로그인 화면 login.js 를 고친다\np-b\t결제 pay.js' "src/login.js" "로그인 버튼" → $'4\tp-a'
+# 예: $'p-a\t로그인 화면 login.js\np-b\t로그인 login.js' "src/login.js" "로그인 화면" → $'5\tp-a\n4\tp-b'
+# 예: $'p-a\t릴리스 준비 도구 원인' "src/x.js" "릴리스 준비 도구 원인" → ""
+# 예: $'p-a\t릴리스 CHANGELOG.md' "CHANGELOG.md" "릴리스" → ""
+# 예: $'p-a\t릴리스 a.js\np-b\t릴리스\np-c\t릴리스' "a.js" "릴리스" → ""
 # 예: "" "a.js" "x" → ""
-scv_pr_attach() {
-  local cands="${1:-}" files="${2:-}" said="${3:-}" slug text f w s best="" top=0 tie=0 base
-  [[ -n "$cands" ]] || return 0
-  while IFS=$'\t' read -r slug text; do
-    [[ -n "$slug" ]] || continue
-    s=0
-    while IFS= read -r f; do
-      [[ -n "$f" ]] || continue
-      base="${f##*/}"
-      [[ "$text" == *"$base"* ]] && s=$((s + 3))
-    done <<< "$files"
-    for w in $said; do
-      [[ "${#w}" -ge 2 && "$text" == *"$w"* ]] && s=$((s + 1))
-    done
-    if [[ "$s" -gt "$top" ]]; then top="$s"; best="$slug"; tie=0
-    elif [[ "$s" -eq "$top" && "$s" -gt 0 ]]; then tie=1; fi
+scv_pr_attach_scores() {
+  local cands="${1:-}" files="${2:-}" said="${3:-}" T=$'\t' names="" words="" list slug text f w hits n rows="" out="" s
+  [[ -n "$cands" && -n "$files" ]] || return 0
+  while IFS= read -r f; do
+    f="${f##*/}"
+    case "$f" in ""|CHANGELOG*|README*|VERSION*|LICENSE*|PLAN.md|TESTS.md|package.json|package-lock.json|index.*|main.*|__init__.py|Makefile|Dockerfile|.gitignore) continue ;; esac
+    [[ $'\n'"$names" == *$'\n'"$f"$'\n'* ]] || names="$names$f"$'\n'
+  done <<< "$files"
+  [[ -n "$names" ]] || return 0
+  read -r -a list <<< "${said//$'\n'/ }"
+  for w in ${list[@]+"${list[@]}"}; do
+    [[ "${#w}" -ge 2 ]] || continue
+    [[ $'\n'"$words" == *$'\n'"$w"$'\n'* ]] || words="$words$w"$'\n'
+  done
+  # 이름 · 낱말마다 나온 계획을 모으고, 둘 이하의 계획에만 나온 것을 "종류 탭 계획" 줄로 남긴다
+  while IFS="$T" read -r s w; do
+    [[ -n "$w" ]] || continue
+    hits=""; n=0
+    while IFS="$T" read -r slug text; do
+      [[ -n "$slug" && "$text" == *"$w"* ]] || continue
+      [[ "$s" != 3 || "$(scv_pr_file_named "$text" "$w")" == yes ]] || continue
+      hits="$hits$s$T$slug"$'\n'; n=$((n + 1))
+    done <<< "$cands"
+    [[ "$n" -ge 3 ]] || rows="$rows$hits"
+  done <<< "$(while IFS= read -r f; do printf '3\t%s\n' "$f"; done <<< "${names%$'\n'}"; while IFS= read -r w; do printf '1\t%s\n' "$w"; done <<< "${words%$'\n'}")"
+  while IFS="$T" read -r slug text; do
+    [[ -n "$slug" && $'\n'"$rows" == *$'\n'"3$T$slug"$'\n'* ]] || continue
+    n=0
+    while IFS="$T" read -r s w; do [[ "$w" != "$slug" ]] || n=$((n + s)); done <<< "$rows"
+    [[ "$n" -lt 4 ]] || out="$out${out:+$'\n'}$n$T$slug"
   done <<< "$cands"
-  [[ "$top" -ge 4 && "$tie" -eq 0 ]] && printf '%s' "$best"
-  return 0
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: "점수 탭 이름" 줄에서 붙일 계획 하나를 정한다 — 점수가 가장 높은 것이 하나뿐이면 그 이름, 1등이 둘 이상이거나 줄이 없으면 빈 글(확실하지 않으면 남의 계획에 붙이지 않는다)
+# 종류: 판정/plan-record
+# 예: $'4\tp-a\n7\tp-b' → "p-b"
+# 예: $'5\tp-a\n5\tp-b' → ""
+# 예: $'5\tp-a\n5\tp-b\n6\tp-c' → "p-c"
+# 예: "" → ""
+scv_pr_attach() {
+  local rows="${1:-}" n slug best="" top=0
+  while IFS=$'\t' read -r n slug; do
+    [[ "$n" =~ ^[0-9]{1,6}$ && -n "$slug" ]] || continue
+    if [[ "$n" -gt "$top" ]]; then top="$n"; best="$slug"; elif [[ "$n" -eq "$top" ]]; then best=""; fi
+  done <<< "$rows"
+  printf '%s' "$best"
 }
 
 # @pure

@@ -384,21 +384,59 @@ orphan_sweep() {
   [[ -z "$left" ]] || notice_add "[SCV 기록] 주인 모름: 에이전트들이 모두 끝났는데 어느 계획에도 기록되지 않은 채 바뀐 파일이 있다 — $left. 사람이나 지휘 세션이 고친 것이면 그대로 두어도 되고, 에이전트가 셸로 고친 것이면 계획에 적어라. 에이전트를 막지는 않았다."
 }
 
+# @effect plan_open
+# 이유: 계획 파일을 읽어 할 일이 남았는지 본다 — 완료 · 폐기 · 보관이거나 단계가 모두 끝났거나 사람의 확인만 기다리면 실패(1). 가르는 법은 계획 마무리(settle)와 같은 함수다
+plan_open() {
+  local text; text="$(cat "$1" 2>/dev/null)"
+  case "$(scv_plan_fm_get "$text" status)" in done|obsolete|archived|superseded) return 1 ;; esac
+  [[ "$(scv_plan_settle_verdict "$text")" == 그대로 ]]
+}
+
+# @effect plans_naming
+# 이유: 계획 글들을 처음부터 끝까지 한 번에 읽어, 고친 파일의 이름이 온전히 나오는 계획을 "계획 탭 파일 이름" 줄로 낸다 — 가르는 법은 scv_pr_file_named 와 같다(앞뒤에 이름을 잇는 글자가 붙으면 다른 파일)
+plans_naming() {
+  local f; local -a list=()
+  for f in "$PROMOTE"/*/PLAN.md; do [[ ! -f "$f" ]] || list+=("$f"); done
+  [[ -n "$1" && ${#list[@]} -gt 0 ]] || return 0
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    FNR == 1 { file++; if (file != 1) { k = split(FILENAME, p, "/"); slug = p[k - 1] } }
+    file == 1 { k = split($0, p, "/"); if (p[k] != "" && !(p[k] in have)) { have[p[k]] = 1; name[++n] = p[k] } ; next }
+    { for (i = 1; i <= n; i++) {
+        if ((slug, i) in done || !index($0, name[i])) continue
+        rest = $0; last = ""
+        while ((at = index(rest, name[i])) != 0) {
+          if (at > 1) last = substr(rest, at - 1, 1)
+          rest = substr(rest, at + length(name[i]))
+          if (last !~ /[A-Za-z0-9_.-]/ && rest !~ /^[A-Za-z0-9_-]/) { done[slug, i] = 1; print slug "\t" name[i]; break }
+          last = substr(name[i], length(name[i]), 1)
+        }
+      } }' - "${list[@]}" 2>/dev/null
+}
+
 # @effect attach_if_temp
-# 이유: 이 에이전트의 계획이 임시 계획이면, 고친 파일과 받은 말로 같은 목표의 계획에 붙이거나 새 자동 계획을 만든다 — 지휘 장부에 새 계획 줄을 적고, 보관해 둔 접수 줄을 옮기고, 지휘 세션의 다음 턴에 알린다. PLAN 에 계획 이름을 둔다
+# 이유: 이 에이전트의 계획이 임시 계획이면, 고친 파일과 받은 말로 같은 목표의 할 일이 남은 계획에 붙이거나, 확실하지 않으면 새 자동 계획을 만든다 — 지휘 장부에 새 계획 줄을 적고, 보관해 둔 접수 줄을 옮기고, 지휘 세션의 다음 턴에 알린다. PLAN 에 계획 이름을 둔다
 attach_if_temp() {
-  local files="$1" row said cands f slug text pick how n day dir
+  local files="$1" row said cands f slug text pick how n day dir named
   row="$(agent_row)"; PLAN="${row%%$'\t'*}"; STEPS="${row#*$'\t'}"
   case "$PLAN" in temp-*) ;; *) return 0 ;; esac
   said="$(agent_notes | head -n 6 | tr '\n' ' ')"
+  # 낱말은 계획 글의 앞부분에서만, 파일 이름은 전체에서 찾는다 — 어느 파일을 고쳤는지는 뒤쪽의 변경 이력에 적힌다
+  named="$(plans_naming "$files")"
   cands=""
   for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
     slug="${f%/PLAN.md}"; slug="${slug##*/}"
     text="$(head -c 6000 "$f" 2>/dev/null | tr '\n\t' '  ')"
+    [[ $'\n'"$named" != *$'\n'"$slug$T"* ]] || text="$text $(LC_ALL=C awk -F'\t' -v s="$slug" '$1 == s { printf "%s ", $2 }' <<<"$named")"
     cands="$cands$slug$T$text"$'\n'
   done
-  pick="$(scv_pr_attach "$cands" "$files" "$said")"
+  # 할 일이 남지 않은 계획은 뺀다 — 단계를 읽는 일은 점수가 된 계획에만 한다(계획이 많아도 느려지지 않게)
+  text=""
+  while IFS="$T" read -r n slug; do
+    [[ -n "$slug" ]] || continue
+    plan_open "$PROMOTE/$slug/PLAN.md" && text="$text$n$T$slug"$'\n'
+  done <<< "$(scv_pr_attach_scores "$cands" "$files" "$said")"
+  pick="$(scv_pr_attach "$text")"
   day="$(today)"
   if [[ -n "$pick" ]]; then how="붙임"; PLAN="$pick"
   else

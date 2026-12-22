@@ -457,5 +457,127 @@ eq "끄지 않으면 같은 장면에서 기록 장부 · 찍기 · 알림이 �
 has "끄지 않으면 알림 명령이 글을 낸다(대조)" "안 맞음" "$OUT_NOTICE"
 has "끄지 않으면 끝 훅이 막는다(대조)" '"decision":"block"' "$OUT_HOOK"
 
+# ================= T21 임시 계획의 일을 남의 계획에 붙이지 않는다 =================
+plan() {  # plan <이름> <status> <제목> <본문> [단계 이력 줄들] — 단계 둘이 있는 계획
+  mkdir -p "$R/scv/promote/$1"
+  printf -- '---\ntitle: %s\nstatus: %s\n---\n# %s\n\n%s\n\n## Suggested path\n\n1. 만들기\n2. 확인\n\n## 변경 이력\n\n%b\n## Links\n' "$3" "$2" "$3" "$4" "${5:-}" > "$R/scv/promote/$1/PLAN.md"
+}
+loose() { printf 'launch\t100\ts1\t%s\ttemp-20261222-1\t-\t%s\t-\tauto\n' "$1" "$2" >> "$R/scv/journal/.lead-ledger"; }
+went() { LC_ALL=C awk -F'\t' -v a="$1" '$1 == "made" && $4 == a { p = $5 } END { print p }' "$R/scv/journal/.lead-ledger"; }
+DONE12='- **2026-12-22 진행** — 1단계 끝: x\n- **2026-12-22 진행** — 2단계 끝: y\n'
+WAIT12='- **2026-12-22 진행** — 1단계 끝: x\n- **2026-12-22 진행** — 2단계 확인 기다림: y\n'
+
+# 실제 경우(2026-12-22): 낱말 네 개(릴리스 · 준비 · 도구 · 원인)만 겹친, 확인만 기다리던 계획에 붙었다
+R="$(mkrepo t21a)"
+GUIDE_BODY="가이드를 더한다. 래퍼 릴리스 준비도 한다. 도구가 못 읽은 원인을 적는다. 고치기 쉬운 순서로."
+plan p-guides planned "모델 가이드 추가" "$GUIDE_BODY" "$WAIT12"
+loose L1 "0.9.0 릴리스 준비"
+printf 'resume\t110\ts1\tL1\ttemp-20261222-1\t-\tqueued\t-\t릴리스 분기에 합치고 도구 원인 고치기\n' >> "$R/scv/journal/.lead-ledger"
+rec edit-first --session s1 --agent L1 tests/test-gap.sh
+eq "T21 실제 경우: 낱말만 겹친 계획에 붙지 않고 자동 계획" "20261222-auto-L1" "$(went L1)"
+hasnt "T21 실제 경우: 남의 계획에 접수 줄이 없다" "접수" "$(cat "$R/scv/promote/p-guides/PLAN.md")"
+plan p-guides in_progress "모델 가이드 추가" "$GUIDE_BODY"
+loose L2 "릴리스 준비 도구 원인 고치기"
+rec edit-first --session s1 --agent L2 tests/test-gap.sh
+eq "T21 일이 남은 계획이어도 낱말만으로는 붙지 않는다" "20261222-auto-L2" "$(went L2)"
+R="$(mkrepo t21a2)"
+plan p-guides in_progress "모델 가이드 추가" "$GUIDE_BODY"
+loose L3 "릴리스 릴리스 릴리스 릴리스"
+rec edit-first --session s1 --agent L3 tests/test-gap.sh
+eq "T21 같은 낱말을 여러 번 세지 않는다" "20261222-auto-L3" "$(went L3)"
+
+# 어느 프로젝트에나 있는 파일 이름 · 여러 계획에 나오는 낱말 · 이름의 일부는 근거가 아니다
+R="$(mkrepo t21b)"
+plan p-one planned "하나" "CHANGELOG.md 를 고친다. 릴리스 준비."
+plan p-two planned "둘" "cart.js 를 고친다. 릴리스 화면."
+plan p-three planned "셋" "릴리스 화면 data.js"
+loose M1 "릴리스 준비"
+rec edit-first --session s1 --agent M1 CHANGELOG.md
+eq "T21 흔한 파일 이름으로는 붙지 않는다" "20261222-auto-M1" "$(went M1)"
+R="$(mkrepo t21b2)"
+plan p-one planned "하나" "릴리스 준비."
+plan p-two planned "둘" "cart.js 를 고친다. 릴리스 화면."
+plan p-three planned "셋" "릴리스 화면 data.js"
+loose M2 "릴리스 하기"
+rec edit-first --session s1 --agent M2 src/cart.js
+eq "T21 파일 하나에 흔한 낱말뿐이면 붙지 않는다" "20261222-auto-M2" "$(went M2)"
+R="$(mkrepo t21b3)"
+plan p-three planned "셋" "꾸러미 data.js"
+loose M3 "꾸러미 보기"
+rec edit-first --session s1 --agent M3 src/a.js
+eq "T21 이름의 일부가 같은 파일(data.js 와 a.js)은 같은 파일이 아니다" "20261222-auto-M3" "$(went M3)"
+
+# 끝난 계획은 후보가 아니다 — 끝난 계획이 더 잘 맞아도 일이 남은 계획으로 간다
+CART_BODY="cart.js 의 장바구니 합계와 할인 쿠폰을 고친다"
+for how in done wait; do
+  R="$(mkrepo "t21c-$how")"
+  if [[ "$how" == done ]]; then hist="$DONE12"; else hist="$WAIT12"; fi
+  plan p-old testing "장바구니 합계 할인 쿠폰" "$CART_BODY" "$hist"
+  loose N1 "장바구니 합계 할인 고치기"
+  rec edit-first --session s1 --agent N1 src/cart.js
+  eq "T21 할 일이 없는 계획($how)에는 붙지 않는다" "20261222-auto-N1" "$(went N1)"
+done
+R="$(mkrepo t21c3)"
+plan p-old testing "장바구니 합계 할인 쿠폰" "$CART_BODY" "$DONE12"
+plan p-new planned "장바구니 화면" "cart.js 의 장바구니를 그린다"
+loose N3 "장바구니 합계 할인 고치기"
+rec edit-first --session s1 --agent N3 src/cart.js
+eq "T21 끝난 계획이 더 잘 맞아도 일이 남은 계획에 붙는다" "p-new" "$(went N3)"
+R="$(mkrepo t21c4)"
+plan p-old obsolete "장바구니 화면" "cart.js 의 장바구니를 그린다"
+plan p-new planned "장바구니 화면" "cart.js 의 장바구니를 그린다"
+loose N4 "장바구니 고치기"
+rec edit-first --session s1 --agent N4 src/cart.js
+eq "T21 버린 계획과 점수가 같으면 살아 있는 계획에 붙는다" "p-new" "$(went N4)"
+
+# 맞는 계획에 잘 붙던 경우는 그대로
+R="$(mkrepo t21d)"
+plan p-cart in_progress "장바구니" "src/cart.js 와 src/coupon.js 를 고친다. 장바구니 합계." '- **2026-12-22 진행** — 1단계 끝: x\n'
+plan p-pay planned "결제" "src/pay.js 를 고친다. 결제 단추."
+loose K1 "장바구니 합계 고치기"
+rec edit-first --session s1 --agent K1 src/cart.js
+eq "T21 파일과 낱말이 맞는 계획에 붙는다" "p-cart" "$(went K1)"
+loose K2 "결제 단추 색"
+rec edit-first --session s1 --agent K2 /elsewhere/wt/src/pay.js
+eq "T21 다른 작업 폴더의 전체 경로여도 붙는다" "p-pay" "$(went K2)"
+loose K3 "손보기"
+rec snap --session s1 --agent K3
+( cd "$R" && printf 'n\n' > src/cart.js && printf 'n\n' > src/coupon.js )
+own K3 src/cart.js src/coupon.js
+rec stop-check --session s1 --agent K3 >/dev/null
+eq "T21 끝 대조에서 두 파일이 맞으면 낱말 없이도 붙는다" "p-cart" "$(went K3)"
+
+# 맡긴 글이 이름으로 가리켰으면 끝난 계획이라도 그대로 따른다
+R="$(mkrepo t21e)"
+S=20261222-demo-match; plan "$S" testing "맞추기" "기록" "$DONE12"
+( cd "$R" && printf '%s' "준비한다. 기록은 plan-link.sh progress $S --step 2 로 남긴다." | SCV_JOURNAL_DIR=scv/journal SCV_LEAD=on bash "$LEAD" auto-launch --session s1 --agent Z1 --scope "릴리스 준비" >/dev/null 2>&1 )
+has "T21 맡긴 글의 --step 이름이 띄움 줄에 적힌다" "Z1${T}$S${T}2${T}" "$(cat "$R/scv/journal/.lead-ledger")"
+rec edit-first --session s1 --agent Z1 src/zzz.js
+eq "T21 이름으로 맡긴 끝난 계획은 옮기지 않는다" "" "$(went Z1)"
+
+# ================= T22 파일 이름은 계획 글 전체에서 찾는다(앞 6000바이트가 아니라) =================
+LONG="$(printf '설명을 길게 적은 줄이다.\\n%.0s' $(seq 1 300))"
+R="$(mkrepo t22a)"
+plan p-long in_progress "대조 되돌림" "기록을 본다" "$LONG- **2026-12-22 진행** — 1단계 시작: x\n  - 파일: core/check.sh, core/data.js, CHANGELOG.md\n"
+eq "T22 파일 이름이 6000바이트 뒤에 있다(장면 확인)" 0 "$(head -c 6000 "$R/scv/promote/p-long/PLAN.md" | grep -c 'check.sh')"
+loose F1 "대조 되돌림 고치기"
+rec edit-first --session s1 --agent F1 /w/wt/core/check.sh
+eq "T22 뒤쪽에만 나온 파일로도 맞는 계획에 붙는다" "p-long" "$(went F1)"
+loose F2 "대조 되돌림 고치기"
+rec edit-first --session s1 --agent F2 core/a.js
+eq "T22 뒤쪽에서도 이름의 일부(data.js 와 a.js)는 같은 파일이 아니다" "20261222-auto-F2" "$(went F2)"
+R="$(mkrepo t22b)"
+plan p-long in_progress "대조 되돌림" "기록을 본다" "$LONG  - 파일: CHANGELOG.md, core/check.sh\n"
+loose F3 "대조 되돌림 고치기"
+rec edit-first --session s1 --agent F3 CHANGELOG.md
+eq "T22 뒤쪽에서도 흔한 파일 이름은 세지 않는다" "20261222-auto-F3" "$(went F3)"
+R="$(mkrepo t22c)"
+plan p-long in_progress "대조 되돌림" "기록을 본다" "$LONG  - 파일: core/check.sh\n"
+plan p-two in_progress "둘" "본다" "$LONG  - 파일: core/check.sh\n"
+plan p-three in_progress "셋" "본다" "$LONG  - 파일: core/check.sh\n"
+loose F4 "대조 되돌림 고치기"
+rec edit-first --session s1 --agent F4 core/check.sh
+eq "T22 뒤쪽까지 세어 셋 이상의 계획에 나오는 파일은 근거가 아니다" "20261222-auto-F4" "$(went F4)"
+
 echo "통과 $pass · 실패 $failc"
 [[ "$failc" -eq 0 ]]
