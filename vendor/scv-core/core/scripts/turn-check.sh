@@ -306,6 +306,19 @@ pend_snap() {
   grep -qxF "$root" "$S/pend-roots" 2>/dev/null || printf '%s\n' "$root" >> "$S/pend-roots"
 }
 
+# @effect moved_files
+# 이유: 셸 명령이 HEAD 를 옮겼을 때 달라진 파일 가운데 이 자리에서 만든 커밋이 바꾼 것만 git 에서 읽어 낸다 — pull · merge · checkout 으로 받아 온 남의 커밋은 이 세션의 변경이 아니다. git 의 옮긴 기록(reflog)이 없으면 가릴 수 없으므로 달라진 파일을 모두 낸다
+moved_files() {
+  local root="$1" h0="$2" h1="$3" all log own
+  all="$(git -C "$root" diff --name-only "$h0" "$h1" 2>/dev/null)"
+  [[ -n "$all" ]] || return 0
+  log="$(git -C "$root" log -g -n 1000 --format='%H%x09%gs' HEAD 2>/dev/null)"
+  if [[ "${log%%$'\t'*}" != "$h1" ]]; then printf '%s' "$all"; return 0; fi
+  own="$(scv_tc_made_here "$log" "$(git -C "$root" rev-list "$h0..$h1" 2>/dev/null)")"
+  [[ -n "$own" ]] || return 0
+  LC_ALL=C awk 'NR == FNR { a[$0] = 1; next } $0 != "" && ($0 in a) && !s[$0]++' <(printf '%s\n' "$all") <(printf '%s\n' "$own" | git -C "$root" log --no-walk --stdin --cc --name-only --format= 2>/dev/null)
+}
+
 # @effect settle
 # 이유: 대기 사진과 지금 모습을 견줘 앞 셸 명령이 바꾼 파일을 '내 파일'(mine)에 적고 대기 사진을 지운다
 settle() {
@@ -317,7 +330,7 @@ settle() {
     if ! grep -q '^@too-many' "$S/pend.$k" 2>/dev/null; then
       d="$(scv_tc_diff "$(cat "$S/pend.$k" 2>/dev/null)" "$(snap_root "$root")")"
       h0="$(cat "$S/phead.$k" 2>/dev/null)"; h1="$(head_of "$root")"
-      [[ -n "$h0" && "$h0" != "$h1" ]] && d="$d"$'\n'"$(git -C "$root" diff --name-only "$h0" "$h1" 2>/dev/null)"
+      [[ -n "$h0" && "$h0" != "$h1" ]] && d="$d"$'\n'"$(moved_files "$root" "$h0" "$h1")"
       d="$(scv_tc_abs_paths "$root" "$d")"
       add_mine "$d"
     fi

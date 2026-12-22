@@ -51,10 +51,13 @@ _scv_fact="$(scv_lead_message_fact "$_scv_ok" "$_scv_aid" "$_scv_to" "$_scv_woke
 [[ -n "$_scv_fact" ]] || exit 0
 IFS=$'\t' read -r _scv_aid _scv_way _scv_note <<< "$_scv_fact"
 bash "$_scv_core/scripts/lead.sh" auto-message --session "$_scv_sid" --agent "$_scv_aid" --kind "$_scv_way" --note "$_scv_note" >/dev/null 2>&1 || true
-# Plan-record start (plan 20261222-wookiya1364-plan-code-match): a new run begins — take the file picture its end is compared with
+# Plan-record start (plan 20261222-wookiya1364-plan-code-match): more work begins — take the file picture its end is compared with
 # and write the message into the plan as a receipt line. Quick, quiet, never blocks the lead session.
+# The old picture stays when the agent was still running (--live) or its earlier edits have not passed the end check yet:
+# a new picture would hide those edits.
 if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_core/scripts/record.sh" ]]; then
-  bash "$_scv_core/scripts/record.sh" snap --session "$_scv_sid" --agent "$_scv_aid" >/dev/null 2>&1 || true
+  _scv_live=yes; [[ -z "$_scv_woke" ]] || _scv_live=""
+  bash "$_scv_core/scripts/record.sh" snap --session "$_scv_sid" --agent "$_scv_aid" --live "$_scv_live" >/dev/null 2>&1 || true
   bash "$_scv_core/scripts/record.sh" receipt --session "$_scv_sid" --agent "$_scv_aid" --note "$_scv_text" >/dev/null 2>&1 || true
 fi
 exit 0

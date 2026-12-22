@@ -25,6 +25,12 @@ cd "${_scv_root:-/}" 2>/dev/null || exit 0
 # <<< scv-project-root
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 _scv_lead="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}/scripts/lead.sh"
+# An agent that works in another git worktree of this project may end there: that checkout has no lead ledger, so this
+# hook used to leave without a word. The ledger and the plans live in the main checkout — run from there.
+if [[ ! -e "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] && _scv_git="$(git rev-parse --git-common-dir --show-prefix 2>/dev/null)"; then
+  _scv_main="${_scv_git%%$'\n'*}"; _scv_pre=""; [[ "$_scv_git" != *$'\n'* ]] || _scv_pre="${_scv_git#*$'\n'}"
+  if [[ "$_scv_main" == /*/.git && -d "${_scv_main%/.git}/${_scv_pre}scv" ]]; then cd "${_scv_main%/.git}/$_scv_pre" 2>/dev/null || exit 0; fi
+fi
 [[ -f "$_scv_lead" && -s "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
