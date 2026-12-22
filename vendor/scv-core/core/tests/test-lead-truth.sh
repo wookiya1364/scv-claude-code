@@ -80,6 +80,18 @@ eq "T6 폴더 안의 파일을 읽으라는 글도 그 계획의 일이다" "$H$
 eq "T6 따옴표로 감싼 이름" "$G${T}3" "$(scv_lead_launch_guess "계획 \`$G\` 3단계" "$SL")"
 eq "T6 맡긴 꼴이 앞에 온 계획이 이긴다(스쳐 나온 것은 건너뛴다)" "$H${T}1" "$(scv_lead_launch_guess "앞 일($G)과 달리 이번은 계획 $H 의 1단계다. 계획 $G 는 읽지 않는다." "$SL")"
 eq "T6 이름이 더 긴 다른 계획은 아니다" "" "$(scv_lead_launch_guess "계획 $G-two 의 1단계" "$SL")"
+# 기록 명령 꼴(이름 --step N)로 적힌 계획 — 계획 20261222-wookiya1364-plan-code-match 의 T20
+eq "맞추기 T20 이름 --step N 은 맡은 계획과 단계다" "$G${T}10" "$(scv_lead_launch_guess "릴리스를 준비한다. 기록: progress $G --step 10 (고친 파일 이름도)" "$SL")"
+eq "맞추기 T20 사이에 다른 값이 있어도 읽는다" "$G${T}3" "$(scv_lead_launch_guess "progress $G --state doing --step 3 --note x" "$SL")"
+eq "맞추기 T20 따옴표 · = 꼴" "$G${T}3" "$(scv_lead_launch_guess "progress \"$G\" --step=3" "$SL")"
+eq "맞추기 T20 같은 계획의 두 단계" "$G${T}3,4" "$(scv_lead_launch_guess "progress $G --step 3 다음 progress $G --step 4, 다시 $G --step 3" "$SL")"
+eq "맞추기 T20 서로 다른 계획이 둘이면 정하지 않는다" "" "$(scv_lead_launch_guess "progress $G --step 3 또는 progress $H --step 1" "$SL")"
+eq "맞추기 T20 단계 없이 맡긴 계획은 --step 의 단계를 쓴다" "$G${T}5" "$(scv_lead_launch_guess "계획: $G.${NL}기록: progress $G --step 5" "$SL")"
+eq "맞추기 T20 적힌 단계(11단계)가 --step 보다 먼저다" "$G${T}11" "$(scv_lead_launch_guess "계획: $G 11단계. 문제: progress $G --step 10 이 있었다" "$SL")"
+eq "맞추기 T20 단계 없이 가리킨 계획과 --step 의 계획이 다르면 정하지 않는다" "" "$(scv_lead_launch_guess "먼저 scv/promote/$H/PLAN.md 를 읽는다. 기록: progress $G --step 5" "$SL")"
+eq "맞추기 T20 번호가 없으면 맡은 것이 아니다" "" "$(scv_lead_launch_guess "progress $G --step <번호>" "$SL")"
+eq "맞추기 T20 이름이 더 긴 다른 계획의 --step 은 아니다" "" "$(scv_lead_launch_guess "progress $G-two --step 2" "$SL")"
+eq "맞추기 T20 참고로 언급한 이름은 --step 의 계획이 아니다" "$H${T}2" "$(scv_lead_launch_guess "장부에 made($G) 줄이 있다. progress $H --step 2" "$SL")"
 R="$(new_repo t6)"
 launch_hook "$R" s1 A "대시보드가 made($P) 를 보여 주고 \"7단계\" 라고 한다. 원인을 찾아라."
 eq "T6 띄움 훅 — 스쳐 나온 계획이면 임시 일로 적는다" 1 "$(ledger "$R" | grep -c "^launch${T}[0-9]*${T}s1${T}A${T}temp-20261215-1${T}-${T}맡긴 일${T}")"
@@ -237,6 +249,50 @@ O="$(gate_bash "$R" "$MY" "rm -rf $S/mine" A)"; denied "$O" && bad "T14 셸 판�
 end_hook "$R" "$MY" B "끝"
 go "끝난 에이전트가 남긴 폴더" "rm -rf $S/other-wt"
 eq "T14 지울 허가가 있어도 윗 폴더로 나가는 임시 경로는 덮지 않는다" "" "$(scv_lead_delete_covered "rm notes/c.txt /tmp/../usr/x" "grant${T}A${T}notes/c.txt" A /r /r)"
+
+# ---------- 맞추기 T23. 커밋 글(여기 문서)은 명령이 아니다 — 계획 20261222-wookiya1364-plan-code-match ----------
+R="$(new_repo m23)"; launch_hook "$R" s1 A "커밋 글을 넘긴다"
+H="git commit -q -F - <<'EOF'"
+free() { eq "맞추기 T23 지나감 — $1" "" "$(gc "$R" "$2")"; }
+held() { local o; o="$(gc "$R" "$2")"; [[ "$o" == *"되돌릴 수 없는 일(${3:-delete})"* ]] && ok "맞추기 T23 막음 — $1" || bad "맞추기 T23 막음 — $1: [$o]"; }
+# 2026-12-22 에 거절당한 바로 그 명령(폴더 이름을 줄이고 함께 쓴 이의 이름만 바꿨다)
+REAL="cd /w/wt; git diff | grep '^+' | grep -c '/Users/'; git branch --show-current; git config user.email >/dev/null && git add core/scripts/lib/lead.sh core/scripts/record.sh scv/core/catalog/pure && git commit -q -F - <<'EOF'
+fix: 임시로 맡긴 일을 남의 계획 · 끝난 계획에 붙이지 않고, 맡긴 글의 \"이름 --step 번호\"를 계획으로 읽는다
+
+- 고친 파일의 이름이 맞는 계획에만 붙인다. 낱말만 겹치면 자동 계획을 만든다.
+- 같은 낱말은 한 번만 세고, 셋 이상의 계획에 나오는 낱말과 흔한 파일 이름은 세지 않는다.
+
+Co-Authored-By: Helper Bot <bot@example.com>
+EOF
+git log --oneline -1; git status --short"
+free "거절당한 커밋 명령 그대로" "$REAL"
+O="$(gate_bash "$R" s1 "$REAL" A)"; denied "$O" && bad "맞추기 T23 셸 판정 훅 — 거절당한 커밋이 막힘 [$O]" || ok "맞추기 T23 셸 판정 훅 — 거절당한 커밋이 지나간다"
+free "글머리표로 시작하는 메모" "cat > /tmp/note.md <<'EOF'${NL}- 하나${NL}- 둘${NL}EOF"
+free "커밋 글의 줄이 지우는 명령을 말함" "git add -A && $H${NL}rm -rf src 를 막는다${NL}git reset --hard 도${NL}EOF"
+free "커밋 글이 푸시를 말함 · 큰따옴표 · --file" "git -C /w commit --file=- <<\"MSG\"${NL}git push 를 막는다${NL}MSG${NL}git status --short"
+free "커밋 둘" "$H${NL}rm a${NL}EOF${NL}git add \"b c\"${NL}$H${NL}git clean -fd${NL}EOF"
+held "여기 문서 앞의 진짜 지우기" "rm -rf src; $H${NL}- 글${NL}EOF"
+held "같은 줄 앞의 진짜 지우기" "git add -A && rm src/a.txt && $H${NL}- 글${NL}EOF"
+held "여기 문서 뒤의 진짜 지우기" "$H${NL}- 글${NL}EOF${NL}rm -rf src"
+held "뒤의 진짜 푸시" "$H${NL}- 글${NL}EOF${NL}git push origin main" push
+held "글 속의 다른 낱말 줄은 끝이 아니다" "$H${NL} EOF${NL}EOF${NL}git clean -fd${NL}EOF"
+held "bash 로 들어가는 글" "bash <<'EOF'${NL}rm -rf src${NL}EOF"
+held "sh -s 로 들어가는 글" "sh -s <<EOF${NL}git reset --hard${NL}EOF"
+held "스크립트 파일을 만들어 돌림" "cat > x.sh <<'EOF'${NL}rm -rf src${NL}EOF${NL}bash x.sh"
+held "커밋과 셸이 섞임" "$H${NL}- 글${NL}EOF${NL}bash <<'EOF'${NL}rm -rf src${NL}EOF"
+held "따옴표 없는 끝 낱말(글 안에서 명령 치환이 돈다)" "git commit -F - <<EOF${NL}rm -rf src${NL}EOF"
+held "주석으로 막은 커밋 줄 — 다음 줄은 진짜 명령" "# $H${NL}rm -rf src${NL}EOF"
+held "여러 줄 따옴표 안의 커밋 줄" "echo \"${NL}$H${NL}\"; rm -rf src${NL}EOF"
+held "다른 여기 문서 안의 커밋 줄" "cat <<'A'${NL}$H${NL}A${NL}rm -rf src${NL}EOF"
+held "git 이라는 함수" "git() { bash; }${NL}$H${NL}rm -rf src${NL}EOF"
+held "git 이라는 별명" "alias git=bash${NL}$H${NL}rm -rf src${NL}EOF"
+held "커밋 글을 다시 셸로 보냄" "$H${NL}rm -rf src${NL}EOF${NL}git log -1 --format=%B | sh"
+held "커밋 글을 명령으로 꺼냄" "$H${NL}rm -rf src${NL}EOF${NL}eval \"\$(git log -1 --format=%B)\""
+held "커밋 글을 파일로 꺼내 돌림" "$H${NL}rm -rf src${NL}EOF${NL}git log -1 --format=%B > x.sh; sh x.sh"
+held "커밋 글이 남는 파일을 셸로 돌림" "$H${NL}rm -rf src${NL}EOF${NL}bash .git/COMMIT_EDITMSG"
+held "커밋이 아닌 git 명령" "git hash-object -w --stdin <<'EOF'${NL}rm -rf src${NL}EOF"
+held "끝나지 않은 글" "$H${NL}rm -rf src"
+held "이어 쓴 줄(역빗금)" "bash \\${NL}$H${NL}rm -rf src${NL}EOF"
 
 # ---------- T11. 다른 길은 그대로다 ----------
 R="$(new_repo t11)"
