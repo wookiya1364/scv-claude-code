@@ -37,5 +37,17 @@ IFS=$'\t' read -r _scv_sid _scv_aid <<< "$_scv_row"
 # The agent's last words (their first line) go into the end row as the reason it ended — the pane shows it at the
 # foot of that agent's box. Only the head of the message is passed on; none → the row says "auto" as before.
 _scv_last="$(printf '%s' "$INPUT" | jq -r 'try ((.last_assistant_message // "") | strings | .[0:2000]) catch empty' 2>/dev/null || true)"
+# Plan-record check (plan 20261222-wookiya1364-plan-code-match): an agent that changed files must have a plan record naming them and
+# another agent's check before it may end. scripts/record.sh prints the reason to turn the agent back (empty = may end). Any failure
+# there lets the agent end (never trap it). A turned-back agent has not ended, so no end row is written.
+_scv_rec="$(dirname "$_scv_lead")/record.sh"
+if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_rec" ]]; then
+  _scv_tp="$(printf '%s' "$INPUT" | jq -r 'try (.agent_transcript_path // "" | strings) catch empty' 2>/dev/null || true)"
+  _scv_why="$(bash "$_scv_rec" stop-check --session "$_scv_sid" --agent "$_scv_aid" --last "$_scv_last" --transcript "$_scv_tp" 2>/dev/null | head -c 6000 || true)"
+  if [[ -n "${_scv_why//[[:space:]]/}" ]]; then
+    jq -cn --arg r "$_scv_why" '{decision:"block",reason:$r}' 2>/dev/null || true
+    exit 0
+  fi
+fi
 bash "$_scv_lead" auto-end --session "$_scv_sid" --agent "$_scv_aid" --note "$_scv_last" >/dev/null 2>&1 || true
 exit 0

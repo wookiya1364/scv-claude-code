@@ -63,6 +63,8 @@ core/tests/test-pipe-arrange.sh	10
 core/tests/test-pipe-grep.sh	5
 core/tests/test-plan-link.sh	3
 core/tests/test-plan-path-links.sh	1
+core/tests/test-plan-record-flow.sh	12
+core/tests/test-plan-record.sh	2
 core/tests/test-pr-base.sh	5
 core/tests/test-pr-notify.sh	5
 core/tests/test-project-pure-catalog.sh	3
@@ -151,3 +153,4 @@ core/tests/test-lead.sh	10
 core/tests/test-fan-out-work.sh	6
 core/tests/test-pr-precheck.sh	5
 core/tests/test-clipboard.sh	1
+core/tests/test-plan-settle.sh	2

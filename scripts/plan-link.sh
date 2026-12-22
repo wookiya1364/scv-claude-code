@@ -14,6 +14,7 @@
 #   plan-link.sh split <A> --with <B> --at <N> --files <B 가 고칠 파일> [--files …] [--own <A 가 고칠 파일> …] --why "<이유>"
 #   plan-link.sh join <A>
 #   plan-link.sh progress <A> --step <N> [--state doing|done|blocked|review] --note "<한 일>" [--accept-conflict]
+#     progress 는 --agent <ID> --files "a, b" 도 받는다 — 고친 파일을 기록 줄에 적어 끝 훅이 대조한다(scripts/record.sh)
 #                                                                  (0.87.4+ 상태 기본은 doing — 단계가 끝났을 때만 done)
 #                                                                  (0.87.0+ 계획 안 일의 진행 한 줄 — 대시보드가 이 줄로 단계를 센다)
 #   append · progress 는 0.87.0+ 부터 적으려는 글이 계획의 Non-Goals 와 겹치면 종료 코드 3 (사용자에게 물은 뒤 --accept-conflict)
@@ -44,6 +45,10 @@ source "$SCRIPT_DIR/lib/plan-link.sh"
 source "$SCRIPT_DIR/lib/scvroot.sh"
 # shellcheck source=lib/turn-check.sh
 source "$SCRIPT_DIR/lib/turn-check.sh"
+# shellcheck source=lib/settings.sh
+source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
+# shellcheck source=lib/switch.sh
+source "$SCRIPT_DIR/lib/switch.sh" 2>/dev/null || true
 # 가르기 · 합치기만 쓰는 lib/attachment-scope.sh 는 그 갈래에서 읽는다 — 매번 도는 갈래의 시작 시간을 늘리지 않는다.
 # 버전 비교(scv_ver_lt)는 lib/scvroot.sh 가 읽는 lib/template-digest.sh 의 것이다.
 
@@ -116,6 +121,28 @@ write_plan() {
   local file="$1" before="$2" after="$3"
   [[ "$after" == "$before" ]] && return 0
   printf '%s' "$after" > "$file"
+}
+
+# @effect settle_on
+# 이유: 설정 SCV_PLAN_SETTLE 을 읽는다 — off 면 계획 상태를 자동으로 바꾸지 않는다(기본 켬)
+settle_on() {
+  declare -F settings_get >/dev/null 2>&1 && declare -F scv_switch >/dev/null 2>&1 || return 0
+  [[ "$(scv_switch "$(settings_get SCV_PLAN_SETTLE 2>/dev/null)")" != off ]]
+}
+
+# @effect settle_plan
+# 이유: 계획 파일 하나를 정리한다 — 단계를 시작했는데 planned 면 in_progress 로, 단계가 모두 끝이면 완료(done)로 바꾼다(보관은 하지 않는다). 결과 줄을 표준 출력에 쓴다: SETTLED · WAITING_REVIEW
+settle_plan() {
+  local file="$1" slug="$2" text next verdict
+  text="$(read_plan "$file"; printf x)"; text="${text%x}"
+  case "$(scv_plan_fm_get "$text" status)" in planned|in_progress|testing) ;; *) return 0 ;; esac
+  next="$(scv_plan_status_up "$text"; printf x)"; next="${next%x}"
+  verdict="$(scv_plan_settle_verdict "$next")"
+  case "$verdict" in
+    닫기) next="$(scv_plan_mark_settled "$next" "$DAY"; printf x)"; next="${next%x}"; echo "SETTLED: $slug (모든 단계가 끝나 완료로 넘김 — 보관은 하지 않음)" ;;
+    묻기*) echo "WAITING_REVIEW: $slug (확인 기다림 단계 ${verdict#묻기 } — 일하는 중에는 묻지 않고 모아서 묻는다)" ;;
+  esac
+  [[ "${3:-}" == dry ]] || write_plan "$file" "$text" "$next"
 }
 
 # @effect git_can_split
@@ -309,12 +336,14 @@ case "$CMD" in
     ;;
 
   progress)
-    A="$1"; shift; STEPN=""; NOTE=""; PSTATE=doing; ACCEPT=0
+    A="$1"; shift; STEPN=""; NOTE=""; PSTATE=doing; ACCEPT=0; PAGENT=""; PFILES=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --step) STEPN="${2:-}"; shift 2 ;;
         --note) NOTE="${2:-}"; shift 2 ;;
         --state) PSTATE="${2:-}"; shift 2 ;;
+        --agent) PAGENT="${2:-}"; shift 2 ;;
+        --files) PFILES="${2:-}"; shift 2 ;;
         --accept-conflict) ACCEPT=1; shift ;;
         *) usage ;;
       esac
@@ -329,10 +358,65 @@ case "$CMD" in
       echo "STOPPED: 계획이 하지 않기로 한 일과 겹친다 — 계획 밖 일이면 사용자에게 물어 append · pause 로, 같은 일이 맞으면 물은 뒤 --accept-conflict 로 다시" >&2
       exit 3
     fi
-    NA="$(scv_plan_history_add "$TA" "$(scv_tc_progress_entry "$DAY" "$STEPN" "$PSTATE" "$NOTE" "$TAG")"; printf x)"; NA="${NA%x}"
+    PENTRY="$(scv_tc_progress_entry "$DAY" "$STEPN" "$PSTATE" "$NOTE" "$TAG")"
+    [[ -z "$PAGENT" ]] || PENTRY="$PENTRY"$'\n'"에이전트: $PAGENT"
+    [[ -z "$PAGENT" ]] || PENTRY="$PENTRY"$'\n'"기록 시각: ${SCV_NOW:-$(date +%s 2>/dev/null)}"
+    [[ -z "$PFILES" ]] || PENTRY="$PENTRY"$'\n'"파일: $PFILES"
+    NA="$(scv_plan_history_add "$TA" "$PENTRY"; printf x)"; NA="${NA%x}"
     write_plan "$FA" "$TA" "$NA"
     leave_receipt progress
     echo "PROGRESS: $A (${STEPN}단계 $PSTATE: $NOTE)"
+    # 단계 기록의 결과가 계획의 상태에 닿게 한다(0.132.0+): 시작하면 planned → in_progress, 모두 끝이면 완료
+    if [[ "$FA" == "$PROMOTE_DIR/"* ]] && settle_on; then settle_plan "$FA" "$A"; fi
+    ;;
+
+  settle)
+    # settle scan — 계획 폴더를 훑어 단계가 모두 끝난 계획을 완료로 넘기고, 확인 기다림만 남은 계획을 줄로 낸다(ASK: 이름 · 단계 · 그림)
+    # settle note — 세션을 열 때 싣는 글(아무것도 쓰지 않는다): 닫을 계획과 모아서 물을 계획이 있을 때만 낸다
+    # settle accept <계획> — 사람이 맞다고 한 계획: 확인 기다림 단계를 끝으로 적고 완료로 넘긴다
+    MODE="$1"; shift
+    settle_on || exit 0
+    case "$MODE" in
+      accept)
+        A="${1:-}"; [[ -n "$A" ]] || usage
+        FA="$(find_plan "$A")" || exit 1
+        TA="$(read_plan "$FA"; printf x)"; TA="${TA%x}"
+        NA="$(scv_plan_accept_review "$TA" "$DAY"; printf x)"; NA="${NA%x}"
+        write_plan "$FA" "$TA" "$NA"
+        leave_receipt settle
+        if [[ "$(scv_plan_settle_verdict "$NA")" == 닫기 ]]; then settle_plan "$FA" "$A"; else echo "NOT_SETTLED: $A — 아직 끝나지 않은 단계가 있다 (할 일이 남은 계획은 닫지 않는다)"; fi
+        ;;
+      scan|note)
+        ASKS=""; DONE_LIST=""; COUNT=0
+        for FA in "$PROMOTE_DIR"/*/PLAN.md; do
+          [[ -f "$FA" ]] || continue
+          A="$(basename "$(dirname "$FA")")"
+          # note 는 아무것도 쓰지 않는다(세션을 여는 훅이 부른다 — 그 훅은 읽기만 한다): 닫을 계획과 물을 계획을 알리기만 한다
+          if [[ "$MODE" == note ]]; then OUT="$(settle_plan "$FA" "$A" dry)"; else OUT="$(settle_plan "$FA" "$A")"; fi
+          case "$OUT" in
+            SETTLED:*) DONE_LIST="$DONE_LIST${DONE_LIST:+, }$A"; [[ "$MODE" == scan ]] && echo "$OUT" ;;
+            WAITING_REVIEW:*)
+              STEPS="${OUT#*확인 기다림 단계 }"; STEPS="${STEPS%% *}"
+              PICS="$(ls "$(dirname "$FA")/evidence" 2>/dev/null | head -n 2 | tr '\n' ' ')"
+              ASKS="$ASKS$A	$STEPS	${PICS% }"$'\n'
+              COUNT=$((COUNT + 1))
+              [[ "$MODE" == scan ]] && printf 'ASK: %s\t단계 %s\t그림 %s\n' "$A" "$STEPS" "${PICS:-없음}" ;;
+          esac
+        done
+        if [[ "$MODE" == note ]]; then
+          [[ -n "$ASKS" || -n "$DONE_LIST" ]] || exit 0
+          printf '[SCV 계획 마무리]\n'
+          [[ -z "$DONE_LIST" ]] || printf '· 단계가 모두 끝난 계획은 사람에게 묻지 않고 완료로 넘긴다: %s — bash core/scripts/plan-link.sh settle scan 한 번이면 된다(보관은 하지 않는다)\n' "$DONE_LIST"
+          if [[ -n "$ASKS" ]]; then
+            printf '· 확인 기다림만 남은 계획 %s개 — 일하는 중간에는 묻지 않는다. 하던 일을 마친 자리에서 선택 창(이 호스트의 고르기 도구) 한 번에 질문 4개까지 모아 묻는다(질문 하나 = 계획 하나, 계획 이름 · 확인받을 단계(확인 기다림이거나, 뒤 단계가 끝났는데 끝 기록이 빠진 단계) · 결과 그림 이름). 선택: 맞다(완료) · 고칠 것 있음(고칠 단계를 묻는다).\n' "$COUNT"
+            printf '%s' "$ASKS" | head -n 4 | while IFS=$'\t' read -r N S P; do printf '  - %s (단계 %s · 그림 %s)\n' "$N" "$S" "${P:-없음}"; done
+            [[ "$COUNT" -le 4 ]] || printf '  - 그 밖에 %s개는 이 창의 답을 받은 뒤 다음 창에서 묻는다\n' "$((COUNT - 4))"
+            printf '· 맞다 → bash core/scripts/plan-link.sh settle accept <계획 이름>  /  고칠 것 → bash core/scripts/plan-link.sh progress <계획 이름> --step <번호> --state doing --note "<고칠 것>" (그 단계만 다시 한다)\n'
+          fi
+        fi
+        ;;
+      *) usage ;;
+    esac
     ;;
 
   split)
