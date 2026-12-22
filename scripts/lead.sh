@@ -285,6 +285,11 @@ case "$CMD" in
     # 임시 계획에는 이어 맡길 단계가 없다 — 끝난 임시 일 둘을 "두 번 못 끝냄"으로 세지 않게 그 줄은 뺀다.
     out="$(scv_lead_dedicated_text "$(scv_lead_dedicated "$(scv_lead_real_rows "$mine")")" "${SCV_LEAD_SESSION_TOOL:-}" "$SCRIPT_DIR/lead.sh" "$SESSION")"
     [[ -n "$out" ]] && printf '%s\n' "$out"
+    # 계획 기록 지킴이(계획 20261222-wookiya1364-plan-code-match)가 남긴 알림 — 안 맞음 · 임시 계획이 간 곳 · 확인 못 함. 한 번 읽으면 비운다.
+    if [[ -s "$JOURNAL/.record-notice" && ! -L "$JOURNAL/.record-notice" && -f "$SCRIPT_DIR/record.sh" ]]; then
+      out="$(bash "$SCRIPT_DIR/record.sh" notice 2>/dev/null)"
+      [[ -n "$out" ]] && printf '%s\n' "$out"
+    fi
     ;;
   state)
     lead_on || exit 0

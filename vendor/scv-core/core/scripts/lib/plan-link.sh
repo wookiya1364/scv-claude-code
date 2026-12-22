@@ -201,6 +201,110 @@ scv_plan_append_gate() {
 }
 
 # @pure
+# 역할: 계획의 단계마다 마지막 상태를 "번호<탭>상태" 줄로 낸다 — 상태는 변경 이력의 가장 새 진행 줄(시작 · 끝 · 막힘 · 확인 기다림), 진행 줄이 없으면 단계 줄의 표시(끝 · 시작 · 막힘), 그것도 없으면 없음
+# 종류: 꺼내기/settle
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y' → $'1\t끝\n2\t확인 기다림'
+# 예: $'## Suggested path\n\n1. [x] a\n2. b' → $'1\t끝\n2\t없음'
+# 예: $'## Suggested path\n\n1. a\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 1단계 시작: 다시' → $'1\t시작'
+# 예: "# a" → ""
+scv_plan_step_last() {
+  local text="${1:-}" steps row num mark st line out="" re
+  steps="$(scv_plan_steps "$text")"
+  [[ -n "$steps" ]] || return 0
+  while IFS= read -r row; do
+    num="${row%%$'\t'*}"; mark="${row#*$'\t'}"; mark="${mark%%$'\t'*}"
+    case "$mark" in done) st=끝 ;; doing) st=시작 ;; blocked) st=막힘 ;; *) st=없음 ;; esac
+    re="^- \*\*[^ ]+ 진행\*\* — ${num}단계 (시작|끝|막힘|확인 기다림):"
+    while IFS= read -r line; do
+      [[ "$line" =~ $re ]] && st="${BASH_REMATCH[1]}"
+    done <<< "$text"
+    [[ -n "$out" ]] && out+=$'\n'
+    out+="$num"$'\t'"$st"
+  done <<< "$steps"
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 계획을 지금 어떻게 할지 정한다 — 단계가 모두 끝이면 "닫기"(사람에게 묻지 않고 완료로), 끝과 확인 기다림만 있으면 "묻기 번호,번호"(확인만 남음 — 모아서 묻는다), 하나라도 시작 · 막힘 · 없음이거나 단계가 없으면 "그대로"(할 일이 남은 계획은 닫지 않는다)
+# 종류: 판정/settle
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 끝: y' → "닫기"
+# 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y\n- **d 진행** — 3단계 확인 기다림: z' → "묻기 2,3"
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 시작: y' → "그대로"
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x' → "그대로"
+# 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 시작: x\n- **d 진행** — 3단계 끝: z' → "묻기 1,2"
+# 예: "# a" → "그대로"
+scv_plan_settle_verdict() {
+  local rows ask
+  rows="$(scv_plan_step_last "${1:-}")"
+  [[ -n "$rows" ]] || { printf '그대로'; return 0; }
+  ask="$(scv_plan_ask_steps "$1")"
+  if [[ -n "$ask" ]]; then printf '묻기 %s' "$ask"; elif [[ "$rows" == *$'\t'시작* || "$rows" == *$'\t'막힘* || "$rows" == *$'\t'없음* ]]; then printf '그대로'; else printf '닫기'; fi
+}
+
+# @pure
+# 역할: 사람에게 확인받을 단계 번호를 "번호,번호"로 낸다 — 확인 기다림인 단계, 그리고 끝났다는 기록이 빠진 듯한 단계(시작만 있거나 기록이 없는데 번호가 더 큰 단계가 이미 끝이거나 확인 기다림). 맨 뒤쪽에 시작 · 막힘 · 없음이 남아 있으면 할 일이 남은 계획이라 빈 값
+# 종류: 꺼내기/settle
+# 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 시작: x\n- **d 진행** — 3단계 끝: z' → "1,2"
+# 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y\n- **d 진행** — 3단계 시작: z' → ""
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 끝: y' → ""
+# 예: "# a" → ""
+scv_plan_ask_steps() {
+  local rows row n st top=0 ask="" open=0
+  rows="$(scv_plan_step_last "${1:-}")"
+  [[ -n "$rows" ]] || return 0
+  while IFS= read -r row; do
+    n="${row%%$'\t'*}"; st="${row#*$'\t'}"
+    [[ "$st" == 끝 || "$st" == "확인 기다림" ]] && top="$n"
+  done <<< "$rows"
+  while IFS= read -r row; do
+    n="${row%%$'\t'*}"; st="${row#*$'\t'}"
+    case "$st" in
+      "확인 기다림") ask="$ask${ask:+,}$n" ;;
+      끝) ;;
+      *) if (( n < top )); then ask="$ask${ask:+,}$n"; else open=1; fi ;;
+    esac
+  done <<< "$rows"
+  (( open )) || printf '%s' "$ask"
+}
+
+# @pure
+# 역할: 단계가 모두 끝난 계획을 완료로 넘긴다 — status 를 done 으로 바꾸고 변경 이력에 "완료" 한 줄을 붙인다(보관은 하지 않는다)
+# 종류: 변환
+# 예: $'---\nstatus: in_progress\n---\n# a' "2026-12-22" → $'---\nstatus: done\n---\n# a\n\n## 변경 이력\n\n- **2026-12-22 완료** — 모든 단계가 끝나 완료로 넘김'
+# 예: "# a" "2026-12-22" → $'# a\n\n## 변경 이력\n\n- **2026-12-22 완료** — 모든 단계가 끝나 완료로 넘김'
+scv_plan_mark_settled() {
+  local text="${1:-}" day="${2:-}" out
+  out="$(scv_plan_fm_set "$text" status done; printf x)"; out="${out%x}"
+  scv_plan_history_add "$out" "**$day 완료** — 모든 단계가 끝나 완료로 넘김"
+}
+
+# @pure
+# 역할: 단계를 시작했거나 끝냈는데 계획이 아직 planned 면 in_progress 로 바꾼다 — 다른 상태는 그대로
+# 종류: 변환
+# 예: $'---\nstatus: planned\n---\n# a' → $'---\nstatus: in_progress\n---\n# a'
+# 예: $'---\nstatus: paused\n---\n# a' → $'---\nstatus: paused\n---\n# a'
+# 예: "# a" → "# a"
+scv_plan_status_up() {
+  local text="${1:-}"
+  if [[ "$(scv_plan_fm_get "$text" status)" == planned ]]; then scv_plan_fm_set "$text" status in_progress; else printf '%s' "$text"; fi
+}
+
+# @pure
+# 역할: 사람이 확인했다고 한 계획의 확인받을 단계(확인 기다림 · 끝 기록이 빠진 듯한 단계)마다 "끝" 진행 줄을 붙인다 — 그 단계가 끝으로 바뀐다
+# 종류: 변환
+# 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y' "2026-12-22" → $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y\n\n- **2026-12-22 진행** — 2단계 끝: 사람이 확인함'
+# 예: $'## Suggested path\n\n1. a' "2026-12-22" → $'## Suggested path\n\n1. a'
+scv_plan_accept_review() {
+  local text="${1:-}" day="${2:-}" ask n
+  ask="$(scv_plan_ask_steps "$text")"
+  [[ -n "$ask" ]] || { printf '%s' "$text"; return 0; }
+  while IFS= read -r n; do
+    text="$(scv_plan_history_add "$text" "**$day 진행** — ${n}단계 끝: 사람이 확인함"; printf x)"; text="${text%x}"
+  done <<< "${ask//,/$'\n'}"
+  printf '%s' "$text"
+}
+
+# @pure
 # 역할: Suggested path 의 after 번 단계 뒤에 새 단계를 끼우고 뒤 단계 번호를 하나씩 민다 — after 가 마지막 번호 이상이면 맨 끝, 0 이면 맨 앞
 # 종류: 변환
 # 예: $'## Suggested path\n\n1. [x] a\n2. b\n\n## Links' 1 "c" → $'## Suggested path\n\n1. [x] a\n2. c\n3. b\n\n## Links'

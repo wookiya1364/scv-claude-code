@@ -639,6 +639,8 @@ done < <(targets)
 if [[ "${_scv_tc_kind:-}" == write && -n "${_scv_tc_p1:-}" && -s "$PROJECT_ROOT/${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" && -f "$_scv_mp_dir/lead.sh" ]]; then
   _scv_ed_agent="$(field '.agent_id')"
   [[ -n "$_scv_ed_agent" ]] && { (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" edited --session "$SESSION" --agent "$_scv_ed_agent" "$_scv_tc_p1" >/dev/null 2>&1) || true; }
+  # 계획 20261222-wookiya1364-plan-code-match: 임시 계획의 에이전트가 처음 코드를 고치면 같은 목표의 계획에 붙이거나 자동 계획을 만든다.
+  [[ -n "$_scv_ed_agent" && "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_mp_dir/record.sh" ]] && { (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/record.sh" edit-first --session "$SESSION" --agent "$_scv_ed_agent" "$_scv_tc_p1" >/dev/null 2>&1) || true; }
 fi
 
 # ---------- 지휘 방식: 에이전트가 만든 새 계획 (0.125.0+) -------------------

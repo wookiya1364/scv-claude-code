@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# lib/plan-record.sh — 에이전트가 코드를 고친 일에 계획 기록이 있고 다른 에이전트가 맞다고 확인했는지 가르는 순수부.
+# 효과(끝 훅 입력 · 장부 · 계획 글 · 바뀐 파일 읽기, 장부 · 계획 줄 쓰기)는 scripts/lead.sh 의 stop-check.
+# 계획 20261222-wookiya1364-plan-code-match.
+#
+#   scv_pr_files   기록 글 · 에이전트    → 그 에이전트의 기록 줄이 가리킨 파일들(한 줄에 하나)
+#   scv_pr_diff    바뀐 파일들 · 가리킨 파일들 → "빠짐: …" · "남음: …" 두 줄(없으면 빈 칸)
+#   scv_pr_verdict 바뀐 수 · 빠진 수 · 남은 수 · 확인 · 되돌린 횟수 · 한도 → pass | back-record | back-verify | verify | unmatched
+#   scv_pr_read    확인 에이전트의 마지막 글 · 번호 → 맞음 | 다름 | 빈 글
+#   scv_pr_receipt 날짜 · 에이전트 · 받은 말 → 접수 줄 글
+#   scv_pr_verify_text 번호 · 빠짐 · 남음 · 기록 파일 → 확인 에이전트에게 줄 글
+#
+# 기록 줄의 모양(계획의 변경 이력 안): 줄머리 "- **날짜 갈래** — 글" 다음 줄들에 "  - 에이전트: 이름" · "  - 파일: 경로, 경로".
+
+# @deterministic
+# 역할: 계획 글의 변경 이력에서 그 에이전트의 기록 줄이 "파일:" 로 가리킨 경로를 모은다 — 같은 경로는 한 번만, 먼저 나온 차례대로
+# 종류: 조립/plan-record
+# 예: $'- **2026-12-22 진행** — 한 일\n  - 에이전트: A1\n  - 파일: a.js, b.css\n- **2026-12-22 진행** — 남의 일\n  - 에이전트: B2\n  - 파일: z.js' A1 → $'a.js\nb.css'
+# 예: $'- **2026-12-22 진행** — 한 일\n  - 에이전트: A1\n  - 파일: a.js\n- **2026-12-22 진행** — 또\n  - 에이전트: A1\n  - 파일: a.js, c.js' A1 → $'a.js\nc.js'
+# 예: $'- **2026-12-22 진행** — 한 일\n  - 파일: a.js' A1 → ""
+# 예: $'- **2026-12-22 진행** — 옛 일\n  - 에이전트: A1\n  - 기록 시각: 100\n  - 파일: a.js\n- **2026-12-22 진행** — 새 일\n  - 에이전트: A1\n  - 기록 시각: 300\n  - 파일: b.js' A1 200 → "b.js"
+# 예: "" A1 → ""
+# 예: "x" "" → ""
+scv_pr_files() {
+  local text="${1:-}" agent="${2:-}" since="${3:-0}"
+  [[ -n "$text" && -n "$agent" ]] || return 0
+  [[ "$since" =~ ^[0-9]+$ ]] || since=0
+  printf '%s\n' "$text" | LC_ALL=C awk -v agent="$agent" -v since="$since" '
+    function flush(   i, n, p, parts) {
+      d = (ts + 0) - (since + 0)
+      if (mine && (since + 0 == 0 || substr(d, 1, 1) != "-")) { n = split(files, parts, ","); for (i = 1; i != n + 1; i++) { p = parts[i]; gsub(/^[ \t]+|[ \t]+$/, "", p); if (p != "" && !(p in seen)) { seen[p] = 1; order[++cnt] = p } } }
+      mine = 0; files = ""; ts = 0
+    }
+    /^- \*\*/ { flush(); next }
+    /^  - 기록 시각: / { ts = substr($0, length("  - 기록 시각: ") + 1) + 0; next }
+    /^  - 에이전트: / { v = substr($0, length("  - 에이전트: ") + 1); gsub(/[ \t]+$/, "", v); if (v == agent) mine = 1; next }
+    /^  - 파일: / { files = files (files == "" ? "" : ",") substr($0, length("  - 파일: ") + 1); next }
+    END { flush(); for (i = 1; i != cnt + 1; i++) print order[i] }'
+}
+
+# @deterministic
+# 역할: 실제로 바뀐 파일과 기록이 가리킨 파일을 맞댄다 — 바뀌었는데 안 가리킨 것은 "빠짐", 가리켰는데 안 바뀐 것은 "남음". 계획 폴더(scv/) 아래 파일은 어느 쪽에서도 세지 않는다
+# 종류: 판정/plan-record
+# 예: $'a\nb\nc' $'a\nd' → $'빠짐: b, c\n남음: d'
+# 예: $'a\nb' $'a\nb' → ""
+# 예: $'a\nscv/x.md' "a" → ""
+# 예: "" "d" → "남음: d"
+# 예: "a" "" → "빠짐: a"
+scv_pr_diff() {
+  local changed="${1:-}" named="${2:-}"
+  SCV_PR_CHANGED="$changed" SCV_PR_NAMED="$named" LC_ALL=C awk '
+    function keep(p) { return p != "" && p !~ /^scv\// && p !~ /\/scv\// }
+    function list(order, n,   i, s) { s = ""; for (i = 1; i != n + 1; i++) s = s (s == "" ? "" : ", ") order[i]; return s }
+    BEGIN {
+      changed = ENVIRON["SCV_PR_CHANGED"]; named = ENVIRON["SCV_PR_NAMED"]
+      n1 = split(changed, c, "\n"); for (i = 1; i != n1 + 1; i++) if (keep(c[i])) { inc[c[i]] = 1 }
+      n2 = split(named, d, "\n");   for (i = 1; i != n2 + 1; i++) if (keep(d[i])) { inn[d[i]] = 1 }
+      for (i = 1; i != n1 + 1; i++) if (keep(c[i]) && !(c[i] in inn) && !(c[i] in sm)) { sm[c[i]] = 1; m[++mc] = c[i] }
+      for (i = 1; i != n2 + 1; i++) if (keep(d[i]) && !(d[i] in inc) && !(d[i] in se)) { se[d[i]] = 1; e[++ec] = d[i] }
+      if (mc != 0) print "빠짐: " list(m, mc)
+      if (ec != 0) print "남음: " list(e, ec)
+    }'
+}
+
+# @pure
+# 역할: 끝 훅이 낼 판정을 정한다 — 바뀐 파일이 없으면 pass, 기록과 파일이 안 맞으면 back-record, 맞는데 확인이 없으면 verify, 확인이 다름이면 back-verify, 확인이 맞음이면 pass. 되돌림(기록 빠짐 · 확인 다름)은 되돌림 한도에서, 확인 요청은 따로 센 요청 한도에서 unmatched 가 된다 — 확인 요청은 되돌림으로 세지 않는다
+# 종류: 판정/plan-record
+# 예: 0 0 0 "" 0 2 → "pass"
+# 예: 3 1 0 "" 0 2 → "back-record"
+# 예: 3 0 1 "" 1 2 → "back-record"
+# 예: 3 1 0 "" 2 2 → "unmatched"
+# 예: 3 0 0 "" 0 2 → "verify"
+# 예: 3 0 0 "" 2 2 → "verify"
+# 예: 3 0 0 "" 0 2 4 4 → "unmatched"
+# 예: 3 0 0 "" 0 2 3 4 → "verify"
+# 예: 3 0 0 맞음 2 2 → "pass"
+# 예: 3 0 0 다름 1 2 → "back-verify"
+# 예: 3 0 0 다름 2 2 → "unmatched"
+# 예: x 0 0 "" 0 2 → "pass"
+scv_pr_verdict() {
+  local changed="${1:-0}" missing="${2:-0}" extra="${3:-0}" verify="${4:-}" backs="${5:-0}" cap="${6:-2}" asks="${7:-0}" askcap="${8:-4}"
+  [[ "$changed" =~ ^[0-9]+$ && "$changed" -gt 0 ]] || { printf 'pass'; return 0; }
+  [[ "$missing" =~ ^[0-9]+$ ]] || missing=0
+  [[ "$extra" =~ ^[0-9]+$ ]] || extra=0
+  [[ "$backs" =~ ^[0-9]+$ ]] || backs=0
+  [[ "$cap" =~ ^[0-9]+$ ]] || cap=2
+  [[ "$asks" =~ ^[0-9]+$ ]] || asks=0
+  [[ "$askcap" =~ ^[0-9]+$ ]] || askcap=4
+  if [[ "$missing" -gt 0 || "$extra" -gt 0 ]]; then
+    if [[ "$backs" -ge "$cap" ]]; then printf 'unmatched'; else printf 'back-record'; fi
+  elif [[ "$verify" == "맞음" ]]; then printf 'pass'
+  elif [[ "$verify" == "다름" ]]; then
+    if [[ "$backs" -ge "$cap" ]]; then printf 'unmatched'; else printf 'back-verify'; fi
+  else
+    if [[ "$asks" -ge "$askcap" ]]; then printf 'unmatched'; else printf 'verify'; fi
+  fi
+}
+
+# @pure
+# 역할: 확인 에이전트의 마지막 글에서 판정을 읽는다 — 글머리가 "확인: 맞음 번호" 또는 "확인: 다름 번호" 이고 번호가 같은 줄만 센다(인용 · 들여쓴 줄 · 다른 번호는 안 센다). 여럿이면 마지막 줄
+# 종류: 판정/plan-record
+# 예: $'조사했다\n확인: 맞음 n7' n7 → "맞음"
+# 예: $'확인: 맞음 n7\n확인: 다름 n7' n7 → "다름"
+# 예: $'확인: 맞음 n8' n7 → ""
+# 예: $'  확인: 맞음 n7' n7 → ""
+# 예: $'> 확인: 맞음 n7' n7 → ""
+# 예: "" n7 → ""
+# 예: "확인: 맞음 n7" "" → ""
+scv_pr_read() {
+  local text="${1:-}" nonce="${2:-}" line out="" word rest
+  [[ -n "$text" && -n "$nonce" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" == "확인: "* ]] || continue
+    rest="${line#확인: }"; word="${rest%% *}"; rest="${rest#"$word"}"; rest="${rest# }"
+    [[ "$rest" == "$nonce" ]] || continue
+    case "$word" in 맞음|다름) out="$word" ;; esac
+  done <<< "$text"
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 말을 넘겼을 때 계획의 변경 이력에 넣을 접수 줄 글을 만든다 — 받은 말은 한 줄로 줄여 앞 80자만 싣는다
+# 종류: 조립/plan-record
+# 예: 2026-12-22 A1 "색을 바꿔 줘" → $'**2026-12-22 접수** — 색을 바꿔 줘\n에이전트: A1'
+# 예: 2026-12-22 A1 $'두 줄\n이다' → $'**2026-12-22 접수** — 두 줄 이다\n에이전트: A1'
+# 예: 2026-12-22 "" "x" → ""
+# 예: "" A1 "x" → ""
+# 예: 2026-12-22 A1 "" → ""
+scv_pr_receipt() {
+  local day="${1:-}" agent="${2:-}" said="${3:-}"
+  [[ -n "$day" && -n "$agent" ]] || return 0
+  said="${said//$'\n'/ }"; said="${said//$'\t'/ }"
+  said="${said#"${said%%[![:space:]]*}"}"; said="${said%"${said##*[![:space:]]}"}"
+  [[ -n "$said" ]] || return 0
+  printf -- '**%s 접수** — %s\n에이전트: %s' "$day" "${said:0:80}" "$agent"
+}
+
+# @pure
+# 역할: 고친 에이전트가 확인 에이전트에게 줄 글을 만든다 — 번호 · 맞댄 결과 · 읽을 곳을 싣고, 판정을 마지막 줄 "확인: 맞음 번호" 또는 "확인: 다름 번호" 로 쓰게 한다. 고친 에이전트의 설명이 아니라 차이를 직접 읽게 한다
+# 종류: 조립/plan-record
+# 예: n7 "" "" "" → $'[SCV 확인 n7] 다른 에이전트로서 아래 일이 맞는지 본다. 고친 에이전트의 설명을 믿지 말고, 계획의 변경 이력 줄과 고친 파일의 실제 차이(바뀐 줄 목록이나 파일)를 직접 읽어 줄의 뜻과 변경이 맞는지 판단한다.\n마지막 줄을 글머리 없이 꼭 이 모양으로 쓴다 — 확인: 맞음 n7  또는  확인: 다름 n7 (다르면 그 위에 까닭을 쓴다).'
+# 예: "" "" "" "" → ""
+scv_pr_verify_text() {
+  local nonce="${1:-}" missing="${2:-}" extra="${3:-}" files="${4:-}"
+  [[ -n "$nonce" ]] || return 0
+  printf '%s\n' "[SCV 확인 $nonce] 다른 에이전트로서 아래 일이 맞는지 본다. 고친 에이전트의 설명을 믿지 말고, 계획의 변경 이력 줄과 고친 파일의 실제 차이(바뀐 줄 목록이나 파일)를 직접 읽어 줄의 뜻과 변경이 맞는지 판단한다."
+  [[ -z "$files" ]] || printf '%s\n' "읽을 파일: $files"
+  [[ -z "$missing" ]] || printf '%s\n' "$missing"
+  [[ -z "$extra" ]] || printf '%s\n' "$extra"
+  printf '%s' "마지막 줄을 글머리 없이 꼭 이 모양으로 쓴다 — 확인: 맞음 $nonce  또는  확인: 다름 $nonce (다르면 그 위에 까닭을 쓴다)."
+}
+
+# @pure
+# 역할: 끝 훅이 고친 에이전트에게 돌려줄 이유 글을 판정별로 만든다 — back-record 는 빠진 · 남는 파일과 기록 명령, verify 는 확인 에이전트를 띄워 줄 글, back-verify 는 다르다는 확인 결과. 그 밖의 판정은 빈 글
+# 종류: 조립/plan-record
+# 예: back-verify A1 p 2 "" "" "" "" 1 2 → "[SCV 확인 · 되돌림 2/2] 확인 에이전트가 기록과 변경이 다르다고 했다. 코드나 기록을 바로잡고, 다시 끝내면 새 확인을 받는다."
+# 예: pass A1 p 2 "" "" "" "" 0 2 → ""
+scv_pr_reason() {
+  local verdict="${1:-}" agent="${2:-}" plan="${3:-}" step="${4:-1}" missing="${5:-}" extra="${6:-}" cmd="${7:-}" vtext="${8:-}" backs="${9:-0}" cap="${10:-2}" asks="${11:-0}" askcap="${12:-4}" n m
+  [[ "$backs" =~ ^[0-9]+$ ]] || backs=0
+  [[ "$asks" =~ ^[0-9]+$ ]] || asks=0
+  n=$((backs + 1)); m=$((asks + 1))
+  case "$verdict" in
+    back-record)
+      printf '%s\n' "[SCV 기록 · 되돌림 $n/$cap] 코드를 고쳤는데 계획 기록과 고친 파일이 맞지 않는다."
+      [[ -z "$missing" ]] || printf '%s\n' "$missing"
+      [[ -z "$extra" ]] || printf '%s\n' "$extra"
+      printf '%s' "기록 명령(고친 파일을 모두 적는다): bash \"$cmd\" progress $plan --step $step --state doing --note \"한 일 한 줄\" --agent $agent --files \"파일, 파일\" — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 기록한 뒤 다시 끝낸다."
+      ;;
+    verify)
+      printf '%s\n' "[SCV 확인 요청 $m/$askcap] 기록과 고친 파일은 맞다. 이제 다른 에이전트의 확인이 필요하다 — 고친 에이전트 스스로의 맞음은 인정되지 않는다."
+      printf '%s\n' "Agent 도구로 새 에이전트를 띄워 아래 글을 그대로 주고, 그 에이전트가 끝나면 다시 끝낸다. 확인 줄을 이 에이전트가 쓰면 세지 않는다."
+      printf '%s' "$vtext"
+      ;;
+    back-verify)
+      printf '%s' "[SCV 확인 · 되돌림 $n/$cap] 확인 에이전트가 기록과 변경이 다르다고 했다. 코드나 기록을 바로잡고, 다시 끝내면 새 확인을 받는다."
+      ;;
+  esac
+}
+
+# @pure
+# 역할: 한 에이전트가 부른 도구의 입력 글에서, 바뀐 파일 가운데 이름이 나오는 것을 "에이전트 탭 파일 탭 세기" 줄로 낸다(세기 S = 쓰기 도구, W = 셸 명령). 셸 명령은 고치는 명령(리다이렉트 · tee · mv · cp · rm · touch · sed -i · perl -i · 한 줄 파이썬/노드 등)일 때만 센다 — 읽기만 하는 명령(cat · grep · ls)은 세지 않는다. 파일 이름은 앞뒤가 끊는 글자이거나 줄의 끝일 때만 나온 것으로 세고, 셸 명령은 cd 를 따라가 상대 경로를 풀어 본 뒤, 못 풀면 바뀐 파일 가운데 이름이 하나뿐인 것에 한해 이름만으로 센다(같은 이름이 둘 이상이면 세지 않는다). 변수에 든 경로 · 다른 명령이 만든 경로 · 스크립트 파일 안의 고침은 따라가지 못한다
+# 종류: 판정/plan-record
+# 예: A1 W $'sed -i s/x/y/ src/a.txt\nls' $'src/a.txt\nsrc/b.txt' → $'A1\tsrc/a.txt\tW'
+# 예: A1 S "/w/p/src/a.txt" "src/a.txt" → $'A1\tsrc/a.txt\tS'
+# 예: A1 W "cat src/ba.txt" "src/a.txt" → ""
+# 예: A1 W "" "src/a.txt" → ""
+# 예: A1 W "cat src/a.txt" "src/a.txt" → ""
+# 예: A1 W "cd /w/p/src && printf x >> d.txt" "src/d.txt" "/w/p" → $'A1\tsrc/d.txt\tW'
+# 예: A1 W "cd sub && printf x >> d.txt" $'src/d.txt\nsub/d.txt' "/w/p" → $'A1\tsub/d.txt\tW'
+# 예: A1 W "cd /elsewhere && printf x >> d.txt" $'src/d.txt\nsub/d.txt' "/w/p" → ""
+scv_pr_claims() {
+  local agent="${1:-}" strength="${2:-}" chunk="${3:-}" files="${4:-}" root="${5:-}"
+  [[ -n "$agent" && -n "$strength" && -n "$chunk" && -n "$files" ]] || return 0
+  SCV_PR_CHUNK="$chunk" SCV_PR_FILES="$files" SCV_PR_ROOT="$root" LC_ALL=C awk -v agent="$agent" -v st="$strength" '
+    function norm(p,   n, a, i, k, stk, out) {
+      n = split(p, a, "/"); k = 0
+      for (i = 1; i != n + 1; i++) {
+        if (a[i] == "" || a[i] == ".") continue
+        if (a[i] == "..") { if (k != 0) k--; continue }
+        stk[++k] = a[i]
+      }
+      out = ""
+      for (i = 1; i != k + 1; i++) out = out "/" stk[i]
+      return out
+    }
+    function base(p,   n, a) { n = split(p, a, "/"); return a[n] }
+    function writes(line,   gt) {
+      gt = sprintf("%c", 62)
+      if (index(line, gt) != 0) return 1
+      if (line ~ /(^|[^A-Za-z0-9_.\/-])(tee|mv|cp|rm|touch|install|truncate|dd|patch|ln|sponge|chmod|chown)([^A-Za-z0-9_]|$)/) return 1
+      if (line ~ /sed +(-[^ ]+ +)*-[A-Za-z]*i/) return 1
+      if (line ~ /perl +(-[^ ]+ +)*-[A-Za-z]*i/) return 1
+      if (line ~ /(python3?|node|ruby|perl|php) +-[ce]/) return 1
+      return 0
+    }
+    function edge(c) { return c == "" || c ~ /[ \t"\047=:,;()|&\/\\]/ }
+    function mentioned(line, f,   at, rest, pos, before, after) {
+      rest = line; pos = 0
+      while ((at = index(rest, f)) != 0) {
+        before = (pos + at == 1) ? "" : substr(line, pos + at - 1, 1)
+        after = substr(rest, at + length(f), 1)
+        if (edge(before) && edge(after)) return 1
+        pos += at; rest = substr(rest, at + 1)
+      }
+      return 0
+    }
+    BEGIN {
+      nl = split(ENVIRON["SCV_PR_CHUNK"], ls, "\n"); nf = split(ENVIRON["SCV_PR_FILES"], fs, "\n")
+      root = norm(ENVIRON["SCV_PR_ROOT"])
+      for (j = 1; j != nf + 1; j++) {
+        if (fs[j] == "") continue
+        bc[base(fs[j])]++; bf[base(fs[j])] = fs[j]
+        if (root != "") ab[norm(root "/" fs[j])] = fs[j]
+      }
+      sep = "[\"\047();|&\074\076=,`{}]"
+      for (i = 1; i != nl + 1; i++) {
+        if (st == "W" && !writes(ls[i])) continue
+        for (j = 1; j != nf + 1; j++) {
+          if (fs[j] == "" || fs[j] in done) continue
+          if (mentioned(ls[i], fs[j])) { print agent "\t" fs[j] "\t" st; done[fs[j]] = 1 }
+        }
+        if (st != "W") continue
+        line = ls[i]; gsub(sep, " ", line)
+        nt = split(line, tk, /[ \t]+/); cwd = root
+        for (t = 1; t != nt + 1; t++) {
+          tok = tk[t]
+          if (tok == "" || substr(tok, 1, 1) == "-" || index(tok, "$") != 0) continue
+          if (tok == "cd" || tok == "pushd") {
+            t++; tok = tk[t]
+            if (tok == "" || substr(tok, 1, 1) == "-" || substr(tok, 1, 1) == "~" || index(tok, "$") != 0) continue
+            cwd = (substr(tok, 1, 1) == "/") ? norm(tok) : norm(cwd "/" tok)
+            continue
+          }
+          p = (substr(tok, 1, 1) == "/") ? norm(tok) : norm(cwd "/" tok)
+          if (p in ab) { f = ab[p]; if (!(f in done)) { print agent "\t" f "\t" st; done[f] = 1 }; continue }
+          if (substr(tok, 1, 1) == "/") continue
+          b = base(tok)
+          if (bc[b] == 1 && !(bf[b] in done)) { print agent "\t" bf[b] "\t" st; done[bf[b]] = 1 }
+        }
+      }
+    }'
+}
+
+# @pure
+# 역할: 바뀐 파일마다 이 에이전트의 것인지 가린다 — 쓰기 도구로 고친 것(S)이 있으면 그 에이전트들의 것, 없으면 셸 명령에 이름이 나온 것(W)이 이 에이전트 하나뿐일 때만 이 에이전트의 것. 다른 에이전트만 고쳤거나 이름을 댔으면 other, 누구의 것인지 모르거나 둘 이상이 W 로 다투면 none. "파일 탭 mine|other|none" 줄을 낸다
+# 종류: 판정/plan-record
+# 예: $'a\nb\nc' $'A1\ta\tS\nB1\tb\tS' A1 → $'a\tmine\nb\tother\nc\tnone'
+# 예: "a" $'A1\ta\tW\nB1\ta\tW' A1 → $'a\tnone'
+# 예: "a" $'A1\ta\tW\nB1\ta\tS' A1 → $'a\tother'
+# 예: "a" $'A1\ta\tS\nB1\ta\tS' B1 → $'a\tmine'
+# 예: "a" $'A1\ta\tW' A1 → $'a\tmine'
+# 예: "" $'A1\ta\tS' A1 → ""
+scv_pr_owned() {
+  local files="${1:-}" claims="${2:-}" agent="${3:-}"
+  [[ -n "$files" && -n "$agent" ]] || return 0
+  SCV_PR_FILES="$files" SCV_PR_CLAIMS="$claims" LC_ALL=C awk -F'\t' -v me="$agent" '
+    BEGIN {
+      nc = split(ENVIRON["SCV_PR_CLAIMS"], cs, "\n")
+      for (i = 1; i != nc + 1; i++) {
+        n = split(cs[i], p, "\t"); if (n != 3) continue
+        if (p[3] == "S" && !((p[2] SUBSEP p[1]) in seenS)) { seenS[p[2] SUBSEP p[1]] = 1; sc[p[2]]++; if (p[1] == me) sm[p[2]] = 1 }
+        if (p[3] == "W" && !((p[2] SUBSEP p[1]) in seenW)) { seenW[p[2] SUBSEP p[1]] = 1; wc[p[2]]++; if (p[1] == me) wm[p[2]] = 1 }
+      }
+      nf = split(ENVIRON["SCV_PR_FILES"], fs, "\n")
+      for (j = 1; j != nf + 1; j++) {
+        f = fs[j]; if (f == "") continue
+        if (f in sm) c = "mine"
+        else if ((f in wm) && sc[f] + 0 == 0 && wc[f] == 1) c = "mine"
+        else if (sc[f] + 0 != 0) c = "other"
+        else if ((f in wc) && !(f in wm)) c = "other"
+        else c = "none"
+        print f "\t" c
+      }
+    }'
+}
+
+# @pure
+# 역할: 임시 계획의 일이 코드를 고쳤을 때 붙일 정식 계획을 점수로 고른다 — 후보 줄("이름 탭 계획 글")마다 고친 파일의 이름이 글에 나오면 3점, 말의 낱말(두 글자 이상)이 나오면 낱말마다 1점. 4점 이상이고 단독 1등이면 그 이름, 아니면 빈 글
+# 종류: 판정/plan-record
+# 예: $'p-a\t로그인 화면 login.js 를 고친다\np-b\t결제 pay.js' "src/login.js" "로그인 버튼" → "p-a"
+# 예: $'p-a\t로그인 화면 login.js\np-b\t로그인 화면 login.js' "src/login.js" "로그인" → ""
+# 예: $'p-a\t로그인 화면' "src/x.js" "버튼" → ""
+# 예: "" "a.js" "x" → ""
+scv_pr_attach() {
+  local cands="${1:-}" files="${2:-}" said="${3:-}" slug text f w s best="" top=0 tie=0 base
+  [[ -n "$cands" ]] || return 0
+  while IFS=$'\t' read -r slug text; do
+    [[ -n "$slug" ]] || continue
+    s=0
+    while IFS= read -r f; do
+      [[ -n "$f" ]] || continue
+      base="${f##*/}"
+      [[ "$text" == *"$base"* ]] && s=$((s + 3))
+    done <<< "$files"
+    for w in $said; do
+      [[ "${#w}" -ge 2 && "$text" == *"$w"* ]] && s=$((s + 1))
+    done
+    if [[ "$s" -gt "$top" ]]; then top="$s"; best="$slug"; tie=0
+    elif [[ "$s" -eq "$top" && "$s" -gt 0 ]]; then tie=1; fi
+  done <<< "$cands"
+  [[ "$top" -ge 4 && "$tie" -eq 0 ]] && printf '%s' "$best"
+  return 0
+}
+
+# @pure
+# 역할: 스크립트가 자동으로 만드는 정식 계획 글을 만든다 — 앞머리에 origin: auto, 제목은 받은 말 앞 40자. 손으로 쓰는 계획이 아니므로 검토 표시는 없다
+# 종류: 조립/plan-record
+# 예: "" 2026-12-22 "x" → ""
+scv_pr_auto_plan() {
+  local slug="${1:-}" day="${2:-}" said="${3:-}" title
+  [[ -n "$slug" && -n "$day" ]] || return 0
+  said="${said//$'\n'/ }"; said="${said//$'\t'/ }"
+  title="${said:0:40}"; [[ -n "$title" ]] || title="자동 계획"
+  printf -- '---\ntitle: %s\nslug: %s\nauthor: auto\ncreated_at: %s\nstatus: draft\nkind: feature\nlang: korean\norigin: auto\nraw_sources: []\nrefs: []\n---\n\n' "$title" "$slug" "$day"
+  printf -- '# %s\n\n## Summary\n\n임시 계획의 일이 코드를 고쳐 스크립트가 자동으로 만든 계획이다. 받은 말: %s\n\n## Goals / Non-Goals\n\n- **Goals**\n  - %s\n- **Non-Goals**\n  - (자동 계획 — 사람이 다듬을 때 적는다)\n\n## 변경 이력\n\n## Links\n' "$title" "${said:0:200}" "$title"
+}

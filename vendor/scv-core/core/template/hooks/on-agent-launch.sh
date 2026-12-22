@@ -39,4 +39,10 @@ IFS=$'\t' read -r _scv_sid _scv_aid _scv_desc <<< "$_scv_row"
 [[ -n "$_scv_sid" && -n "$_scv_aid" ]] || exit 0
 printf '%s' "$INPUT" | jq -r 'try (.tool_input.prompt // "") catch ""' 2>/dev/null \
   | bash "$_scv_lead" auto-launch --session "$_scv_sid" --agent "$_scv_aid" --scope "$_scv_desc" >/dev/null 2>&1 || true
+# Plan-record start (plan 20261222-wookiya1364-plan-code-match): the file picture the agent's end is compared with.
+_scv_rec="$(dirname "$_scv_lead")/record.sh"
+if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_rec" ]]; then
+  bash "$_scv_rec" snap --session "$_scv_sid" --agent "$_scv_aid" >/dev/null 2>&1 || true
+  bash "$_scv_rec" receipt --session "$_scv_sid" --agent "$_scv_aid" --note "$_scv_desc" >/dev/null 2>&1 || true
+fi
 exit 0

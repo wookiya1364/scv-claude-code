@@ -371,6 +371,7 @@ scv_lead_kind() {
     block|"화면 조작 막음") printf 'block' ;;
     made|"새 계획") printf 'made' ;;
     resume|"다시 맡김") printf 'resume' ;;
+    unmatched|"안 맞음") printf 'unmatched' ;;
     use|adopt) printf '%s' "$1" ;;
   esac
   return 0
