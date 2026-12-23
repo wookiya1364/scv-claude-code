@@ -165,6 +165,25 @@ case_dir; echo "scv-dashboard@scv-claude-code 0.34.0 user" > "$W/fc/inst"
 FC_DIR="$W/fc" SCV_CLAUDE_BIN="$W/bin/claude" sh "$W/v2/scripts/relay.sh" verdict "$W/v1" "$W/v2" >/dev/null 2>&1; sleep 2
 [[ -z "$(calls)" ]] && ok "새 판만 있으면 넘김은 아무 명령도 돌지 않는다" || fail "명령: $(calls | tr '\n' '|')"
 
+echo "── [T8] 단계 검사가 지금 깔리는 대시보드를 알아본다 (깔리는 이름과 켜짐 표시가 어긋나면 검사가 조용히 꺼진다) ──"
+# 0.123.3 에서 대시보드의 목록이 scv-mods → scv-claude-code 로 옮겨졌는데 표시는 옛 이름이라, 새로 깐 사람에게는 검사가 돌지 않았다.
+P8="$W/p8"; H8="$W/h8"; mkdir -p "$P8/scv/promote/p1" "$P8/src" "$H8/.claude"
+printf -- '---\ntitle: 시험\nslug: p1\nstatus: in_progress\n---\n\n# 시험\n\n## Suggested path\n\n1. 하나\n' > "$P8/scv/promote/p1/PLAN.md"
+printf 'a\n' > "$P8/src/a.ts"; (cd "$P8" && git init -q .); P8="$(cd "$P8" && pwd)"   # TMPDIR 끝의 "/" 로 경로에 "//" 가 남으면 프로젝트 밖으로 읽힌다
+gate8() { # gate8 <켜 둔 플러그인 이름 또는 빈 글> → 파일을 고치기 전에 단계를 알리라고 하면 그 줄
+  local tc="$ROOT/vendor/scv-core/core/scripts/turn-check.sh"
+  rm -rf "$P8/scv/journal"; printf '{"enabledPlugins": {%s}}\n' "${1:+\"$1\": true}" > "$H8/.claude/settings.json"
+  (cd "$P8" && export HOME="$H8" && unset SCV_HOST_PROFILE SCV_STEP_TOOL SCV_STEP_TOOL_ON_FILE SCV_STEP_TOOL_ON_MARK SCV_JOURNAL_DIR PROMOTE_DIR \
+    && printf '고쳐' | bash "$tc" start --session s1 && bash "$tc" write-gate --session s1 "$P8/src/a.ts") 2>/dev/null
+}
+LISTED="scv-dashboard@$(jq -r .name "$ROOT/.claude-plugin/marketplace.json")"
+grep -q 'mcp__scv-dashboard__scv_step' <<<"$(gate8 "scv-dashboard@scv-mods")" && ok "옛 목록에서 깐 대시보드(scv-mods)를 켜면 검사가 돈다" || fail "scv-dashboard@scv-mods 를 켰는데 검사가 돌지 않음"
+# 이름만 견주는 것은 코어 0.135.0 부터다 — 그보다 낡은 코어를 실은 동안(고정 PR)에는 볼 것이 없다.
+if grep -q 'scv_dash_on' "$ROOT/vendor/scv-core/core/scripts/turn-check.sh"; then
+  grep -q 'mcp__scv-dashboard__scv_step' <<<"$(gate8 "$LISTED")" && ok "scv 목록에서 깐 대시보드($LISTED)를 켜면 검사가 돈다" || fail "$LISTED 를 켰는데 검사가 돌지 않음"
+else echo "  - 건너뜀: 실은 코어가 0.135.0 보다 낡음 ($LISTED)"; fi
+[[ -z "$(gate8 "")" && -z "$(gate8 "other@scv-claude-code")" ]] && ok "대시보드를 켜지 않은 사람에게는 돌지 않는다" || fail "대시보드가 없는데 단계를 요구함"
+
 echo
 echo "PASS: $PASS  FAIL: $FAIL"
 [[ $FAIL -eq 0 ]]
