@@ -203,6 +203,14 @@ fi
 _scv_sr_kind="$_scv_kind"
 # ---------- /auto turns ------------------------------------------------------
 
+# 켜 둔 대시보드가 이 세션에서 빠졌으면 되살리는 법 한 줄(계획 20261223-wookiya1364-dashboard-dropped-notice) — 한 번 빠질 때 한 번.
+# 단계 보고 도구가 없는 호스트 · 대시보드를 끈 사람 · 빠지지 않은 세션에는 아무것도 싣지 않는다 — 이 구간을 지운 훅과 출력이 같다.
+if [[ -f "$_scv_srp" && "$INPUT" == *'"transcript_path"'* ]] && command -v jq >/dev/null 2>&1; then
+  IFS=$'\t' read -r _scv_dgs _scv_dgt <<< "$(printf '%s' "$INPUT" | jq -r 'try ([.session_id // "", .transcript_path // ""] | @tsv) catch ""' 2>/dev/null || true)"
+  [[ -n "$_scv_dgs" && -n "$_scv_dgt" ]] \
+    && { bash "$_scv_srp" gone --session "$_scv_dgs" --transcript "$_scv_dgt" --kind "${_scv_sr_kind:-human}" 2>/dev/null || true; }
+fi
+
 # ---------- show-real (v0.66.0+) ---------------------------------------------
 # 실체 보여 주기 안내 세 줄 — 규칙 본문은 contracts/show-real.md 한 곳. 매 턴, 고르게 할 때 줄 바로 뒤에 싣는다(확인을 묻는
 # 통로가 그 규칙의 판단과 같다). 자동 알림 턴 · 사람 없는 실행에는 묻지 않는 문구다 — 위에서 구한 판별 · 선택 창 상태를 넘긴다.

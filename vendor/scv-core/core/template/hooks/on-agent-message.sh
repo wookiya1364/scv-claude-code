@@ -57,7 +57,8 @@ bash "$_scv_core/scripts/lead.sh" auto-message --session "$_scv_sid" --agent "$_
 # a new picture would hide those edits.
 if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_core/scripts/record.sh" ]]; then
   _scv_live=yes; [[ -z "$_scv_woke" ]] || _scv_live=""
-  bash "$_scv_core/scripts/record.sh" snap --session "$_scv_sid" --agent "$_scv_aid" --live "$_scv_live" >/dev/null 2>&1 || true
+  # the receipt first: it is quick, and the picture of a project with gigabytes of uncommitted files is not
   bash "$_scv_core/scripts/record.sh" receipt --session "$_scv_sid" --agent "$_scv_aid" --note "$_scv_text" >/dev/null 2>&1 || true
+  bash "$_scv_core/scripts/record.sh" snap --session "$_scv_sid" --agent "$_scv_aid" --live "$_scv_live" >/dev/null 2>&1 || true
 fi
 exit 0

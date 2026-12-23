@@ -17,6 +17,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/scv-prc.XXXXXX")"; trap 'rm -rf "$WORK"' EXIT
 WORK="$(cd "$WORK" && pwd -P)"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export SCV_TODAY=2026-12-22 CLAUDE_PLUGIN_ROOT="$CORE" SCV_NOW=1000
+# 여기서는 무엇을 잡는지만 본다. 바쁜 맥에서 끝 대조의 자체 제한(7초)에 걸려 갈리지 않게 넉넉히 둔다 — 제한은 test-plan-record-flow.sh 가 본다
+export SCV_RECORD_LIMIT=120
 
 # 새 저장소 R 과 다른 작업 폴더 W — 계획 하나(p-real), 에이전트 A1 · A2 가 띄워진 장부, 둘 다 시작 때 모습을 찍음(둘째 값 nosnap 이면 아직 안 찍음 — begin 으로 찍는다)
 setup() {
@@ -213,6 +215,83 @@ eq "말을 보내는 훅 · 깨운 에이전트" "빠짐: src/a.js" "$(miss)"
 # git 이 없는 곳(쓰기 기록으로 대조)도 말을 받기 전에 적은 기록을 센다
 setup e15 nosnap; rm -rf "$R/.git"; begin; one; run_cmd "$(chk)" "$R" "src/a.js" >/dev/null; say
 has "git 없음 · 말을 받기 전에 적은 기록을 센다" "읽을 파일: src/a.js" "$(chk)"
+
+# ================= T24 · 안 고친 파일을 고친 것으로 세지 않는다(다른 작업 폴더에 전부터 있던 변화) =================
+# 실제 경우(2026-12-23): 오래된 작업 폴더에서 파일이 며칠 전에 지워져 있었고, 에이전트는 작업 폴더 목록을 한 번 본 뒤
+# 자기 폴더에서 같은 이름의 파일을 읽기만 했다(출력을 다른 곳에 담는 > 가 있어 고친 것으로 셌다).
+seen_wt() { t_sh "$TP" "git worktree list" "$SCV_NOW" w1; t_res "$TP" "$R abc [main]
+$W def [side]" "$SCV_NOW" w1; }
+setup g1 nosnap; rm "$W/src/b.js"; begin; seen_wt; t_sh "$TP" "grep -n y src/b.js > /tmp/out.txt" "$SCV_NOW" g1
+eq "일이 시작되기 전에 지워진 다른 작업 폴더의 파일은 세지 않는다" "" "$(chk)"
+eq "되풀이해도 같다" "" "$(chk)"
+setup g2 nosnap; printf 'old\n' >> "$W/src/b.js"; begin; seen_wt; t_sh "$TP" "grep -n y src/b.js > /tmp/out.txt" "$SCV_NOW" g1
+eq "일이 시작되기 전에 고쳐진 다른 작업 폴더의 파일은 세지 않는다" "" "$(chk)"
+# 다른 세션이 같은 때 다른 작업 폴더에서 고친 것 — 이 에이전트는 다른 자리의 같은 이름 파일을 경로를 대고 읽었다
+setup g3; printf 'theirs\n' >> "$W/src/b.js"; seen_wt; t_sh "$TP" "cd $R && grep -n y src/b.js > /tmp/out.txt; cat $R/src/b.js > /tmp/out2.txt" "$SCV_NOW" g1
+eq "다른 자리의 같은 이름 파일을 읽은 것은 고친 것이 아니다" "" "$(chk)"
+setup g4; printf 'theirs\n' >> "$R/src/b.js"; t_sh "$TP" "cd $W && grep -n y src/b.js > /tmp/out.txt" "$SCV_NOW" g1
+eq "반대쪽(내 폴더의 파일이 바뀌고 다른 작업 폴더에서 읽음)도 같다" "" "$(chk)"
+# 진짜 빠짐은 그대로 잡는다
+setup g5; seen_wt; rm "$W/src/b.js"; t_sh "$TP" "rm $W/src/b.js" "$SCV_NOW" g1
+has "일이 시작된 뒤 다른 작업 폴더에서 지운 파일은 되돌린다" "빠짐: src/b.js" "$(chk)"
+setup g6; seen_wt; ( cd "$W" && rm -r src ); t_sh "$TP" "cd $W && rm -r src/a.js src/b.js" "$SCV_NOW" g1
+has "폴더째 지워도 되돌린다" "빠짐: src/a.js, src/b.js" "$(chk)"
+setup g7 nosnap; printf 'kept\n' > "$WORK/g7/old.js"; touch -t 202001010000 "$WORK/g7/old.js"; begin; mv "$WORK/g7/old.js" "$W/src/b.js"; t_sh "$TP" "mv $WORK/g7/old.js $W/src/b.js" "$SCV_NOW" g1
+has "고친 시각이 옛날인 파일을 옮겨 놓아도 되돌린다" "빠짐: src/b.js" "$(chk)"
+setup g8; printf 'both\n' >> "$R/src/b.js"; printf 'both\n' >> "$W/src/b.js"; t_sh "$TP" "cd $W && sed -i '' s/y/z/ src/b.js" "$SCV_NOW" g1
+has "내 폴더에서도 바뀐 이름을 다른 작업 폴더에서 고친 것은 되돌린다" "빠짐: src/b.js" "$(chk)"
+
+# ================= T27 · 읽기만 한 파일을 고친 것으로 세지 않는다(파일이 바뀐 때와 명령이 돈 때를 맞댄다) =================
+# 실제 경우(2026-12-23): 그림 여러 장을 읽어 다른 곳에 한 장으로 붙인 명령, 두 파일을 견줘 본 명령이 "고침"으로 세어졌다.
+# 파일의 시각은 고정한 값으로 적는다 — 실제 시간을 재지 않는다
+export SCV_NOW=1000
+stamp() { TZ=UTC0 touch -t "$(jq -nr --argjson t "$1" '$t | strftime("%Y%m%d%H%M.%S")')" "$2"; }
+run_at() { t_sh "$TP" "$1" "$2" "$4"; t_res "$TP" "" "$3" "$4"; }
+t_bg() { jq -cn --arg c "$2" --arg t "$(iso "$3")" --arg i "$4" '{type:"assistant",timestamp:$t,cwd:"",message:{content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c,run_in_background:true}}]}}' >> "$1"; }
+PASTE="python3 -c \"from PIL import Image; o.paste(Image.open('src/a.js')); o.save('/tmp/out.png')\""
+setup h1; printf 'theirs\n' >> "$R/src/a.js"; stamp 5000 "$R/src/a.js"; run_at "$PASTE" 2000 2002 h1
+eq "읽어서 다른 곳에 저장한 파일은 고친 것이 아니다" "" "$(chk)"
+has "그 파일은 주인 모름으로 장부에 남는다" "src/a.js" "$(grep '^orphan' "$R/scv/journal/.record-ledger")"
+export SCV_RECORD_BIG=1
+setup h1b; printf 'theirs\n' >> "$R/src/a.js"; stamp 5000 "$R/src/a.js"; run_at "$PASTE" 2000 2002 h1
+eq "기록 파일이 커도 같다" "" "$(chk)"
+setup h2b; printf 'mine\n' >> "$R/src/a.js"; stamp 2001 "$R/src/a.js"; run_at "sed -i s/x/y/ src/a.js" 2000 2002 h1
+has "기록 파일이 커도 고친 것은 되돌린다" "빠짐: src/a.js" "$(chk)"
+unset SCV_RECORD_BIG
+setup h2; printf 'mine\n' >> "$R/src/a.js"; stamp 2001 "$R/src/a.js"; run_at "sed -i s/x/y/ src/a.js" 2000 2002 h1
+has "명령이 도는 동안 바뀐 파일은 되돌린다" "빠짐: src/a.js" "$(chk)"
+setup h3; printf 'mine\n' > "$R/src/stormy.js"; stamp 2011 "$R/src/stormy.js"; run_at "cat src/stormy.js > /tmp/o" 2000 2001 h1; run_at "python3 -c \"for k in ['stormy']: open('src/'+k+'.js','w').write('z')\"" 2010 2012 h2
+has "끝 글자(.js) 없이 이름을 만들어 고친 것도 되돌린다" "빠짐: src/stormy.js" "$(chk)"
+setup h4; printf 'mine\n' >> "$R/src/a.js"; stamp 2011 "$R/src/a.js"; run_at "cat > /tmp/fix.py <<E ; open('src/a.js','w') ; E" 2000 2001 h1; run_at "python3 /tmp/fix.py" 2010 2012 h2
+has "앞 명령에서 만든 스크립트로 고친 것도 되돌린다" "빠짐: src/a.js" "$(chk)"
+setup h5; printf 'mine\n' >> "$R/src/a.js"; stamp 2400 "$R/src/a.js"; t_bg "$TP" "sleep 300; sed -i s/x/y/ src/a.js" 2000 h1; t_res "$TP" "running" 2000 h1
+has "뒤에서 도는 명령은 끝난 때를 모르므로 뒤에 바뀐 것도 되돌린다" "빠짐: src/a.js" "$(chk)"
+setup h6; printf 'mine\n' >> "$R/src/a.js"; stamp 2011 "$R/src/a.js"; run_at "sed -i s/x/y/ src/a.js" 2010 2012 h1; TP0="$TP"; TP="$TP2"; run_at "$PASTE" 2000 2002 h2; TP="$TP0"
+has "다른 에이전트가 읽었어도 고친 에이전트를 되돌린다" "빠짐: src/a.js" "$(chk)"
+eq "읽기만 한 에이전트는 되돌리지 않는다" "" "$(chk2)"
+setup h7; rm "$R/src/a.js"; run_at "$PASTE" 2000 2002 h1
+eq "지워진 파일도 읽기만 한 명령이면 고친 것이 아니다" "" "$(chk)"
+setup h8; rm "$R/src/a.js"; run_at "rm src/a.js" 2000 2002 h1
+has "지운 명령이면 되돌린다" "빠짐: src/a.js" "$(chk)"
+
+# ================= T28 · 기록에 적은 이름을 잘못 "남음"으로 세지 않는다 =================
+# 계획에 A1 의 기록 줄을 하나 붙인다(파일 이름들)
+note() {
+  local p="$R/scv/promote/p-real/PLAN.md" t; t="$(<"$p")"
+  { printf '%s\n' "${t%%## 변경 이력*}"; printf '## 변경 이력\n\n- **2026-12-22 진행** — 한 일\n  - 에이전트: A1\n  - 기록 시각: 9000\n  - 파일: %s\n' "$1"; printf '%s\n' "${t#*## 변경 이력}"; } > "$p"
+}
+setup i1; printf 'one\n' >> "$R/src/a.js"; own A1 src/a.js; note "src/a.js, hooks/other-repo.ts"
+o="$(chk)"; hasnt "이 저장소에 없는 이름(다른 저장소의 파일)은 남음이 아니다" "남음: " "$o"; has "이 저장소에 없는 이름 · 확인 단계로 간다" "확인: 맞음" "$o"
+setup i2; printf 'one\n' >> "$R/src/a.js"; own A1 src/a.js; mkdir -p "$WORK/i2/else/src"; t_edit "$TP" "$WORK/i2/else/src/b.js" 2000; note "src/a.js, src/b.js"
+o="$(chk)"; hasnt "다른 저장소에서 고친 같은 이름의 파일은 남음이 아니다" "남음: " "$o"; has "다른 저장소의 같은 이름 · 확인 단계로 간다" "확인: 맞음" "$o"
+setup i3; printf 'one\n' >> "$R/src/a.js"; own A1 src/a.js; note "src/a.js, src/b.js"
+has "이 저장소에 있고 안 바뀐 파일을 적으면 그대로 남음" "남음: src/b.js" "$(chk)"
+setup i4; printf 'n\n' > "$R/src/part-1.js"; printf 'n\n' > "$R/src/part-2.js"; own A1 src/part-1.js; own A1 src/part-2.js; note "src/part-*"
+has "별표로 적은 이름은 맞는 파일을 모두 적은 것이다" "확인: 맞음" "$(chk)"
+setup i5; printf 'n\n' > "$R/src/part-1.js"; printf 'n\n' > "$R/src/other.js"; own A1 src/part-1.js; own A1 src/other.js; note "src/part-*"
+o="$(chk)"; has "별표에 안 맞는 파일은 그대로 되돌린다" "빠짐: src/other.js" "$o"; hasnt "별표에 맞는 파일은 빠짐이 아니다" "src/part-1.js" "$o"
+setup i6 nosnap; printf 'out/\nscv/journal/\n' > "$R/.gitignore"; ci "$R"; begin; mkdir -p "$R/out"; printf 'v\n' > "$R/out/v.png"; printf 'one\n' >> "$R/src/a.js"; own A1 src/a.js; note "src/a.js, out/v.png"
+o="$(chk)"; hasnt "저장소가 안 보는 파일은 바뀌었는지 모르므로 남음이 아니다" "남음: " "$o"; has "저장소가 안 보는 파일 · 확인 단계로 간다" "확인: 맞음" "$o"
 
 echo "통과 $pass · 실패 $failc"
 [[ "$failc" -eq 0 ]]

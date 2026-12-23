@@ -157,3 +157,4 @@ core/tests/test-fan-out-work.sh	6
 core/tests/test-pr-precheck.sh	5
 core/tests/test-clipboard.sh	1
 core/tests/test-plan-settle.sh	2
+core/tests/test-dash-dropped.sh	7
