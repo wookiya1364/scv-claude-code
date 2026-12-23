@@ -29,13 +29,13 @@
     },
     {
       "name": "scv-dashboard",
-      "version": "0.41.0",
+      "version": "0.42.0",
       "description": "SCV dashboard pane: plan progress, stage flow, blocks, tests, live work and ETA — installed together with scv",
       "source": {
         "source": "git-subdir",
         "url": "wookiya1364/scv-mods",
         "path": "marketplace/mods/scv-dashboard",
-        "ref": "scv-dashboard--v0.41.0"
+        "ref": "scv-dashboard--v0.42.0"
       },
       "category": "productivity",
       "homepage": "https://github.com/wookiya1364/scv-mods"
