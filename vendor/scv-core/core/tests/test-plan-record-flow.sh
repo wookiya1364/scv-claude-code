@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-plan-record-flow.sh — 코드를 고친 에이전트의 끝 훅 대조 · 확인 에이전트의 판정 · 접수 줄 · 임시 계획 붙이기(scripts/record.sh).
-# 계획 20261222-wookiya1364-plan-code-match 의 T5 – T11. 임시 git 저장소와 가짜 장부로 돈다 — 앱 안의 실제 확인(T12)은 여기서 돌리지 않는다.
+# 계획 20261222-wookiya1364-plan-code-match 의 T5 – T11, 20261223-wookiya1364-end-check-in-time 의 T23 · T26. 임시 git 저장소와 가짜 장부로 돈다 — 앱 안의 실제 확인(T12)은 여기서 돌리지 않는다.
 set -uo pipefail
 CORE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REC="$CORE/scripts/record.sh"
@@ -17,6 +17,8 @@ T=$'\t'
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/scv-prf.XXXXXX")"; trap 'rm -rf "$WORK"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export SCV_TODAY=2026-12-22 CLAUDE_PLUGIN_ROOT="$CORE"
+# 끝 대조의 자체 제한은 그것을 보는 시험(SCV_RECORD_LIMIT=1)에서만 건다 — 바쁜 맥에서 다른 시험이 제한에 걸려 갈리지 않게
+export SCV_RECORD_LIMIT=120
 
 mkrepo() {  # 새 저장소 — 계획 하나(p-real), 에이전트 A1 이 띄워진 장부
   local d="$WORK/$1"; mkdir -p "$d/scv/promote/p-real" "$d/scv/journal" "$d/src"
@@ -578,6 +580,99 @@ plan p-three in_progress "셋" "본다" "$LONG  - 파일: core/check.sh\n"
 loose F4 "대조 되돌림 고치기"
 rec edit-first --session s1 --agent F4 core/check.sh
 eq "T22 뒤쪽까지 세어 셋 이상의 계획에 나오는 파일은 근거가 아니다" "20261222-auto-F4" "$(went F4)"
+
+# ================= T23 스스로 만든 계획이 있으면 기록이 그쪽으로 모인다 =================
+# 실제 경우(2026-12-23): 첫 수정에서 자동 계획이 생긴 뒤 에이전트가 자기 계획을 만들어 기록했는데, 끝 대조가 자동 계획으로 되돌려 기록이 갈라졌다
+R="$(mkrepo t23a)"
+AUTO=20261222-auto-G1
+loose G1 "느린 화면 측정하기"
+rec snap --session s1 --agent G1
+( cd "$R" && printf 'n\n' > src/n.js ); own G1 src/n.js
+rec edit-first --session s1 --agent G1 src/n.js
+eq "T23 첫 수정에서 자동 계획이 생긴다(장면 확인)" "$AUTO" "$(went G1)"
+( cd "$R" && SCV_JOURNAL_DIR=scv/journal PROMOTE_DIR=scv/promote bash "$LEAD" plan-made --session s1 --agent G1 scv/promote/p-own/PLAN.md >/dev/null 2>&1 )
+eq "T23 스스로 만든 계획이 장부에 적힌다(장면 확인)" "p-own" "$(went G1)"
+plan p-own in_progress "느린 화면" "측정한다"
+plink progress p-own --step 1 --note "측정함" >/dev/null
+o="$(rec stop-check --session s1 --agent G1)"
+eq "T23 끝 대조가 자동 계획으로 되돌리지 않는다" "p-own" "$(went G1)"
+has "T23 되돌리는 글의 기록 명령이 스스로 만든 계획을 가리킨다" "progress p-own " "$o"
+has "T23 접수 줄이 스스로 만든 계획에 있다" "에이전트: G1" "$(cat "$R/scv/promote/p-own/PLAN.md")"
+hasnt "T23 접수 줄이 자동 계획에 남지 않는다" "에이전트: G1" "$(cat "$R/scv/promote/$AUTO/PLAN.md")"
+has "T23 자동 계획은 옮긴 것으로 닫힌다" "status: superseded" "$(cat "$R/scv/promote/$AUTO/PLAN.md")"
+has "T23 어디로 갔는지 적힌다" "p-own" "$(cat "$R/scv/promote/$AUTO/PLAN.md")"
+rec stop-check --session s1 --agent G1 >/dev/null
+eq "T23 접수 줄은 한 번만 옮긴다" 1 "$(grep -c '접수\*\*' "$R/scv/promote/p-own/PLAN.md")"
+# 계획 글이 아직 없으면(적겠다고만 함) 자동 계획을 그대로 둔다
+R="$(mkrepo t23b)"; loose G1 "느린 화면 측정하기"; rec edit-first --session s1 --agent G1 src/n.js
+printf 'made\t200\ts1\tG1\tp-none\t-\t-\t-\t-\n' >> "$R/scv/journal/.lead-ledger"
+rec stop-check --session s1 --agent G1 >/dev/null
+has "T23 없는 계획으로는 옮기지 않는다" "에이전트: G1" "$(cat "$R/scv/promote/$AUTO/PLAN.md")"
+# 프로젝트 밖 임시 폴더의 글은 코드 수정이 아니다 — 자동 계획을 만들지 않는다
+R="$(mkrepo t23c)"; loose G2 "느린 화면 측정하기"
+rec edit-first --session s1 --agent G2 /tmp/scv-elsewhere/shim.ts
+eq "T23 임시 폴더의 파일로는 자동 계획이 생기지 않는다" "" "$(went G2)"
+rec edit-first --session s1 --agent G2 "$R/src/n.js"
+eq "T23 임시 자리에 있어도 프로젝트 안의 파일이면 생긴다" "20261222-auto-G2" "$(went G2)"
+
+# ================= T26 끝 대조가 시간 안에 못 끝나도 조용히 빠지지 않는다 =================
+# 시간은 재지 않는다 — 내용을 읽는 cksum 을, 손을 놓아 줄 때까지 멈춰 있는 것으로 바꿔 "못 끝난다"를 만든다
+R="$(mkrepo t26a)"; STUB="$WORK/stub"; mkdir -p "$STUB"; mkfifo "$WORK/hold"
+printf '#!/bin/sh\nread x < "%s"\n' "$WORK/hold" > "$STUB/cksum"; chmod +x "$STUB/cksum"
+rec snap --session s1 --agent A1
+( cd "$R" && printf 'new\n' > src/a.js ); own A1 src/a.js
+cp "$R/scv/journal/.record-snap/A1" "$WORK/base-before"
+endhook() { jq -cn '{session_id:"s1",agent_id:"A1",last_assistant_message:"다 했다"}' | ( cd "$R" && SCV_JOURNAL_DIR=scv/journal PROMOTE_DIR=scv/promote bash "$HOOK_END" 2>/dev/null ); }
+if command -v jq >/dev/null 2>&1; then
+  hout="$(PATH="$STUB:$PATH" SCV_RECORD_LIMIT=1 endhook)"
+  # 멈춰 있던 cksum 을 놓아 준다(읽는 쪽이 없으면 기다리지 않게 양쪽으로 연다)
+  exec 9<>"$WORK/hold"; printf '\n\n\n\n\n\n\n\n' >&9; exec 9>&-
+  eq "T26 넘으면 에이전트를 막지 않는다" "" "$hout"
+  L="$(cat "$R/scv/journal/.lead-ledger")"
+  has "T26 끝 줄이 남는다" "end${T}" "$L"
+  has "T26 확인 못 함이 함께 남는다" "${T}unknown${T}" "$(grep "^unmatched" "$R/scv/journal/.lead-ledger")"
+  has "T26 기록 장부에도 남는다" "unknown${T}" "$(cat "$R/scv/journal/.record-ledger")"
+  has "T26 지휘 세션이 다음 턴에 안다" "확인 못 함" "$(cat "$R/scv/journal/.record-notice")"
+  eq "T26 견줄 바탕은 그대로다" "$(cat "$WORK/base-before")" "$(cat "$R/scv/journal/.record-snap/A1")"
+  rec snap --session s1 --agent A1
+  has "T26 말을 보내 다시 끝나면 못 견준 수정까지 견준다" "빠짐: src/a.js" "$(rec stop-check --session s1 --agent A1)"
+fi
+
+# ---- 내용 합계는 저장해 두고, 바뀐 파일만 다시 읽는다
+R="$(mkrepo t26b)"; mkdir -p "$STUB/log"
+printf '#!/bin/sh\nfor f; do [ "$f" = -- ] || echo "$f" >> "%s/read"; done\nexec "%s" "$@"\n' "$STUB/log" "$(command -v cksum)" > "$STUB/log/cksum"; chmod +x "$STUB/log/cksum"
+reads() { : > "$STUB/log/read"; ( PATH="$STUB/log:$PATH"; rec "$@" ); grep '^src/' "$STUB/log/read" | LC_ALL=C sort -u | tr '\n' ' '; }
+( cd "$R" && printf 'one\n' > src/p1.png && printf 'two\n' > src/p2.png && touch -t 202001010000 src/p1.png src/p2.png )
+tags="$(cd "$R" && { stat -c '%.Z' src/p1.png 2>/dev/null || stat -f '%Fc' src/p1.png; })"
+# 방금 바뀐 파일은 저장하지 않으므로, 시계를 뒤로 돌린 date 로 부른다
+printf '#!/bin/sh\n[ "$1" = +%%s ] && { echo 4000000000; exit 0; }\nexec "%s" "$@"\n' "$(command -v date)" > "$STUB/log/date"; chmod +x "$STUB/log/date"
+eq "T26 처음에는 둘 다 읽는다" "src/p1.png src/p2.png " "$(reads snap --session s1 --agent A1)"
+if [[ "$tags" == *.* ]]; then
+  eq "T26 그대로인 파일은 다시 읽지 않는다" "" "$(reads snap --session s1 --agent A2)"
+  ( cd "$R" && printf 'TWO\n' > src/p2.png && touch -t 202001010000 src/p2.png )
+  eq "T26 크기와 고친 시각이 같아도 내용이 바뀐 파일은 다시 읽는다" "src/p2.png " "$(reads snap --session s1 --agent A3)"
+  hasnt "T26 저장한 합계로 만든 모습도 다르다" "$(grep p2.png "$R/scv/journal/.record-snap/A1")" "$(cat "$R/scv/journal/.record-snap/A3")"
+  # 어떤 Linux(Ubuntu 26.04)의 stat 은 1초 단위로 떨어지는 시각을 소수점 없이 적는다 — 그 모양을 내는 stat 으로 부른다
+  R="$(mkrepo t26d)"; ( cd "$R" && printf 'one\n' > src/p1.png && printf 'two\n' > src/p2.png && touch -t 202001010000 src/p1.png src/p2.png )
+  printf '#!/bin/sh\nout="$("%s" "$@")" || exit $?\nprintf "%%s\\n" "$out" | sed "s/\\.00*\\([:[:blank:]]\\)/\\1/g"\n' "$(command -v stat)" > "$STUB/log/stat"; chmod +x "$STUB/log/stat"
+  eq "T26 소수점 없는 시각: 처음에는 둘 다 읽는다" "src/p1.png src/p2.png " "$(reads snap --session s1 --agent A1)"
+  eq "T26 소수점 없는 시각: 그대로인 파일은 다시 읽지 않는다" "" "$(reads snap --session s1 --agent A2)"
+  ( cd "$R" && printf 'TWO\n' > src/p2.png && touch -t 202001010000 src/p2.png )
+  eq "T26 소수점 없는 시각: 내용이 바뀐 파일은 다시 읽는다" "src/p2.png " "$(reads snap --session s1 --agent A3)"
+fi
+
+# ---- 큰 기록 파일도 건너뛰지 않는다: 셸로 고친 파일의 주인을 안다
+R="$(mkrepo t26c)"; TP="$WORK/agent-A1.jsonl"
+rec snap --session s1 --agent A1; ( cd "$R" && printf 'big\n' > src/b.js )
+printf '%s\n' '{"type":"user","message":{"content":"그림 자리"}}' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"printf big > src/b.js"}}]}}' > "$TP"
+if command -v jq >/dev/null 2>&1; then
+  has "T26 큰 기록 파일에서도 셸로 고친 것을 되돌린다" "빠짐: src/b.js" "$(SCV_RECORD_BIG=10 rec stop-check --session s1 --agent A1 --transcript "$TP")"
+fi
+
+# ---- 접수 줄은 모습을 찍기 전에 적는다: 찍기가 끊겨도 맡긴 말이 남는다
+for h in launch message; do
+  eq "T26 on-agent-$h.sh 는 접수 줄을 먼저 적는다" receipt "$(grep -o '"\$_scv_rec" [a-z]*\|record.sh" [a-z]*' "$CORE/template/hooks/on-agent-$h.sh" | awk '{ print $NF }' | grep -m1 'snap\|receipt')"
+done
 
 echo "통과 $pass · 실패 $failc"
 [[ "$failc" -eq 0 ]]

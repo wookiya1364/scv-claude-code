@@ -208,16 +208,20 @@ scv_plan_append_gate() {
 # 예: $'## Suggested path\n\n1. a\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 1단계 시작: 다시' → $'1\t시작'
 # 예: "# a" → ""
 scv_plan_step_last() {
-  local text="${1:-}" steps row num mark st line out="" re
+  local text="${1:-}" steps row num mark st line out="" re said=""
   steps="$(scv_plan_steps "$text")"
   [[ -n "$steps" ]] || return 0
+  # 진행 줄만 먼저 골라 둔다 — 단계마다 글 전체를 다시 훑으면 이력이 긴 계획에서 초 단위로 느렸다
+  while IFS= read -r line; do
+    [[ "$line" == "- **"*" 진행** — "* ]] && said+="$line"$'\n'
+  done <<< "$text"
   while IFS= read -r row; do
     num="${row%%$'\t'*}"; mark="${row#*$'\t'}"; mark="${mark%%$'\t'*}"
     case "$mark" in done) st=끝 ;; doing) st=시작 ;; blocked) st=막힘 ;; *) st=없음 ;; esac
     re="^- \*\*[^ ]+ 진행\*\* — ${num}단계 (시작|끝|막힘|확인 기다림):"
     while IFS= read -r line; do
       [[ "$line" =~ $re ]] && st="${BASH_REMATCH[1]}"
-    done <<< "$text"
+    done <<< "$said"
     [[ -n "$out" ]] && out+=$'\n'
     out+="$num"$'\t'"$st"
   done <<< "$steps"

@@ -177,6 +177,22 @@ reset; start; ed; H "bash $PL progress p1 --step 1 --note '결제 버튼'"; vD="
 # T17b — 0.103.0: 기록이 진행 중 계획에 남지 않은 턴(릴리스 · 동기화 예외만 남긴 턴)은 대시보드가 켜져 있어도 단계 보고를 요구하지 않는다
 printf '{"enabledPlugins": {"dash@m": true}}' > "$ON"
 reset; start "릴리스 해"; ed; H "bash $PL exempt --kind release --why '릴리스 절차'"; vE="$(verdict)"
+# T17c — 0.135.0: 대시보드의 배포처 이름이 바뀌어도(이름@새 배포처) 검사가 켜져 있다. 이름이 다르거나, 이 프로젝트에서 껐거나, 이 세션에
+# 그 도구가 없거나(.dash-gone), 본 세션이 파일을 쓰지 않은 턴(.lead-marks 에 wrote 없음 — 뒤의 에이전트가 고침)이면 요구하지 않는다
+one() { start; ed; H "bash $PL progress p1 --step 1 --note '결제 버튼'"; }
+printf '{"enabledPlugins": {"dash@new-place": true}}' > "$ON"; reset; one; cA="$(verdict)"
+printf '{"enabledPlugins": {"my-dash@m": true}}' > "$ON"; reset; one; cA="$cA $(verdict)"
+printf '{"enabledPlugins": {}}' > "$ON"; reset; one; cA="$cA $(verdict)"
+mkdir -p "$WORK/hm/.host"; HOME0="$HOME"; HOME="$WORK/hm"; printf '{"enabledPlugins": {"dash@new-place": true}}' > "$HOME/.host/settings.json"
+SCV_STEP_TOOL_ON_FILE='~/.host/settings.json'; reset; mkdir -p .host; printf '{"enabledPlugins": {"dash@new-place": false}}' > .host/settings.local.json; one; cA="$cA $(verdict)"
+reset; one; cA="$cA $(verdict)"; HOME="$HOME0"; SCV_STEP_TOOL_ON_FILE="$ON"
+[[ "$cA" == "block pass pass pass block" ]] && ok "T17c 새 배포처 이름 block · 다른 이름 pass · 안 켬 pass · 이 프로젝트에서 끔 pass · 켬 block" || bad "T17c $cA"
+printf '{"enabledPlugins": {"dash@m": true}}' > "$ON"; cB=""
+for k in gone missing here unsure; do reset; one; printf '10\t%s\tnone\n' "$k" > scv/journal/.dash-gone; cB="$cB $(verdict)"; done
+[[ "$cB" == " pass pass block block" ]] && ok "T17d 이 세션에 도구가 없으면(빠짐 · 처음부터 없음) pass, 있거나 모르면 block" || bad "T17d$cB"
+reset; one; printf 'shell\n' > scv/journal/.lead-marks; cC="$(verdict)"
+reset; one; printf 'shell\nwrote\n' > scv/journal/.lead-marks; cC="$cC $(verdict)"
+[[ "$cC" == "pass block" ]] && ok "T17e 본 세션이 쓰지 않은 턴(에이전트가 고침)은 pass, 스스로 썼으면 block" || bad "T17e $cC"
 unset SCV_STEP_TOOL SCV_STEP_TOOL_ON_FILE SCV_STEP_TOOL_ON_MARK
 [[ "$vA $vB $vC $vD" == "block block pass pass" ]] && ok "T17 켜짐: 보고 없음 block · 다른 도구 block · 보고 pass, 꺼짐: 진행 줄만 pass" || bad "T17 $vA $vB $vC $vD"
 [[ "$vE" == pass ]] && ok "T17b 예외만 남긴 턴은 단계 보고 없이 pass" || bad "T17b $vE"

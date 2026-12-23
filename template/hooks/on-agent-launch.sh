@@ -42,7 +42,8 @@ printf '%s' "$INPUT" | jq -r 'try (.tool_input.prompt // "") catch ""' 2>/dev/nu
 # Plan-record start (plan 20261222-wookiya1364-plan-code-match): the file picture the agent's end is compared with.
 _scv_rec="$(dirname "$_scv_lead")/record.sh"
 if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_rec" ]]; then
-  bash "$_scv_rec" snap --session "$_scv_sid" --agent "$_scv_aid" >/dev/null 2>&1 || true
+  # the receipt first: it is quick, and the picture of a project with gigabytes of uncommitted files is not
   bash "$_scv_rec" receipt --session "$_scv_sid" --agent "$_scv_aid" --note "$_scv_desc" >/dev/null 2>&1 || true
+  bash "$_scv_rec" snap --session "$_scv_sid" --agent "$_scv_aid" >/dev/null 2>&1 || true
 fi
 exit 0

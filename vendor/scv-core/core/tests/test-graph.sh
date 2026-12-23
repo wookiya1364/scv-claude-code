@@ -80,6 +80,10 @@ jq -e '(.nodes[]|select(.id=="core/gone.sh")|.missing==true) and ((.nodes[]|sele
 jq -e '.communities["core"]|index("core/x.sh")' "$J" >/dev/null && jq -e '.communities["20260901-ep"]|index("20260901-u-alpha")' "$J" >/dev/null && ok "군집: 폴더·epic" || fail "communities: $(jq -c '.communities|keys' "$J")"
 for s in '## Communities' '## God Nodes' '## Co-change pairs' '## Sources'; do grep -q "^$s" "$P/scv/.graph/GRAPH_REPORT.md" && ok "보고 절 $s" || fail "보고 절 없음: $s"; done
 cp "$J" "$WORK/g1.json"; sleep 1; gs build >/dev/null; [[ "$(jq -S 'del(.built_at)' "$WORK/g1.json")" == "$(jq -S 'del(.built_at)' "$J")" ]] && ok "두 번 빌드 → built_at 제외 동일" || fail "비결정적"
+# 계획 기록이 길어져도 만든다 — 명령에 넘기는 글 하나는 Linux 128KB, 맥은 모두 합쳐 1MB 가 한도다
+BIG="$(printf '%1200000s' '' | tr ' ' x)"
+v="$(scv_graph_build "" "20260901-u-big$US$US$BIG${US}0${US}core/x.sh core/y.sh" "" "" "" g t 2>&1 | jq -r '[(.nodes|length), (.nodes[]|select(.kind=="plan")|.label|length), (.links|length)]|join(" ")' 2>/dev/null)"
+[[ "$v" == "3 1200000 3" ]] && ok "계획 기록이 1.2MB 여도 만든다" || fail "긴 계획 기록: [$v]"
 
 echo "── [T6] 이 저장소 빌드 ──"
 if (( IS_CORE_REPO )); then

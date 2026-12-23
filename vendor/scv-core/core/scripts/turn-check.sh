@@ -37,6 +37,8 @@ source "$SCRIPT_DIR/lib/turn-check.sh"
 source "$SCRIPT_DIR/lib/plan-link.sh"
 # shellcheck source=lib/settings.sh
 source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
+# shellcheck source=lib/dash-dropped.sh
+source "$SCRIPT_DIR/lib/dash-dropped.sh" 2>/dev/null || true
 # 호스트 프로필(래퍼 파일)을 읽되, 환경에 직접 준 값이 있으면 그것을 쓴다(시험 · 다른 호스트).
 _tc_e1="${SCV_STEP_TOOL:-}"; _tc_e2="${SCV_STEP_TOOL_ON_FILE:-}"; _tc_e3="${SCV_STEP_TOOL_ON_MARK:-}"; _tc_e4="${SCV_CHOICE_TOOL:-}"
 # shellcheck source=lib/host-profile.sh
@@ -244,13 +246,27 @@ turn_started_at() {
 }
 
 # @effect step_needed
-# 이유: 호스트 설정 파일을 읽어 대시보드(단계 보고 도구)가 켜졌는지 본다 — 래퍼가 준 파일 · 표시가 없으면 "no"
+# 이유: 호스트 설정 파일과 이 프로젝트의 같은 이름 설정을 읽어 대시보드(단계 보고 도구)가 켜졌는지 본다 — 래퍼가 준 파일 · 표시가 없으면 "no". 표시가 "이름@배포처": true 꼴이면 이름만 견준다(배포처는 옮겨진다). 켜 두었어도 이 세션에 그 도구가 없다고 매 턴 훅이 적어 두었으면(.dash-gone 의 gone · missing) "no" — 부를 수 없는 도구를 요구하지 않는다
 step_needed() {
-  local f="${SCV_STEP_TOOL_ON_FILE:-}"
-  [[ -n "${SCV_STEP_TOOL:-}" && -n "$f" ]] || { printf 'no'; return 0; }
-  f="${f/#\~/$HOME}"
-  [[ -f "$f" ]] || { printf 'no'; return 0; }
-  scv_tc_step_on "$(head -c 262144 "$f" 2>/dev/null)" "${SCV_STEP_TOOL_ON_MARK:-}"
+  local f="${SCV_STEP_TOOL_ON_FILE:-}" mark="${SCV_STEP_TOOL_ON_MARK:-}" text shared="" own="" at state=""
+  [[ -n "${SCV_STEP_TOOL:-}" && -n "$f" && -n "$mark" ]] || { printf 'no'; return 0; }
+  at="${f/#\~/$HOME}"
+  [[ -f "$at" ]] || { printf 'no'; return 0; }
+  text="$(head -c 262144 "$at" 2>/dev/null)"
+  if [[ "$mark" != *@* ]] || ! declare -F scv_dash_on >/dev/null; then scv_tc_step_on "$text" "$mark"; return 0; fi
+  { IFS= read -r shared; IFS= read -r own; } <<< "$(scv_dash_project_files "$f")"
+  if [[ -n "$shared" && -f "$PROJECT/$shared" ]]; then shared="$(head -c 262144 "$PROJECT/$shared" 2>/dev/null)"; else shared=""; fi
+  if [[ -n "$own" && -f "$PROJECT/$own" ]]; then own="$(head -c 262144 "$PROJECT/$own" 2>/dev/null)"; else own=""; fi
+  [[ "$(scv_dash_on "$mark" "$text" "$shared" "$own")" == on ]] || { printf 'no'; return 0; }
+  if [[ -f "$DIR/.dash-gone" && ! -L "$DIR/.dash-gone" ]]; then IFS=$'\t' read -r _ state _ < "$DIR/.dash-gone" || true; fi
+  case "$state" in gone|missing) printf 'no' ;; *) printf 'yes' ;; esac
+}
+
+# @effect wrote_here
+# 이유: 도구 앞 훅이 남긴 이 턴의 표시(.lead-marks)를 읽어, 본 세션이 스스로 파일을 썼는지 답한다 — 표시 파일이 없으면(지휘 방식을 안 씀) 썼다고 본다
+wrote_here() {
+  [[ -s "$DIR/.lead-marks" && ! -L "$DIR/.lead-marks" ]] || return 0
+  grep -qx wrote "$DIR/.lead-marks" 2>/dev/null
 }
 
 # @effect detour_missing
@@ -830,6 +846,7 @@ case "$CMD" in
     # 0.103.0+ — 이 턴의 기록이 진행 중 계획에 남지 않았으면 단계 보고를 요구하지 않는다: 릴리스 · 동기화 예외만 남긴 턴, 이 턴에 보관한
     # 계획에만 적은 턴. 단계 도구는 진행 중 계획만 받는다 — 보관한 계획의 단계를 알리라고 막으면 풀 길이 없었다(계획 gear-direct-light-turn).
     [[ "$EX" == yes ]] && NEED=no   # 릴리스 · 동기화 예외를 남긴 턴은 계획의 단계를 다룬 턴이 아니다
+    [[ "$NEED" != yes ]] || wrote_here || NEED=no   # 0.135.0+ 뒤에서 도는 에이전트가 고친 것이다 — 단계는 그 에이전트가 알린다
     if [[ "$NEED" == yes ]]; then
       NSTA="$(scv_tc_struct_count "$(scv_tc_new_lines "$(cat "$S/plans" 2>/dev/null)" "$(for f in "$PROMOTE"/*/PLAN.md; do [[ -f "$f" ]] && cat "$f" && printf '\n'; done | { t="$(cat)"; scv_tc_plan_lines "$t"; })")")"
       (( ${NSTA:-0} > 0 )) || NEED=no

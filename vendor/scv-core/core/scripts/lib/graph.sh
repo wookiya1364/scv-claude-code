@@ -257,6 +257,9 @@ scv_graph_god_nodes() {
   printf '%s' "$json" | jq -r --argjson n "$n" "$_SCV_GRAPH_JQ_GOD"
 }
 
+# 표준 입력 하나로 받은 다섯 글(\x1e 로 나뉨)을 이름에 담는다 — 뒤에 _SCV_GRAPH_JQ_BUILD 가 이어진다
+_SCV_GRAPH_JQ_INPUT='
+    split("\u001e") as [$links, $touches, $refs, $exists, $docs] | '
 _SCV_GRAPH_JQ_BUILD='
     def lines($s): [ $s | split("\n")[] | select(length>0) ];
     def comm(kind; id; epic):
@@ -301,8 +304,9 @@ _SCV_GRAPH_JQ_BUILD='
 # <links> <touches> <refs> <exists 줄들> <docs 줄들> <docs globs> <built_at> → graph.json 텍스트.
 scv_graph_build() {
   local links="${1:-}" touches="${2:-}" refs="${3:-}" exists="${4:-}" docs="${5:-}" globs="${6:-}" built_at="${7:-}"
-  jq -cn --arg us $'\x1f' --arg links "$links" --arg touches "$touches" --arg refs "$refs" \
-        --arg exists "$exists" --arg docs "$docs" --arg globs "$globs" --arg built_at "$built_at" "$_SCV_GRAPH_JQ_COCHANGE""$_SCV_GRAPH_JQ_BUILD"
+  # 긴 글 다섯은 표준 입력으로 넘긴다 — 명령에 넘기는 글 하나가 Linux 의 한도(128KB)를 넘으면 jq 가 아예 뜨지 않는다
+  printf '%s\x1e%s\x1e%s\x1e%s\x1e%s' "$links" "$touches" "$refs" "$exists" "$docs" \
+    | jq -cRs --arg us $'\x1f' --arg globs "$globs" --arg built_at "$built_at" "$_SCV_GRAPH_JQ_COCHANGE""$_SCV_GRAPH_JQ_INPUT""$_SCV_GRAPH_JQ_BUILD"
 }
 
 _SCV_GRAPH_JQ_REPORT='
