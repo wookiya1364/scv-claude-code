@@ -11,7 +11,7 @@
 #       made(에이전트가 일하다 새 계획을 만듦 — 계획 칸에 그 계획 폴더 이름. 에이전트 하나 · 계획 하나에 한 줄. 상태는 바꾸지 않는다) ·
 #       resume(다시 맡김 — 본 세션이 이미 띄운 에이전트에게 말을 보냄. 끝난 에이전트도 다시 도는 에이전트가 된다. 메모 칸에 말의 제목)
 # resume 줄의 일 칸: resumed(끝난 에이전트를 깨움) · queued(도는 에이전트에게 감) · routed(넘기는 명령 · 허가의 글 — 이미 적힌 말이라 세지 않는다).
-# end 줄의 일 칸: auto(끝 훅이 적음 — 한 에이전트가 다시 돌면 끝날 때마다 한 줄).
+# end 줄의 일 칸: auto(끝 훅이 적음 — 한 에이전트가 다시 돌면 끝날 때마다 한 줄. 훅이 끊겨 빠진 줄은 fill-ends 가 뒤에 적는다 — 시각은 실제로 끝난 때다).
 # forward 줄의 일 칸: add(추가) · change(변경) · delete(삭제) — 일하는 중에 온 말의 갈래. 메모 칸에 받은 말.
 # 지울 허가를 쓴 줄: use, 일 칸에 "grant", 메모 칸에 그 파일(다른 허가의 일 이름과 섞이지 않는다).
 #
@@ -325,6 +325,133 @@ scv_lead_end_fact() {
   why="$(scv_lead_end_note "${3:-}")"
   [[ "$last" != "close" && ! ( "$last" == "end" && "$said" == "$why" ) ]] || return 0
   printf '%s\t%s' "$given" "$why"
+}
+
+# @pure
+# 역할: 장부의 줄들에서 한 에이전트가 마지막으로 일을 받은 시각(띄움 · 다시 맡김 · 전달 줄 가운데 가장 늦은 것)을 꺼낸다. 없으면 빈 글
+# 종류: 꺼내기/lead
+# 예: $'launch\t10\ts1\tA\tP\t4\t일\t-\tauto\nresume\t30\ts1\tA\tP\t4\tresumed\t-\t말\nend\t40\ts1\tA\tP\t4\tauto\t-\t끝' A → "30"
+# 예: $'launch\t10\ts1\tA\tP\t4\t일\t-\tauto' B → ""
+# 예: "" A → ""
+scv_lead_given_at() {
+  local rows="${1:-}" agent="${2:-}" T=$'\t' top="" kind time session who rest
+  [[ -n "$agent" ]] || return 0
+  while IFS="$T" read -r kind time session who rest; do
+    [[ "$who" == "$agent" && "$time" =~ ^[0-9]{1,12}$ ]] || continue
+    case "$kind" in launch|resume|forward) [[ -n "$top" && "$time" -le "$top" ]] || top="$time" ;; esac
+  done <<< "$rows"
+  printf '%s' "$top"
+}
+
+# @deterministic
+# 역할: 에이전트 기록 파일의 끝부분(JSON 줄들)을 보고, 그 에이전트가 정말 끝나 있으면 "끝난 시각(초)"과 다음 줄부터 마지막 말을 낸다. 끝났다고 보는 때: 마지막 말이 스스로 마친 글(end_turn)이고, 그 뒤에 새 말 · 되돌림 · 새 부름이 없고, 마지막으로 일을 받은 시각보다 뒤이고, 끝난 지 60초가 넘었다(끝 훅이 아직 대조하는 중일 수 있다). 하나라도 아니거나 모르면 아무것도 내지 않는다. 받는 값은 끝부분 · 지금 시각 · 마지막으로 일을 받은 시각
+# 종류: 판정/lead
+# 예: '{"type":"assistant","timestamp":"1970-01-01T00:00:20.5Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"끝냄"}]}}' 100 10 → $'20\n끝냄'
+# 예: '{"type":"assistant","timestamp":"1970-01-01T00:00:20.5Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"끝냄"}]}}' 70 10 → ""
+# 예: '{"type":"assistant","timestamp":"1970-01-01T00:00:20.5Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"끝냄"}]}}' 100 30 → ""
+# 예: '{"type":"assistant","timestamp":"1970-01-01T00:00:20Z","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"고친다"}]}}' 100 10 → ""
+# 예: "" 100 10 → ""
+scv_lead_left_end() {
+  local tail="${1:-}" now="${2:-}" given="${3:-}"
+  [[ "$tail" == *'"end_turn"'* && "$now" =~ ^[0-9]{1,12}$ && "$given" =~ ^[0-9]{1,12}$ ]] || return 0
+  # 마지막 말 뒤에 붙어도 되는 것은 훅의 결과(막은 것은 빼고)와 앱의 갈무리뿐이다 — 모르는 것이 있으면 끝났다고 하지 않는다
+  printf '%s\n' "$tail" | jq -Rrs --arg now "$now" --arg given "$given" '
+    [split("\n")[] | fromjson? | objects] as $all
+    | ([range(0; $all | length) | select($all[.].type == "assistant" or $all[.].type == "user")] | last) as $i
+    | select($i != null) | $all[$i] as $word
+    | select(all($all[$i + 1:][]; .type == "attachment" and ((.attachment.type? // "") | tostring
+        | . == "prompt_snapshot" or . == "deferred_tools_record" or (startswith("hook_") and (contains("block") | not)))))
+    | select($word.type == "assistant" and $word.message.stop_reason? == "end_turn")
+    | ([$word.message.content[]? | objects | select(.type == "text") | .text | strings] | last // "") as $said
+    | select($said != "")
+    | ($word.timestamp | strings | sub("\\.[0-9]+"; "") | fromdateiso8601) as $at
+    | select(([$at, ($given | tonumber) + 1] | max) == $at and ([($now | tonumber), $at + 61] | max) == ($now | tonumber))
+    | "\($at)\n\(if $said[2000:] != "" then $said[0:1000] + "\n" + $said[-1000:] else $said end)"' 2>/dev/null || true
+}
+
+# @deterministic
+# 역할: 지휘 장부의 줄들에서 아직 닫히지 않은 채 끝난 에이전트(단계를 맡고, 마지막 줄이 끝남인 것)를 "left<탭>에이전트<탭>계획<탭>단계<탭>마지막으로 일을 받은 시각<탭>끝난 시각<탭>끝 글"로, 그 끝 뒤에 같은 계획에 새로 띄워져 이미 끝난 에이전트를 "next<탭>앞 에이전트<탭>에이전트<탭>끝난 시각<탭>끝 글"로 바로 밑에 낸다. 임시 계획과, 마지막 말이 다 마친 말이 아닌 끝(증거 칸이 said:…)은 내지 않는다
+# 종류: 꺼내기/lead
+# 예: $'launch\t1\ts1\tA\tP\t4\t일\t-\tauto\nend\t2\ts1\tA\tP\t4\tauto\tsaid:ask\t안을 그림' → ""
+# 예: $'launch\t1\ts1\tA\tP\t4\t일\t-\tauto\nend\t2\ts1\tA\tP\t4\tauto\t-\t다 함\nlaunch\t3\ts1\tB\tP\t-\t일\t-\tauto\nend\t5\ts1\tB\tP\t-\tauto\t-\t이어서 함' → $'left\tA\tP\t4\t1\t2\t다 함\nnext\tA\tB\t5\t이어서 함'
+# 예: $'launch\t1\ts1\tA\tP\t4\t일\t-\tauto\nend\t2\ts1\tA\tP\t4\tauto\t-\t다 함\nresume\t3\ts1\tA\tP\t4\tresumed\t-\t더' → ""
+# 예: $'launch\t1\ts1\tA\tP\t4\t일\t-\tauto\nend\t2\ts1\tA\tP\t4\tauto\t-\t다 함\nclose\t3\ts1\tA\tP\t4\t-\t-\t-' → ""
+# 예: $'launch\t1\ts1\tA\tP\t-\t일\t-\tauto\nend\t2\ts1\tA\tP\t-\tauto\t-\t다 함' → ""
+# 예: "" → ""
+scv_lead_left_scopes() {
+  [[ "${1:-}" == *$'end\t'* ]] || return 0
+  printf '%s\n' "$1" | LC_ALL=C awk -F'\t' '
+    $4 == "" || $4 == "-" { next }
+    $1 == "launch" { if (!($4 in plan)) order[++n] = $4; plan[$4] = $5; steps[$4] = $6; from[$4] = $2 }
+    $1 == "launch" || $1 == "resume" || $1 == "forward" { given[$4] = $2 }
+    $1 ~ /^(launch|resume|forward|report|stop|block|end|close)$/ { last[$4] = $1 }
+    $1 == "end" || $1 == "close" { at[$4] = $2 }
+    $1 == "end" { note[$4] = $9; said[$4] = $8 }
+    END {
+      for (i = 1; i in order; i++) {
+        a = order[i]
+        if (last[a] != "end" || said[a] ~ /^said:/ || steps[a] !~ /[0-9]/ || plan[a] == "" || plan[a] == "-" || plan[a] ~ /^temp-/) continue
+        print "left\t" a "\t" plan[a] "\t" steps[a] "\t" given[a] "\t" at[a] "\t" note[a]
+        for (j = 1; j in order; j++) {
+          b = order[j]
+          if (b == a || plan[b] != plan[a] || (from[b] - at[a]) ~ /^-/ || (last[b] != "end" && last[b] != "close")) continue
+          print "next\t" a "\t" b "\t" at[b] "\t" note[b]
+        }
+      }
+    }'
+}
+
+# @deterministic
+# 역할: 에이전트 기록 파일의 줄들(JSON)에서 그 계획의 단계 기록이 정말 적힌 것(기록 명령이 낸 PROGRESS 줄)을 "시각(초)<탭>단계<탭>상태" 줄로 낸다 — 상태는 doing · done · review · blocked. 명령만 부르고 적히지 않은 것과 다른 계획의 기록은 세지 않는다
+# 종류: 꺼내기/lead
+# 예: '{"type":"user","timestamp":"1970-01-01T00:00:20.5Z","message":{"content":[{"type":"tool_result","content":"PROGRESS: P (4단계 review: 다 함)"}]}}' P → $'20\t4\treview'
+# 예: '{"type":"user","timestamp":"1970-01-01T00:00:20.5Z","message":{"content":[{"type":"tool_result","content":"PROGRESS: Q (4단계 review: 다 함)"}]}}' P → ""
+# 예: "" P → ""
+scv_lead_step_records() {
+  [[ "${1:-}" == *"PROGRESS: "* && -n "${2:-}" ]] || return 0
+  printf '%s\n' "$1" | jq -Rr --arg plan "$2" '
+    fromjson? | objects | select(.type == "user")
+    | (.timestamp | strings | sub("\\.[0-9]+"; "") | fromdateiso8601) as $at
+    | .message.content[]? | objects | select(.type == "tool_result") | .content
+    | if type == "string" then . else ([.[]? | objects | .text // empty | strings] | join("\n")) end
+    | split("\n")[] | select(startswith("PROGRESS: "))
+    | capture("^PROGRESS: (?\u003cname\u003e[^ ]+) \\((?\u003cstep\u003e[0-9]+)[a-z]?단계 (?\u003cstate\u003edoing|done|review|blocked):")
+    | select((.name | sub("/PLAN\\.md$"; "") | sub("/$"; "") | split("/") | last) == $plan)
+    | "\($at)\t\(.step)\t\(.state)"' 2>/dev/null || true
+}
+
+# @pure
+# 역할: 끝난 에이전트의 맡은 단계가 계획에는 "시작"이나 없음으로 남아 있을 때, 그 일에 "끝" 기록이 있었는지 본다(그 뒤에 남이 다시 연 단계다) — 단계마다 계획에서 끝이거나, 그 에이전트가 마지막에 스스로 끝으로 적었거나, 그 에이전트가 끝난 뒤 다른 에이전트가 마지막에 끝으로 적었어야 한다. 시작 · 확인 기다림 기록은 끝이 아니다. 모두 그러면 까닭 한 줄, 하나라도 아니면 아무것도 내지 않는다. 계획이 이미 다 끝이어도 내지 않는다(닫을 것이 없다). 받는 값은 맡은 단계 번호들(빈칸으로 이음) · 계획의 단계 상태 줄 · 그 에이전트의 기록 줄 · 뒤에 온 에이전트들의 기록 줄("에이전트<탭>시각<탭>단계<탭>상태")
+# 종류: 판정/lead
+# 예: "4" $'4\t시작' $'20\t4\tdoing' $'B\t30\t4\tdone' → "4단계의 끝은 B 가 적음"
+# 예: "4" $'4\t시작' $'20\t4\tdone' "" → "4단계의 끝을 스스로 적음"
+# 예: "4" $'4\t시작' $'20\t4\tdoing' $'B\t30\t4\tdoing' → ""
+# 예: "4" $'4\t시작' $'20\t4\treview' "" → ""
+# 예: "4" $'4\t확인 기다림' $'20\t4\tdone' "" → ""
+# 예: "4" $'4\t시작' "" $'B\t30\t4\tdone\nB\t40\t4\tdoing' → ""
+# 예: "4 5" $'4\t시작\n5\t없음' $'20\t4\tdone' "" → ""
+# 예: "4" $'4\t막힘' $'20\t4\tdone' $'B\t30\t4\tdone' → ""
+# 예: "4" $'4\t시작' "" $'B\t30\t4\tdone\nC\t40\t4\tblocked' → ""
+# 예: "4" $'4\t끝' "" "" → ""
+scv_lead_scope_over() {
+  local steps="${1:-}" states="${2:-}" own="${3:-}" next="${4:-}" T=$'\t' n row state mine who a b c d out=""
+  for n in $steps; do
+    state=""; mine=""; who=""
+    while IFS="$T" read -r a b; do [[ "$a" != "$n" ]] || state="$b"; done <<< "$states"
+    case "$state" in 끝) continue ;; 시작|없음) ;; *) return 0 ;; esac
+    while IFS="$T" read -r a b c; do [[ "$b" != "$n" ]] || mine="$c"; done <<< "$own"
+    # 에이전트마다 그 단계의 마지막 기록만 본다: 끝으로 적으면 그 이름을 두고, 같은 이가 다시 열면 지운다
+    while IFS="$T" read -r a b c d; do
+      [[ "$c" == "$n" ]] || continue
+      [[ "$d" != "blocked" ]] || return 0
+      if [[ "$d" == "done" ]]; then who="$a"; elif [[ "$who" == "$a" ]]; then who=""; fi
+    done <<< "$next"
+    if [[ "$mine" == "done" ]]; then row="${n}단계의 끝을 스스로 적음"
+    elif [[ -n "$who" ]]; then row="${n}단계의 끝은 $who 가 적음"
+    else return 0; fi
+    out="$out${out:+ · }$row"
+  done
+  printf '%s' "$out"
 }
 
 # @deterministic
@@ -1785,6 +1912,46 @@ scv_lead_end_note() {
     return 0
   done <<< "$text"
   printf 'auto'
+}
+
+# @deterministic
+# 역할: 에이전트의 마지막 말이 다 마친 말이 아니면 어떤 말인지 낸다 — 아직 도는 것이나 때를 기다리면 "said:wait", 사람의 답 · 고름 · 허락을 기다리면 "said:ask", 남았거나 못 했거나 멈췄으면 "said:left". 마친 말이거나 글이 없으면 아무것도 내지 않는다. 보는 곳은 첫 줄의 앞 세 문장, "다음" · "정해야 할 것" 줄, 마지막 줄뿐이다(그 사이의 덧붙임은 끝남을 막지 않는다). 확인 · 시험 · 배포 · 커밋을 하지 않았다는 말은 남은 일로 세지 않는다. 창의 leadSaid 와 같은 낱말을 쓴다
+# 종류: 판정/lead
+# 예: "그림 셋을 넣고 화면으로 확인했습니다. 배포는 아직 하지 않았습니다." → ""
+# 예: "앞의 둘을 넣었습니다. 나머지는 아직입니다." → "said:left"
+# 예: "절반만 했습니다." → "said:left"
+# 예: "녹화가 뒤에서 돌고 있습니다." → "said:wait"
+# 예: $'안 셋을 그렸습니다.\n다음 행동: 어느 안으로 할지 정해 주세요.' → "said:ask"
+# 예: "" → ""
+scv_lead_said_kind() {
+  [[ -n "${1//[[:space:]]/}" ]] || return 0
+  printf '%s' "$1" | jq -Rrs '
+    # "남은 일은 없습니다"는 남았다는 말이 아니다 — 그런 말은 빼고 본다. 조건이 붙은 말("끝날 때까지 할 일은 없습니다")은 빼지 않는다
+    def denied: if test("때까지|동안|말고|빼고|외에|밖에|제외|(^|[^화장측전정표도단])면[ ,]|(뒤|후)(에|에는)?,? (더 |이제 )?(남은|할)") then .
+      else gsub("((아직|더|더는|이제|따로|현재) )*((남은|남아 있는|남겨 둔|더 할|안 끝난|끝나지 않은|못 ?끝낸|못 ?받은|못 ?한|막힌|멈춘|미룬|기다리는( 중인)?|기다릴|(뒤에서 )?(도는|돌고 있는)|(답|허락|허가|결정|선택)(이|을|를)? ?(필요한|기다리는|받아야 할|받을)|(정|결정|선택)(할|해야 할)|고를|골라야 할|물을) (것|거|건|게|일|곳|문제|작업|단계|부분|시험|명령|에이전트)|막힘|멈춤|기다림)(은|는|이|가|도)?( (하나도|더는?|이제|따로|전혀))* 없(습니다|었습니다|었음|음|다(?!고|면|는)|고|으며|네요|어요|이)|(nothing|no (work|tasks?|steps?|items?|parts?))( else)?( is| are)?( left)? ?(remains?|remaining|left|blocked|unfinished)|no remaining [a-z]+"; ""; "i") end;
+    def has($w): denied | test($w; "i");
+    def waits: has("기다리(는 중|고 있|겠|며)|기다립니다|기다린 (뒤|후)|[^인] 기다림|(^|[^가-힣])[가-힣]{1,6}는 중(입니다|이고|이라|이며|임|\\W*$)|(돌|돌리|받|만들|찍|뽑|굽|올리|확인하)고 있(습니다|고|음|어)|뒤에서 (시작|돌|도는)|(끝나면|오면|되면|뜨면|풀리면|알리면) .*(겠습니다|겠음)\\W*$|(끝나면|오면) .*(알림|알려|알립|마무리|보고|이어|넘어|시작|검토|만듭|넣습)|\\d+시( ?\\d+분)?(부터|쯤|에) .*(받습니다|시작합니다|겠습니다)\\W*$|분?부터입니다|(오면|끝나면|풀리면|되는 대로|지는 대로) .*(받|이어|잇|올리)[^.]{0,8}(습니다|니다|음)|(풀릴|끝날|올) 때까지 .*(없습니다|기다)|waiting (for|until)|still running|running in the background|I.ll (continue|check|resume|go on)") and (has("고쳤|바꿨|없앴") | not);
+    def asks: has("(골라|정해|답해|결정해|허락해|허가해) ?(주세요|주시면|주셔야|야 (합|함|할))|(하나|어느|할지|되는지)[^.?!]*(골라|알려) ?(주세요|주시면)|(허가|허락|결정|답)(이|가|을|를)? ?(하나씩 ?)?(더 ?)?(있어야|필요|기다|받아야|주시면|오면)|(사용자|사람)가 (정할|고를|답할) (차례|때)|(needs?|waiting for) (your|a) (answer|decision|approval|yes)|[?？]\\W*$|까요\\W*$") and (has("훅이? ?(막|거절)") | not);
+    def stops: (has("절반만|나머지[^.]*아직|(멈췄|막혔)(습니다|음|다)\\W*$|안 됐(습니다|음|다)|만 남(았|음)|끝난 것이 아|끝나지 않") and (has("기록|지시|plan-link") | not))
+      or (has("멈췄|멈춥|멈춤|멈추고|막혔(습|고|음|어|다)|막혀|막힘|막아서|못 ?끝|못 ?했|못했|못함|못 ?받|절반|중간까지|일부만|남기고|남았|남음|남아 있(습|고|음|어)|남은 (것|일)(은|이) |나머지는|아직|unfinished|not finished|stopped|blocked|remain")
+        and (has("커밋|배포|확인|시험|서버[^.]*(올리|올려|반영|적용|켜|시작)|실제|눈으로|귀로|보지|들어 ?보|기록|지시|commit|deploy|막힘을|막혔던|못 받던|멈춤 없이|다른 (길|방법)(로|으로)") | not))
+      # 남았다고 바로 말하면 무엇이 남았든(확인 · 시험 · 배포도) 마친 말이 아니다
+      or (has("남았([^던]|$)|남음|남습니다|남아 ?있(습|고|음|어|다|네|으)|남은 ?(건|게|(것|일|거|단계|작업|부분)(은|는|이|가|:| :))( |$)|아직(입니다|이다|임|이에요|이고|이며|\\W*$)|(is|are) left|still pending|still remain|remains? to|not finished|unfinished")
+        and (has("(기록|로그|결과|파일|사진|흔적)(은|는|이|가|도|만)? ([가-힣/]+에 |그대로 |계속 )?(남았|남음|남아 ?있)|막힘을|막혔던|못 받던") | not));
+    # 첫 문장이나 첫 줄의 끝이 못 했다 · 멈췄다로 끝나면 끝내지 못한 것이다
+    def short: has("(멈춤|멈췄음|멈췄습니다|멈췄다|중단함|중단됨|중단했습니다|못 ?끝냄|끝내지 못함|끝내지 못했습니다|실패함|실패했습니다|막힘|전용 세션 필요)[\\s.!…]*(\\([^)]*\\))?[\\s.!…]*$");
+    def halted: has("^\\W*(멈춤|중단|막힘|끝내지 못함|stopped|blocked|unfinished|not finished)\\s*([.:,·—–(-]|$)");
+    def failed: has("(지 못했(습니다|음|다)|못 ?[가-힣]{1,5}(음|함|냄|김|됨|습니다))\\W*$");
+    [gsub("\\*\\*|\r"; "") | split("\n")[] | gsub("^[ #*\u003e-]+|[ #*\u003e-]+$"; "") | select(. != "")] as $lines
+    | select($lines != [])
+    | ([$lines[0] | gsub("(?\u003cend\u003e[.?!])[\"”)*]*\\s+"; "\(.end)\n") | split("\n")[] | select(test("\\S"))][0:3]) as $head
+    | [$lines[1:][] | select(test("^\\W*[`/(\\[]|^(사진|파일|영상|그림|확인 사진|Sources?)[^가-힣]{0,3}[:(]|^\\|") | not)] as $body
+    | [$body[] | select(test("^다음|^(사용자에게 |사용자가 )?(물을|정할|고를|결정할|정해야 할|골라야 할) (것|일)"))] as $after
+    | if any(($head + $after)[]; waits) then "said:wait"
+      elif any(($head + $after + $body[-1:])[]; asks) then "said:ask"
+      elif any($head[]; stops) or any($head[0:1][]; halted or short or failed) or any($head[-1:][]; short) then "said:left"
+      elif any($body[-1:][]; test("(뒤|후|면|대로)[ ,에].*겠습니다\\W*$") and (test("시면") | not)) then "said:wait"
+      else empty end' 2>/dev/null || true
 }
 
 # @pure

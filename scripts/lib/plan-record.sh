@@ -259,7 +259,7 @@ scv_pr_reason() {
       printf '%s\n' "[SCV 기록 · 되돌림 $n/$cap] 코드를 고쳤는데 계획 기록과 고친 파일이 맞지 않는다."
       [[ -z "$missing" ]] || printf '%s\n' "$missing"
       [[ -z "$extra" ]] || printf '%s\n' "$extra"
-      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 기록한 뒤 다시 끝낸다."
+      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다. 다만 그 단계를 다 했으면 doing 대신 done, 사람의 확인만 남았으면 review 로 적는다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 기록한 뒤 다시 끝낸다."
       ;;
     verify)
       printf '%s\n' "[SCV 확인 요청 $m/$askcap] 기록과 고친 파일은 맞다. 이제 다른 에이전트의 확인이 필요하다 — 고친 에이전트 스스로의 맞음은 인정되지 않는다."
@@ -270,6 +270,47 @@ scv_pr_reason() {
       printf '%s' "[SCV 확인 · 되돌림 $n/$cap] 확인 에이전트가 기록과 변경이 다르다고 했다. 코드나 기록을 바로잡고, 다시 끝내면 새 확인을 받는다."
       ;;
   esac
+}
+
+# @pure
+# 역할: 에이전트가 끝나려 할 때 계획에 끝이 적히지 않은 단계 번호를 빈칸으로 이어 낸다 — 맡은 단계 가운데 마지막 상태가 시작이거나 없음인 것, 그리고 마지막 진행 줄을 그 에이전트가 "시작"으로 적은 단계. 막힘 · 확인 기다림 · 끝은 적힌 것이다. 받는 값은 계획 글 · 맡은 단계 번호들(빈칸으로 이음) · 단계 상태 줄 · 에이전트
+# 종류: 꺼내기/plan-record
+# 예: "" "4 5" $'4\t시작\n5\t확인 기다림' A1 → "4"
+# 예: $'- **d 진행** — 6단계 시작: x\n  - 에이전트: A1' "" $'6\t시작' A1 → "6"
+# 예: $'- **d 진행** — 6단계 시작: x\n  - 에이전트: B2' "" $'6\t시작' A1 → ""
+# 예: "" "4" $'4\t막힘' A1 → ""
+# 예: "" "" "" A1 → ""
+scv_pr_open_steps() {
+  local text="${1:-}" given=" ${2:-} " states="${3:-}" agent="${4:-}" num state line cur="" by=" " out=""
+  local re='^- \*\*[^ ]+ 진행\*\* — ([0-9]+)단계 '
+  while IFS= read -r line; do
+    if [[ "$line" == "- **"* ]]; then
+      cur=""
+      [[ "$line" =~ $re ]] && { cur="${BASH_REMATCH[1]}"; by="${by// $cur / }"; }
+    elif [[ -n "$cur" && -n "$agent" && "$line" == "  - 에이전트: $agent" ]]; then by="$by$cur "
+    fi
+  done <<< "$text"
+  while IFS=$'\t' read -r num state; do
+    case "$state" in
+      시작) [[ "$given" == *" $num "* || "$by" == *" $num "* ]] || continue ;;
+      없음) [[ "$given" == *" $num "* ]] || continue ;;
+      *) continue ;;
+    esac
+    out="$out${out:+ }$num"
+  done <<< "$states"
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 끝나려는 에이전트에게 단계의 끝을 적으라고 돌려줄 글을 만든다 — 사실대로 고를 상태와, 아직 할 일이 남았으면 적지 말고 그대로 끝내라는 말을 넣는다. 단계 번호들이 없으면 빈 글. 받는 값은 에이전트 · 계획 · 단계 번호들(빈칸으로 이음) · 기록 명령의 자리 · 프로젝트 폴더
+# 종류: 조립/plan-record
+# 예: A1 p "" "/x/plan-link.sh" "/w" → ""
+scv_pr_step_text() {
+  local agent="${1:-}" plan="${2:-}" steps="${3:-}" cmd="${4:-}" home="${5:-}" n
+  [[ -n "$steps" ]] || return 0
+  printf '%s\n' "[SCV 단계의 끝] 계획 $plan 의 ${steps// / · }단계에 끝이 적혀 있지 않다. 마친 일이 계속 안 끝난 일로 보이므로, 단계마다 사실대로 적고 다시 끝낸다."
+  for n in $steps; do printf '%s\n' "(cd \"$home\" && bash \"$cmd\" progress $plan --step $n --state review --note \"한 일 한 줄\" --agent $agent)"; done
+  printf '%s' "--state 는 사실대로 고른다: done(다 했고 결과를 확인함) · review(다 했고 사람의 확인만 남음) · blocked(막혀서 못 함). 하지 않은 일을 끝으로 적지 않는다. 아직 할 일이 남았거나 뒤에서 도는 일을 기다리면 적지 말고 그대로 다시 끝낸다."
 }
 
 # @pure

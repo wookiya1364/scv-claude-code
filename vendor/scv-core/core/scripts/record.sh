@@ -44,6 +44,9 @@ SUMS="$SNAPDIR/.sums"; [[ "$SUMS" == /* ]] || SUMS="$PWD/$SUMS"
 REC_AT=""
 LIMIT="${SCV_RECORD_LIMIT:-7}"
 [[ "$LIMIT" =~ ^[1-9][0-9]*$ ]] || LIMIT=7
+# 훅이 여기까지 오는 데 이미 쓴 시간(초)은 뺀다 — 바쁜 컴퓨터에서 앞부분이 느리면 그만큼 일찍 멈춘다. 적어도 1초는 본다
+if [[ "${SCV_RECORD_SPENT:-}" =~ ^[1-9][0-9]?$ ]]; then LIMIT=$((LIMIT - SCV_RECORD_SPENT)); [[ "$LIMIT" -ge 1 ]] || LIMIT=1; fi
+unset SCV_RECORD_SPENT
 
 # shellcheck source=lib/plan-record.sh
 source "$SCRIPT_DIR/lib/plan-record.sh" 2>/dev/null || exit 0
@@ -536,6 +539,29 @@ plan_open() {
   [[ "$(scv_plan_settle_verdict "$text")" == 그대로 ]]
 }
 
+# @effect step_ask
+# 이유: 끝나도 되는 에이전트의 계획을 읽어, 맡은 단계의 끝이 적히지 않았으면 적으라는 글을 낸다 — 단계가 "시작"으로 남아 마친 일이 닫히지 않던 것을 막는다. 끝을 대신 적지 않는다. 물은 바로 다음 끝은 막지 않고(할 일이 남았을 수 있다), 맡긴 말 하나에 3번까지 묻는다. 멈췄다 · 못 했다고 말하거나 뒤에서 도는 일을 기다린다고 말하며 끝나면 묻지 않는다. 물었으면 성공(0)
+step_ask() {
+  local file="$PROMOTE/$PLAN/PLAN.md" text open_steps from count last
+  case "$PLAN" in ""|-|temp-*) return 1 ;; esac
+  [[ -f "$file" && ! -L "$file" && ! -L "$RL" ]] || return 1
+  # 마지막 말이 없으면 끊긴 것일 수 있어 묻지 않는다
+  [[ -n "$(scv_lead_told_result "$(scv_lead_end_note "$LAST")")" ]] || return 1
+  text="$(<"$file")"
+  case "$(scv_plan_fm_get "$text" status)" in done|obsolete|archived|superseded) return 1 ;; esac
+  open_steps="$(scv_pr_open_steps "$text" "$(scv_lead_bundle_numbers "$STEPS")" "$(scv_plan_step_last "$text")" "$AGENT")"
+  [[ -n "$open_steps" ]] || return 1
+  from="$(scv_lead_given_at "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$4 == a' "$LEDGER")" "$AGENT")"
+  IFS='|' read -r count last <<< "$(LC_ALL=C awk -F'\t' -v a="$AGENT" -v from="${from:-0}" '
+    $3 == a && ($2 + 0 >= from + 0) && ($1 == "step" || $1 == "stepped") { last = $1; if ($1 == "step") n++ } END { print n + 0 "|" last }' "$RL" 2>/dev/null)"
+  if [[ "$last" == "step" ]]; then rec_append stepped "$open_steps"; return 1; fi
+  [[ "${count:-0}" -lt 3 ]] || return 1
+  # 뒤에서 도는 일을 기다린다고 말한 끝은 일의 끝이 아니다 — 깨어나 정말 끝날 때 묻는다
+  [[ "$(scv_lead_said_kind "$LAST")" != "said:wait" ]] || return 1
+  rec_append step "$open_steps"
+  scv_pr_step_text "$AGENT" "$PLAN" "$open_steps" "$SCRIPT_DIR/plan-link.sh" "$PWD"
+}
+
 # @effect plans_naming
 # 이유: 계획 글들을 처음부터 끝까지 한 번에 읽어, 고친 파일의 이름이 온전히 나오는 계획을 "계획 탭 파일 이름" 줄로 낸다 — 앞뒤에 이름을 잇는 글자가 붙으면 다른 파일이다(data.js 속의 a.js)
 plans_naming() {
@@ -760,7 +786,7 @@ case "$CMD" in
       changed="$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$1 == a && $2 != "" && !($2 in s) { s[$2] = 1; print $2 "\ttool" }' "$JOURNAL/.lead-files")"
     fi
     changed="$(LC_ALL=C awk -F'\t' '$1 != "" && $1 !~ /^scv\// && $1 !~ /\/scv\//' <<<"$changed")"
-    if [[ -z "$CHANGED_MODE" ]]; then rec_append unknown "바뀐 파일을 알 수 없음"; [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "$PLAN" "-" "unknown" "" "바뀐 파일을 알 수 없음")" >> "$LEDGER" 2>/dev/null || true; notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일을 알 수 없어 확인 못 함(git 도 쓰기 기록도 없음)."; exit 0; fi
+    if [[ -z "$CHANGED_MODE" ]]; then step_ask && exit 0; rec_append unknown "바뀐 파일을 알 수 없음"; [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "$PLAN" "-" "unknown" "" "바뀐 파일을 알 수 없음")" >> "$LEDGER" 2>/dev/null || true; notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일을 알 수 없어 확인 못 함(git 도 쓰기 기록도 없음)."; exit 0; fi
     allfiles="$(LC_ALL=C awk -F'\t' '$1 != "" && !s[$1]++ { print $1 }' <<<"$changed")"
     # 주인이 분명한 파일만 이 에이전트의 일이다 — 남의 것으로 분명한 파일은 빼고, 주인을 모르는 파일은 아무도 막지 않되 장부에 남겨 마지막 에이전트가 끝날 때 한 번 알린다.
     # 쓰기 기록이 없는 곳(git 없이 쓰기 기록으로 대조하는 경우)은 이미 이 에이전트가 쓴 파일뿐이다.
@@ -778,11 +804,11 @@ case "$CMD" in
     fi
     orphan_sweep
     # 이 에이전트의 것이 없으면 끝을 본 것이다 — 뒤에 말로 깨우면 그때의 모습이 새 바탕이다
-    if [[ -z "$files" ]]; then [[ "${open:-0}" != 1 ]] || rec_append clean; exit 0; fi
+    if [[ -z "$files" ]]; then [[ "${open:-0}" != 1 ]] || rec_append clean; step_ask; exit 0; fi
     attach_if_temp "$files"
     # 이 일을 이미 한 번 끝까지 시도했고(안 맞음) 그 뒤 바뀐 것이 없으면 다시 막지 않는다 — 이어서 시키면 새 일이다.
     digest="$(content_digest "$files" "$changed")"
-    [[ -n "$udig" && "$udig" == "$digest" ]] && exit 0
+    [[ -n "$udig" && "$udig" == "$digest" ]] && { step_ask; exit 0; }
     rf="$(recorded_files "$since")"
     LANDED="${rf%%$'\n'*}"
     named=""; [[ "$rf" == *$'\n'* ]] && named="${rf#*$'\n'}"
@@ -812,6 +838,7 @@ case "$CMD" in
         rec_append pass "$digest"
         if [[ "$CHANGED_MODE" == tool ]]; then notice_add "[SCV 기록] 에이전트 $AGENT: 쓰기 도구로 바뀐 파일만 대조했다(git 없음 — 셸로 바뀐 파일은 가리지 못함)."; fi
         take_base
+        step_ask
         ;;
       back-record)
         rec_append back record

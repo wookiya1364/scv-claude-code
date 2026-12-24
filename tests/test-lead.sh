@@ -812,7 +812,7 @@ end_note_hook() { (cd "$1" && jq -cn --arg s "$2" --arg a "$3" --arg m "$4" '{ho
 R="$(new_repo ded-note)"
 lead "$R" row launch --session s1 --agent A --plan "$P" --steps 4 --scope "배경 그림"
 end_note_hook "$R" s1 A $'## 화면 조작이 필요해 멈춤\n\n- 끝낸 것: 없음\n- 남은 것: 4단계'
-eq "T43 끝 훅 — 마지막 말의 첫 줄이 끝남 줄의 메모가 된다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}A${T}$P${T}4${T}auto${T}-${T}화면 조작이 필요해 멈춤$")"
+eq "T43 끝 훅 — 마지막 말의 첫 줄이 끝남 줄의 메모가 된다" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}A${T}$P${T}4${T}auto${T}said:left${T}화면 조작이 필요해 멈춤$")"
 lead "$R" row launch --session s1 --agent B --plan "$P" --steps 4 --scope "배경 그림"; end_hook "$R" s1 B
 eq "T43 끝 훅 — 마지막 말이 없으면 auto" 1 "$(ledger "$R" | grep -c "^end${T}[0-9]*${T}s1${T}B${T}$P${T}4${T}auto${T}-${T}auto$")"
 eq "T43 장부의 줄은 모두 9칸" 0 "$(ledger "$R" | awk -F'\t' 'NF != 9' | grep -c .)"

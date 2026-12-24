@@ -80,7 +80,10 @@ fi
 # 맨 앞에 싣는다 — 첫 턴의 글은 1만 글자에 가까워, 호스트가 긴 글을 앞부분만 보일 때 뒤에 둔 규칙은 모델에게 닿지 않는다.
 _scv_ltxt=""
 if [[ -z "$_scv_gear" && -n "$INPUT" && -f "$_scv_core0/scripts/lead.sh" ]] && command -v jq >/dev/null 2>&1; then
-  _scv_lsid="$(printf '%s' "$INPUT" | jq -r 'try (.session_id // empty)' 2>/dev/null || true)"
+  IFS=$'\037' read -r _scv_lsid _scv_ltr <<< "$(printf '%s' "$INPUT" | jq -r 'try ([.session_id // "", .transcript_path // ""] | join("\u001f")) catch ""' 2>/dev/null || true)"
+  # 끝 훅이 끊겨 끝 줄이 빠진 에이전트를 뒤에서 채운다 — 이 훅은 기다리지 않는다(보이는 것은 창은 곧, 매 턴 글은 다음 턴부터)
+  [[ -n "$_scv_lsid" && -n "$_scv_ltr" && -s "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] \
+    && { bash "$_scv_core0/scripts/lead.sh" fill-ends --session "$_scv_lsid" --transcript "$_scv_ltr" </dev/null >/dev/null 2>&1 & }
   [[ -n "$_scv_lsid" ]] && _scv_ltxt="$(bash "$_scv_core0/scripts/lead.sh" turn --session "$_scv_lsid" 2>/dev/null || true)"
   [[ -n "$_scv_ltxt" ]] && printf '%s\n\n' "$_scv_ltxt"
 fi

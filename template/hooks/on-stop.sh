@@ -135,6 +135,9 @@ _scv_ht=""; _scv_hm="$_scv_tdir/.lead-marks"; _scv_lead_sh="$_scv_core/scripts/l
 if [[ "$_scv_human" == 1 && -f "$_scv_hm" && ! -L "$_scv_hm" && -f "$_scv_lead_sh" ]] && grep -qx handed "$_scv_hm" 2>/dev/null; then
   [[ "$(bash "$_scv_lead_sh" handed --session "$_scv_sess" --changed 1 2>/dev/null)" == 1 ]] && _scv_ht=1
 else _scv_hm=""; fi
+# 끝 훅이 끊겨 끝 줄이 빠진 에이전트를 뒤에서 채운다 — 이 훅은 기다리지 않는다. 에이전트가 끝나 저절로 열린 턴도 여기서 끝난다.
+[[ -n "$_scv_sess" && -s "$_scv_jdir/.lead-ledger" && -f "$_scv_lead_sh" ]] \
+  && { bash "$_scv_lead_sh" fill-ends --session "$_scv_sess" --transcript "$TRANSCRIPT" </dev/null >/dev/null 2>&1 & }
 # ---------- turn record (계획 20261130-wookiya1364-help-rewrite-only) -----------
 # 대화 기록(scv/conversations/ 의 Turn 블록)은 이 훅이 쓴다 — 모델은 쓰지 않는다. 재료는 이미 있다: 턴 시작 때 저장된 사용자 글,
 # 등록이 저장한 다시 쓴 요청, 선택 답, 호스트가 넘긴 마지막 답. 판단은 순수 함수(lib/turn-record.sh), 읽기 · 가리기 · 쓰기는

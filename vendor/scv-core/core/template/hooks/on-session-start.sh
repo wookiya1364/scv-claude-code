@@ -121,6 +121,9 @@ if [[ -n "$INPUT" && -n "${_scv_ssid:-}" && -f "$_scv_lead_sh" ]] \
   if [[ "$_scv_lsrc" == compact || "$_scv_lsrc" == clear || "$_scv_lsrc" == resume ]]; then
     _scv_ltr="$(printf '%s' "$INPUT" | jq -r 'try (.transcript_path // empty)' 2>/dev/null || true)"
     bash "$_scv_lead_sh" recap --session "$_scv_ssid" ${_scv_ltr:+--transcript "$_scv_ltr"} 2>/dev/null || true
+    # 끝 훅이 끊겨 끝 줄이 빠진 에이전트를 뒤에서 채운다 — 이 훅은 기다리지 않는다
+    [[ -n "$_scv_ltr" && -s "${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]] \
+      && { bash "$_scv_lead_sh" fill-ends --session "$_scv_ssid" --transcript "$_scv_ltr" </dev/null >/dev/null 2>&1 & }
   fi
 fi
 # ---------- /lead session -----------------------------------------------------
