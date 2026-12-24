@@ -10,7 +10,12 @@
 # ONE JSON object; session_id, agent_id and last_assistant_message are read.
 #
 # The agent's stop is never held: whatever goes wrong here, this hook prints nothing and leaves with code 0.
+#
+# The end row comes after the plan-record check: an agent the check turns back has not ended. The host cuts this hook
+# off at its own limit (10 s in the wrapper), and then no end row is written — so the check's own 7 s are counted from
+# the start of this hook. An end that is cut off all the same is written later (lead.sh fill-ends, behind the turn hooks).
 set -u
+SECONDS=0
 
 # >>> scv-project-root — keep these lines the same in every hook (tests/test-hooks-subfolder.sh checks it)
 # The session's working directory may sit in a subfolder of the project (a `cd` that stayed there). Testing
@@ -41,15 +46,16 @@ _scv_row="$(printf '%s' "$INPUT" | jq -r 'try ([(.session_id // ""), (.agent_id 
 IFS=$'\t' read -r _scv_sid _scv_aid <<< "$_scv_row"
 [[ -n "$_scv_sid" && -n "$_scv_aid" ]] || exit 0
 # The agent's last words (their first line) go into the end row as the reason it ended — the pane shows it at the
-# foot of that agent's box. Only the head of the message is passed on; none → the row says "auto" as before.
-_scv_last="$(printf '%s' "$INPUT" | jq -r 'try ((.last_assistant_message // "") | strings | .[0:2000]) catch empty' 2>/dev/null || true)"
+# foot of that agent's box. Of a long message the head and the tail are passed on: what it still waits for or asks is
+# often said last, and an agent that asks has not finished. None → the row says "auto" as before.
+_scv_last="$(printf '%s' "$INPUT" | jq -r 'try ((.last_assistant_message // "") | strings | if length > 2000 then .[0:1000] + "\n" + .[-1000:] else . end) catch empty' 2>/dev/null || true)"
 # Plan-record check (plan 20261222-wookiya1364-plan-code-match): an agent that changed files must have a plan record naming them and
 # another agent's check before it may end. scripts/record.sh prints the reason to turn the agent back (empty = may end). Any failure
 # there lets the agent end (never trap it). A turned-back agent has not ended, so no end row is written.
 _scv_rec="$(dirname "$_scv_lead")/record.sh"
 if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_rec" ]]; then
   _scv_tp="$(printf '%s' "$INPUT" | jq -r 'try (.agent_transcript_path // "" | strings) catch empty' 2>/dev/null || true)"
-  _scv_why="$(bash "$_scv_rec" stop-check --session "$_scv_sid" --agent "$_scv_aid" --last "$_scv_last" --transcript "$_scv_tp" 2>/dev/null | head -c 6000 || true)"
+  _scv_why="$(SCV_RECORD_SPENT="$SECONDS" bash "$_scv_rec" stop-check --session "$_scv_sid" --agent "$_scv_aid" --last "$_scv_last" --transcript "$_scv_tp" 2>/dev/null | head -c 6000 || true)"
   if [[ -n "${_scv_why//[[:space:]]/}" ]]; then
     jq -cn --arg r "$_scv_why" '{decision:"block",reason:$r}' 2>/dev/null || true
     exit 0

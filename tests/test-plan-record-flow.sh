@@ -636,6 +636,12 @@ if command -v jq >/dev/null 2>&1; then
   eq "T26 견줄 바탕은 그대로다" "$(cat "$WORK/base-before")" "$(cat "$R/scv/journal/.record-snap/A1")"
   rec snap --session s1 --agent A1
   has "T26 말을 보내 다시 끝나면 못 견준 수정까지 견준다" "빠짐: src/a.js" "$(rec stop-check --session s1 --agent A1)"
+  # 제한은 훅이 시작한 때부터 센다 — 훅의 앞부분이 이미 쓴 시간은 뺀다
+  R="$(mkrepo t26c)"; rec snap --session s1 --agent A1
+  ( cd "$R" && printf 'new\n' > src/a.js ); own A1 src/a.js
+  ( PATH="$STUB:$PATH"; export SCV_RECORD_LIMIT=90 SCV_RECORD_SPENT=89; rec stop-check --session s1 --agent A1 >/dev/null )
+  exec 9<>"$WORK/hold"; printf '\n\n\n\n\n\n\n\n' >&9; exec 9>&-
+  has "T26 훅이 앞에서 쓴 시간은 제한에서 뺀다" "${T}1초 안에 못 견줌" "$(grep "^unmatched" "$R/scv/journal/.lead-ledger")"
 fi
 
 # ---- 내용 합계는 저장해 두고, 바뀐 파일만 다시 읽는다
@@ -673,6 +679,31 @@ fi
 for h in launch message; do
   eq "T26 on-agent-$h.sh 는 접수 줄을 먼저 적는다" receipt "$(grep -o '"\$_scv_rec" [a-z]*\|record.sh" [a-z]*' "$CORE/template/hooks/on-agent-$h.sh" | awk '{ print $NF }' | grep -m1 'snap\|receipt')"
 done
+
+# ---- T27 · 단계의 끝을 적지 않고 끝내려 하면 한 번 묻는다(파일을 고치지 않았어도) — 대신 적지 않는다
+steprepo() {  # 단계 둘이 든 계획, A1 은 2단계를 맡았다
+  local d; d="$(mkrepo "$1")"
+  printf -- '---\ntitle: 로그인\nstatus: testing\n---\n# 로그인\n\n## Suggested path\n\n1. 준비\n2. 고치기\n\n## 변경 이력\n\n## Links\n' > "$d/scv/promote/p-real/PLAN.md"
+  ( cd "$d" && git add -A && git commit -q -m plan ); printf '%s' "$d"
+}
+R="$(steprepo t27)"; rec snap --session s1 --agent A1
+plink progress p-real --step 2 --note "고치는 중" --agent A1 >/dev/null
+was="$(cat "$R/scv/promote/p-real/PLAN.md")"
+out="$(rec stop-check --session s1 --agent A1 --last "다 고쳤습니다.")"
+has "T27 맡은 단계의 끝을 적으라고 되돌린다" "2단계에 끝이 적혀 있지 않다" "$out"
+has "T27 기록 명령이 글에 있다" "progress p-real --step 2 --state review" "$out"
+hasnt "T27 맡지 않은 단계는 묻지 않는다" "--step 1 " "$out"
+eq "T27 끝을 대신 적지 않는다" "$was" "$(cat "$R/scv/promote/p-real/PLAN.md")"
+eq "T27 적지 않고 바로 다시 끝내면 보내 준다(뒤에서 도는 일을 기다리는 경우)" "" "$(rec stop-check --session s1 --agent A1 --last "녹화를 기다립니다.")"
+has "T27 뒤의 알림으로 깨어나 또 끝내면 다시 묻는다" "2단계에 끝이" "$(rec stop-check --session s1 --agent A1 --last "녹화까지 마쳤습니다.")"
+plink progress p-real --step 2 --state review --note "고침" --agent A1 >/dev/null
+eq "T27 끝을 적었으면 묻지 않는다" "" "$(rec stop-check --session s1 --agent A1 --last "다 고쳤습니다.")"
+R="$(steprepo t27b)"; rec snap --session s1 --agent A1
+eq "T27 못 했다고 말하며 끝나면 묻지 않는다" "" "$(rec stop-check --session s1 --agent A1 --last "도구가 없어 끝내지 못했습니다.")"
+n=0; for i in 1 2 3 4 5 6 7 8 9 10; do [[ -z "$(rec stop-check --session s1 --agent A1 --last "했습니다.")" ]] || n=$((n + 1)); done
+eq "T27 맡긴 말 하나에 3번까지만 묻는다" 3 "$n"
+tick; printf 'resume\t%s\ts1\tA1\tp-real\t2\tresumed\t-\t색도 바꿔라\n' "$SCV_NOW" >> "$R/scv/journal/.lead-ledger"
+has "T27 새 일을 받으면 다시 묻는다" "2단계에 끝이" "$(rec stop-check --session s1 --agent A1 --last "색도 바꿨습니다.")"
 
 echo "통과 $pass · 실패 $failc"
 [[ "$failc" -eq 0 ]]
