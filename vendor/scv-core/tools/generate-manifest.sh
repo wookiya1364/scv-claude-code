@@ -16,16 +16,9 @@ done
 [[ -d "$ROOT/core" && -f "$ROOT/VERSION" ]] || { usage; exit 2; }
 ROOT="$(cd "$ROOT" && pwd)"
 
-hash_file() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
-  else
-    echo "sha256sum or shasum is required" >&2
-    return 1
-  fi
-}
+TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../core/scripts/lib/file-hashes.sh
+source "$TOOL_DIR/../core/scripts/lib/file-hashes.sh"
 
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 CORE_API="$(tr -d '[:space:]' < "$ROOT/CORE_API")"
@@ -53,19 +46,24 @@ fi
 # 이 파일은 core/template/ 바깥에 있으므로 자기 값에 영향을 주지 않는다.
 TEMPLATE_DIGEST=""
 if [[ -f "$ROOT/core/scripts/compute-template-digest.sh" ]]; then
-  bash "$ROOT/core/scripts/compute-template-digest.sh" \
-    --template-dir "$ROOT/core/template" > "$ROOT/core/TEMPLATE_DIGEST"
-  TEMPLATE_DIGEST="$(tr -d '[:space:]' < "$ROOT/core/TEMPLATE_DIGEST")"
+  # 값을 받은 뒤에 적는다 — 지문을 내지 못해 멈출 때 있던 파일이 비지 않는다
+  TEMPLATE_DIGEST="$(bash "$ROOT/core/scripts/compute-template-digest.sh" \
+    --template-dir "$ROOT/core/template")"
+  printf '%s\n' "$TEMPLATE_DIGEST" > "$ROOT/core/TEMPLATE_DIGEST"
 fi
 
 SUMS_TMP="$(mktemp)"
 MANIFEST_TMP="$(mktemp)"
 trap 'rm -f "$SUMS_TMP" "$MANIFEST_TMP"' EXIT
 
-(
-  cd "$ROOT"
+# 해시와 크기는 파일마다 프로그램을 띄우지 않고 한 번에 낸다(lib/file-hashes.sh). 하나라도 못 내면 여기서 멈춘다.
+# 없어도 되는 것은 아래에 이름을 적은 파일뿐이다 — 찾은 파일은 빠짐없이 목록에 들어간다.
+NAMES="$(
+  cd "$ROOT" || exit 1
   {
-    printf '%s\n' VERSION CORE_API TEMPLATE_VERSION SOURCE_COMMIT SOURCE_DATE SOURCE_INFO
+    for rel in VERSION CORE_API TEMPLATE_VERSION SOURCE_COMMIT SOURCE_DATE SOURCE_INFO; do
+      [[ ! -e "$rel" && ! -L "$rel" ]] || printf '%s\n' "$rel"
+    done
     find core tools \
       \( -type d \( -name node_modules -o -name dist -o -name dist-deck -o -name coverage -o -name .vite -o -name .cache \) -prune \) \
       -o \( -type f -o -type l \) -print
@@ -75,10 +73,11 @@ trap 'rm -f "$SUMS_TMP" "$MANIFEST_TMP"' EXIT
       $0 != "core/DeckUI/src/deck/decks/refund/deck.json" { next }
     NF
   ' | LC_ALL=C sort -u
-) | while IFS= read -r rel; do
-  [[ -e "$ROOT/$rel" || -L "$ROOT/$rel" ]] || continue
-  printf '%s  %s\n' "$(hash_file "$ROOT/$rel")" "$rel"
-done > "$SUMS_TMP"
+)"
+scv_hash_files "$ROOT" "$NAMES" > "$SUMS_TMP"
+# 크기는 cksum 이 내는 "검사값 크기 이름" 의 둘째 칸이다. wc 는 쓰지 않는다 — 맥에서는 지역 설정에 따라 이름의 한글을 ? 로 찍는다
+SIZES="$(cd "$ROOT" && printf '%s\n' "$NAMES" | tr '\n' '\0' | xargs -0 cksum | LC_ALL=C sed 's/^[0-9]* //')"
+SIZES="$(scv_rows_match "$NAMES" "$SIZES" 0-9)" || { echo "✖ no size for: $SIZES" >&2; exit 1; }
 
 {
   echo '{'
@@ -92,14 +91,11 @@ done > "$SUMS_TMP"
   printf '  "source_commit": "%s",\n' "$SOURCE_COMMIT"
   printf '  "profile_id": "%s",\n' "$PROFILE_ID"
   echo '  "files": ['
-  first=1
-  while read -r hash rel; do
-    size="$(wc -c < "$ROOT/$rel" | tr -d '[:space:]')"
-    [[ $first -eq 1 ]] || echo ','
-    printf '    {"path": "%s", "sha256": "%s", "size": %s}' "$rel" "$hash" "$size"
-    first=0
-  done < "$SUMS_TMP"
-  echo
+  # 지문 줄과 크기 줄은 같은 이름 목록에서 나와 차례가 같다. 이름은 64자리 지문과 빈칸 둘 뒤, 67번째 글자부터다
+  LC_ALL=C awk '
+    NR == FNR { size[FNR] = $1; next }
+    { printf "%s    {\"path\": \"%s\", \"sha256\": \"%s\", \"size\": %s}", (FNR > 1 ? ",\n" : ""), substr($0, 67), $1, size[FNR] }
+    END { print "" }' <(printf '%s\n' "$SIZES") "$SUMS_TMP"
   echo '  ]'
   echo '}'
 } > "$MANIFEST_TMP"

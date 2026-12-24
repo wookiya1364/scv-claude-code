@@ -9,8 +9,11 @@
 #   # scv-test: aggregate   (조각을 차례로 부르는 묶음 — 목록에서 뺀다. 조각이 따로 돈다)
 #
 # 쓰는 법:
-#   bash core/tests/run-focused.sh [--jobs N] [--dir DIR]... [--also FILE]... [--shard I/N] [--timings FILE]
+#   bash core/tests/run-focused.sh [--jobs N] [--retry-alone] [--dir DIR]... [--also FILE]... [--shard I/N] [--timings FILE]
 #     --jobs N       동시에 돌 시험 수(기본: SCV_TEST_JOBS, 없으면 이 컴퓨터의 코어 수; --shard 를 주면 1)
+#     --retry-alone  함께 돌다 실패한 시험만 맨 끝에 혼자 한 번 더 돌린다(기본: 안 함). 두 번째 결과가 그 시험의
+#                    결과다 — 혼자서도 실패하면 진짜 실패. 처음부터 혼자 돈 시험(serial, --jobs 1)은 다시 돌리지 않는다.
+#                    다시 돌린 시험은 'AGAIN  <이름> …' 한 줄로 앞의 까닭과 함께 보인다.
 #     --dir DIR      시험 폴더(여러 번 가능, 기본: 이 파일이 있는 폴더) — 그 안의 test-*.sh
 #     --also FILE    시험 파일 하나 더(여러 번 가능, 예: core/tests/run-dry.sh)
 #     --shard I/N    모은 시험을 N 조각으로 고르게 나눠 I 번째만 돈다(CI 워커 나누기)
@@ -28,8 +31,8 @@
 # 시험이 배경으로 띄워 남긴 프로그램은 그 시험이 끝날 때 실행기가 끝낸다 — 뒤에 오는 시험이
 # 앞 시험의 남은 일과 CPU 를 나눠 쓰지 않는다. 끝낸 것이 있으면 그 시험의 로그 끝에 한 줄을 남긴다.
 #
-# 파이프라인: list_tests → classify → partition → run_batch(run_one → reap) → summarize → report
-#   (classify · partition · summarize 는 문자열만 받고 돌려주는 순수 함수다.)
+# 파이프라인: list_tests → classify → partition → run_batch(run_one → reap → together → run_again) → summarize → report
+#   (classify · partition · together · summarize 는 문자열만 받고 돌려주는 순수 함수다.)
 
 set -u
 
@@ -82,6 +85,19 @@ rf_partition() {
       }
       for (a = 1; a <= c; a++) if (bin[a] == want) print line[a]
     }'
+}
+
+# @deterministic rf_together
+# 역할: 함께 돌다 실패한 시험만 고른다 — 혼자 한 번 더 돌릴 것
+# 종류: 고르기
+# 예: $'parallel\ttests/test-a.sh\nserial\ttests/test-b.sh' <<< $'tests/test-a.sh\t1\t3\ntests/test-b.sh\t1\t3' → "tests/test-a.sh"
+rf_together() { # <'class<TAB>path' 줄들> — 표준 입력: 결과 줄 'name<TAB>rc<TAB>seconds'
+  RF_LIST="$1" awk -F'\t' "$RF_KEY_AWK"'
+    BEGIN {
+      n = split(ENVIRON["RF_LIST"], L, "\n")
+      for (j = 1; j <= n; j++) { split(L[j], f, "\t"); if (f[1] == "parallel") path[rfkey(f[2])] = f[2] }
+    }
+    NF >= 3 && $2 != "0" && ($1 in path) { print path[$1] }'
 }
 
 # ── 순수: 결과 줄 'name<TAB>rc<TAB>seconds' → 표 줄 · FAILED 줄 · TOTAL 줄
@@ -167,9 +183,21 @@ rf_run_one() {
   printf '%s\t%s\t%s\n' "$name" "$rc" "$((t1 - t0))" > "$logdir/$file.result"
 }
 
-# ── 부수효과: 동시에 돌 시험은 jobs 만큼 겹쳐, 혼자 돌 시험은 그 뒤 하나씩
+# @effect rf_run_again
+# 이유: 함께 돌다 실패한 시험을 혼자 한 번 더 돌리고, 앞의 까닭과 새 결과를 한 줄로 남긴다
+rf_run_again() {
+  local logdir="$1" path="$2" name file why end="실패"
+  name="$(rf_key "$path")"
+  file="$(printf '%s' "$name" | tr '/' '_')"
+  why="$(grep -m 1 -E '✖|✗|FAIL|not ok' "$logdir/$file.log" || tail -n 1 "$logdir/$file.log")"
+  rf_run_one "$logdir" "$path"
+  [[ "$(cut -f2 "$logdir/$file.result")" != 0 ]] || end="통과"
+  printf 'AGAIN  %s — 함께 돌 때 실패, 혼자 %s · 함께 돌 때: %s\n' "$name" "$end" "${why:-로그 없음}" >> "$logdir/again"
+}
+
+# ── 부수효과: 동시에 돌 시험은 jobs 만큼 겹쳐, 혼자 돌 시험은 그 뒤 하나씩, 함께 돌다 실패한 것은 (retry=1 이면) 맨 끝에 혼자 한 번 더
 rf_run_batch() {
-  local self="$1" logdir="$2" jobs="$3" classified="$4" path
+  local self="$1" logdir="$2" jobs="$3" classified="$4" retry="${5:-0}" path
   printf '%s\n' "$classified" | awk -F'\t' '$1 == "parallel" { print $2 }' \
     | tr '\n' '\0' | xargs -0 -n 1 -P "$jobs" bash "$self" --one "$logdir"
   while IFS= read -r path; do
@@ -177,6 +205,13 @@ rf_run_batch() {
   done <<EOF
 $(printf '%s\n' "$classified" | awk -F'\t' '$1 == "serial" { print $2 }')
 EOF
+  if [[ "$retry" == 1 && "$jobs" -gt 1 ]]; then
+    while IFS= read -r path; do
+      [[ -n "$path" ]] && rf_run_again "$logdir" "$path"
+    done <<EOF
+$(cat "$logdir"/*.result 2>/dev/null | rf_together "$classified")
+EOF
+  fi
   cat "$logdir"/*.result 2>/dev/null
 }
 
@@ -192,6 +227,7 @@ rf_report() {
     done
   fi
   printf '%s\n' "$summary" | awk -F'\t' '$1 == "ROW" { printf "%s  %4ss  %s\n", $2, $3, $4 }'
+  [[ ! -f "$logdir/again" ]] || cat "$logdir/again"
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     echo
@@ -214,7 +250,7 @@ rf_default_jobs() {
 }
 
 rf_main() {
-  local self here jobs="" shard="" timings="" t0 classified results summary i n tfile
+  local self here jobs="" retry=0 shard="" timings="" t0 classified results summary i n tfile
   local -a inputs
   self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
   here="$(dirname "$self")"
@@ -222,6 +258,7 @@ rf_main() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --jobs) jobs="${2:-}"; shift 2 ;;
+      --retry-alone) retry=1; shift ;;
       --dir) [[ -d "${2:-}" ]] || { echo "run-focused: no such directory: ${2:-}" >&2; return 2; }
              inputs+=("D:$2"); shift 2 ;;
       --also) [[ -f "${2:-}" ]] || { echo "run-focused: no such file: ${2:-}" >&2; return 2; }
@@ -254,7 +291,7 @@ rf_main() {
     echo "run-focused: nothing to run${RF_SHARD:+ in shard $RF_SHARD}"
     return 0
   fi
-  results="$(rf_run_batch "$self" "$RF_LOGDIR" "$jobs" "$classified")"
+  results="$(rf_run_batch "$self" "$RF_LOGDIR" "$jobs" "$classified" "$retry")"
   summary="$(printf '%s\n' "$results" | rf_summarize)"
   rf_report "$summary" "$RF_LOGDIR" "$jobs" "$(( $(date +%s) - t0 ))"
 }

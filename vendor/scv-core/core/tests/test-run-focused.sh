@@ -91,6 +91,44 @@ $leak"
   [[ "$out" == *"시험이 끝난 뒤 남은 프로그램"*"개를 끝냈다"* ]] \
     && ok "T14 끝낸 것이 있으면 그 시험의 로그에 한 줄이 남는다" || fail "T14 로그에 한 줄 없음: $out"
   for p in $(cat "$P14"); do kill "$p" 2>/dev/null; done   # 실패했을 때 이 시험이 남기지 않게
+
+  # T15 — --jobs 4 --retry-alone: 한 번에 4개까지 · serial 은 혼자 · 함께 돌다 실패한 것만 혼자 한 번 더
+  #   시각을 재지 않고 파일로 센다: in/ = 지금 도는 시험, arr/ = 들어온 차례. 가짜 시험은 넷씩 모여야 지나간다(동시에 넷이 돌지 않으면 끝나지 않는다)
+  #   세는 폴더는 고리를 돌 때마다 새것이다 — 리눅스에서는 bash 와 /bin/bash 가 같은 판이라 판 번호만으로는 앞의 것과 섞인다
+  #   차례는 셸의 '없을 때만 만들기'(set -C)로 잡는다 — mkdir 로 잡지 않는다. Ubuntu 26.04 의 mkdir(Rust coreutils 0.11 앞의 판)는 둘이 동시에
+  #   부르면 둘 다 성공으로 끝나, 같은 차례가 둘 생기고 넷이 모이지 않는다. 그러면 30초씩 여러 번 기다린다(2026-12-24 리눅스 6/6 이 10분을 넘김)
+  turn=$((${turn:-0} + 1)); D="$WORK/t15-$v-$turn"; C="$D.count"; mkdir -p "$C/in" "$C/arr"
+  many='ls "'"$C"'/in" | wc -l | tr -d " "'
+  for n in 1 2 3 4 5 6 7 8; do mk "$D" "meet$n" ": > '$C/in/$n'; $many >> '$C/seen'; k=0
+for i in 1 2 3 4 5 6 7 8; do ( set -C; : > '$C/arr/'\$i ) 2>/dev/null && { k=\$i; break; }; done
+[ \$k != 0 ] || { echo '남은 차례가 없음'; exit 9; }
+w=0; until [ -e '$C/arr/'\$(( (k + 3) / 4 * 4 )) ]; do w=\$((w + 1)); [ \$w -lt 300 ] || { echo '넷이 모이지 않음'; exit 9; }; sleep 0.1; done
+rm -f '$C/in/$n'"; done
+  mk "$D" "clash" "echo x >> '$C/clash'; [ \"\$(wc -l < '$C/clash')\" -ge 2 ] && [ \"\$($many)\" = 0 ] || { echo '  ✖ FAIL: 함께 돌아 흔들림'; exit 1; }"
+  for n in 1 2; do mk "$D" "alone$n" "# scv-test: serial
+$many >> '$C/serial'"; done
+  out="$(run "$BASH_BIN" --dir "$D" --jobs 4 --retry-alone)"; rc=$?
+  [[ "$(sort -n "$C/seen" | tail -1)" == 4 && "$(wc -l < "$C/seen" | tr -d ' ')" == 8 ]] \
+    && ok "T15 함께 돈 수의 최댓값 4" || fail "T15 함께 돈 수: $(sort -n "$C/seen" | tr '\n' ' ') $out"
+  [[ "$(sort -u "$C/serial" | tr -d '\n')" == 0 && "$(wc -l < "$C/serial" | tr -d ' ')" == 2 ]] \
+    && ok "T15 혼자 돌아야 하는 시험이 도는 동안 다른 시험 0개" || fail "T15 혼자 시험과 겹친 수: $(tr '\n' ' ' < "$C/serial")"
+  [[ $rc -eq 0 && "$(wc -l < "$C/clash" | tr -d ' ')" == 2 && "$(tail -1 <<<"$out")" == "run-focused: pass=11 fail=0 jobs=4 wall="* ]] \
+    && ok "T15 함께 돌 때만 실패하는 시험은 혼자 한 번 더 돌아 통과 → 종료 0" || fail "T15 rc=$rc 돈 횟수 $(wc -l < "$C/clash"): $out"
+  grep -q '^AGAIN  .*test-clash.sh — 함께 돌 때 실패, 혼자 통과 · .*함께 돌아 흔들림' <<<"$out" \
+    && ok "T15 다시 돌린 시험과 앞의 까닭이 한 줄로 보인다" || fail "T15 AGAIN 줄 없음: $out"
+
+  D="$WORK/t15b-$v-$turn"; C="$D.count"; mkdir -p "$C"
+  mk "$D" "always" "echo x >> '$C/always'; echo REAL-FAILURE; exit 3"
+  mk "$D" "alone" "# scv-test: serial
+echo x >> '$C/alone'; exit 4"
+  mk "$D" "good" "echo ok"
+  out="$(run "$BASH_BIN" --dir "$D" --jobs 4 --retry-alone)"; rc=$?
+  [[ $rc -eq 1 && "$(wc -l < "$C/always" | tr -d ' ')" == 2 && "$out" == *"pass=1 fail=2 jobs=4"* && "$out" == *"혼자 실패"* && "$out" == *REAL-FAILURE* ]] \
+    && ok "T15 혼자서도 실패하면 진짜 실패 → 종료 1" || fail "T15 rc=$rc 돈 횟수 $(wc -l < "$C/always"): $out"
+  [[ "$(wc -l < "$C/alone" | tr -d ' ')" == 1 ]] && ok "T15 처음부터 혼자 돈 시험은 다시 돌리지 않는다" || fail "T15 혼자 시험이 $(wc -l < "$C/alone")번 돌았다"
+  : > "$C/always"; run "$BASH_BIN" --dir "$D" --jobs 4 >/dev/null; a="$(wc -l < "$C/always" | tr -d ' ')"
+  : > "$C/always"; run "$BASH_BIN" --dir "$D" --jobs 1 --retry-alone >/dev/null; b="$(wc -l < "$C/always" | tr -d ' ')"
+  [[ "$a$b" == 11 ]] && ok "T15 그 인자가 없거나 --jobs 1 이면 한 번만 돈다" || fail "T15 돈 횟수: 인자 없음 $a · --jobs 1 $b"
 done
 
 # T6 — classify · summarize 는 순수: 같은 입력 → 같은 출력, 파일을 만들지 않는다
@@ -105,7 +143,11 @@ R="$(printf 'test-a\t0\t3\ntest-b\t1\t9\ntest-c\t0\t12\n')"
 a="$(pure rf_summarize <<< "$R")"; b="$(pure rf_summarize <<< "$R")"
 want="$(printf 'ROW\tPASS\t12\ttest-c\nROW\tFAIL\t9\ttest-b\nROW\tPASS\t3\ttest-a\nFAILED\ttest-b\nTOTAL\t2\t1')"
 [[ "$a" == "$b" && "$a" == "$want" ]] && ok "T6 summarize: 오래 걸린 순 표 · 실패 목록 · 합계" || fail "T6 summarize: [$a]"
-[[ -z "$(ls -A "$P")" ]] && ok "T6 두 함수는 파일을 만들지 않는다" || fail "T6 파일 생김: $(ls -A "$P")"
+L="$(printf 'parallel\tx/tests/test-a.sh\nserial\tx/tests/test-b.sh\nparallel\tx/core/tests/test-a.sh')"
+R="$(printf 'tests/test-a.sh\t1\t3\ntests/test-b.sh\t1\t9\ncore/tests/test-a.sh\t0\t2\n')"
+a="$(pure rf_together "$L" <<< "$R")"; b="$(pure rf_together "$L" <<< "$R")"
+[[ "$a" == "$b" && "$a" == "x/tests/test-a.sh" ]] && ok "T6 together: 함께 돌다 실패한 것만 (혼자 돈 실패 · 통과한 것은 빼고)" || fail "T6 together: [$a]"
+[[ -z "$(ls -A "$P")" ]] && ok "T6 세 함수는 파일을 만들지 않는다" || fail "T6 파일 생김: $(ls -A "$P")"
 
 # T12 — 조각 나누기: 빠짐 · 겹침 0, 고르게, 같은 입력 → 같은 출력
 echo "── T12 조각 나누기 ──"

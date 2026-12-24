@@ -10,7 +10,7 @@
 # 애초에 입력에 넣지 않는다.
 #
 # 순수부는 lib/template-digest.sh 의 scv_digest_fold 가 맡는다. 이 스크립트는
-# 파일을 읽어 그 함수에 넘기는 바깥층이다.
+# 파일을 읽어(lib/file-hashes.sh — 프로그램 한 번) 그 함수에 넘기는 바깥층이다.
 #
 # Usage:
 #   compute-template-digest.sh [--template-dir DIR]
@@ -22,6 +22,8 @@ set -uo pipefail
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 # shellcheck source=lib/template-digest.sh
 source "$SCRIPT_DIR/lib/template-digest.sh"
+# shellcheck source=lib/file-hashes.sh
+source "$SCRIPT_DIR/lib/file-hashes.sh"
 
 TEMPLATE_DIR="$SCRIPT_DIR/../template"
 CHECK_FILE=""
@@ -42,29 +44,28 @@ done
 [[ -d "$TEMPLATE_DIR" ]] || { echo "✖ template dir not found: $TEMPLATE_DIR" >&2; exit 1; }
 TEMPLATE_DIR="$( cd "$TEMPLATE_DIR" && pwd )"
 
-hash_one() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
-  else
-    shasum -a 256 "$1" | awk '{print $1}'
-  fi
+# 템플릿 디렉터리 기준 "내용 해시  상대 경로" 줄들. 파일은 한 번에 해싱하고, 심볼릭 링크는 따라가지 않고
+# 링크가 가리키는 문자열 자체를 내용으로 본다 (링크 대상은 우리 소유가 아니다). 줄의 차례는 접을 때 정해진다.
+# 하나라도 해싱하지 못하면 실패한다 — 빈 해시가 섞여도 접으면 64자리 값이 나와, 틀린 지문이 그대로 나간다.
+# @effect template_rows
+# 이유: 지금 폴더의 파일과 링크를 모두 읽는다
+template_rows() {
+  local files links rel target tool hash rows="" out
+  files="$(find . -type f -print)" && links="$(find . -type l -print)" || return 1
+  scv_hash_files . "$files" || return 1
+  [[ -n "$links" ]] || return 0
+  tool="$(scv_sha256_tool)" || return 1
+  while IFS= read -r rel; do
+    target="$(readlink "$rel")" || return 1
+    hash="$(printf 'symlink:%s' "$target" | $tool)"
+    rows="$rows${hash%% *}  $rel"$'\n'
+  done <<< "$links"
+  out="$(scv_rows_match "$links" "$rows" 0-9a-f 64)" || { echo "✖ no SHA-256 for: $out" >&2; return 1; }
+  printf '%s\n' "$out"
 }
 
-# 템플릿 디렉터리 기준 상대 경로 + 파일 내용 해시. 심볼릭 링크는 따라가지 않고
-# 링크가 가리키는 문자열 자체를 내용으로 본다 (링크 대상은 우리 소유가 아니다).
-DIGEST="$(
-  cd "$TEMPLATE_DIR" || exit 1
-  find . \( -type f -o -type l \) -print \
-  | LC_ALL=C sort \
-  | while IFS= read -r rel; do
-      if [[ -L "$rel" ]]; then
-        printf '%s  %s\n' "$(printf 'symlink:%s' "$(readlink "$rel")" | hash_one /dev/stdin)" "$rel"
-      else
-        printf '%s  %s\n' "$(hash_one "$rel")" "$rel"
-      fi
-    done \
-  | scv_digest_fold
-)"
+ROWS="$(cd "$TEMPLATE_DIR" && template_rows)" || { echo "✖ digest computation failed" >&2; exit 1; }
+DIGEST="$({ [[ -z "$ROWS" ]] || printf '%s\n' "$ROWS"; } | scv_digest_fold)"
 
 if [[ -z "$DIGEST" || ! "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
   echo "✖ digest computation failed (got: ${DIGEST:-empty})" >&2

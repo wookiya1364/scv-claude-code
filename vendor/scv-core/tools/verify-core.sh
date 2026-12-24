@@ -21,33 +21,39 @@ for path in VERSION CORE_API TEMPLATE_VERSION core/manifest.json core/actions.js
   [[ -e "$ROOT/$path" ]] || { echo "missing core artifact: $path" >&2; exit 1; }
 done
 
-VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
-CORE_API="$(tr -d '[:space:]' < "$ROOT/CORE_API")"
-TEMPLATE_VERSION="$(tr -d '[:space:]' < "$ROOT/TEMPLATE_VERSION")"
+# 본체를 한 번 싣는 동안 이 도구가 아홉 번쯤 돈다. 그래서 프로그램을 되도록 띄우지 않는다 —
+# 작은 파일은 셸이 바로 읽고, 폴더는 한 번만 훑는다.
+# @effect plain_text
+# 이유: 파일 하나를 읽어 빈칸과 줄바꿈을 뺀 글을 TEXT 에 둔다
+plain_text() { TEXT=""; IFS= read -r -d '' TEXT < "$1" || true; TEXT="${TEXT//[[:space:]]/}"; }
+plain_text "$ROOT/VERSION"; VERSION="$TEXT"
+plain_text "$ROOT/CORE_API"; CORE_API="$TEXT"
+plain_text "$ROOT/TEMPLATE_VERSION"; TEMPLATE_VERSION="$TEXT"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid VERSION: $VERSION" >&2; exit 1; }
 [[ "$CORE_API" == "1" ]] || { echo "unsupported CORE_API: $CORE_API" >&2; exit 1; }
 [[ "$TEMPLATE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || { echo "invalid TEMPLATE_VERSION: $TEMPLATE_VERSION" >&2; exit 1; }
 
-for forbidden_dir in node_modules dist dist-deck coverage .vite .cache; do
-  found="$(find "$ROOT/core" "$ROOT/tools" -type d -name "$forbidden_dir" -print -quit)"
-  [[ -z "$found" ]] \
-    || { echo "development directory leaked into export: ${found#"$ROOT/"}" >&2; exit 1; }
-done
-
-while IFS= read -r generated_deck; do
-  rel="${generated_deck#"$ROOT/"}"
+# 살펴볼 것만 찾는다: 링크 · 있으면 안 되는 폴더 · 만들어진 문서 · 지시문
+found="$(cd "$ROOT" && find core tools \
+  -type l -o \
+  -type d \( -name node_modules -o -name dist -o -name dist-deck -o -name coverage -o -name .vite -o -name .cache \) -o \
+  -type f \( -path 'core/DeckUI/src/deck/decks/*/deck.json' -o -path 'core/protocols/*.md' \) | LC_ALL=C sort)"
+links=() protocol_count=0
+while IFS= read -r rel; do
+  if [[ -L "$ROOT/$rel" ]]; then links+=("$rel"); continue; fi
   case "$rel" in
+    "") ;;
+    core/protocols/*/*.md|core/DeckUI/src/deck/decks/*/*/deck.json) ;;   # 한 칸 더 깊은 것은 보지 않는다
+    core/protocols/*.md) protocol_count=$((protocol_count + 1)) ;;
     core/DeckUI/src/deck/decks/demo-prd/deck.json|\
     core/DeckUI/src/deck/decks/refund/deck.json) ;;
-    *) echo "generated DeckUI deck leaked into export: $rel" >&2; exit 1 ;;
+    core/DeckUI/src/deck/decks/*/deck.json) echo "generated DeckUI deck leaked into export: $rel" >&2; exit 1 ;;
+    *) echo "development directory leaked into export: $rel" >&2; exit 1 ;;
   esac
-done < <(
-  find "$ROOT/core/DeckUI/src/deck/decks" -mindepth 2 -maxdepth 2 \
-    -type f -name deck.json 2>/dev/null | LC_ALL=C sort
-)
+done <<< "$found"
 
-while IFS= read -r link; do
+for link in ${links[@]+"${links[@]}"}; do
   target="$(readlink "$ROOT/$link")"
   [[ "$target" != /* ]] || { echo "absolute symlink is forbidden: $link" >&2; exit 1; }
   [[ ! -d "$ROOT/$link" ]] \
@@ -61,7 +67,7 @@ while IFS= read -r link; do
     *) echo "symlink escapes export root: $link -> $target" >&2; exit 1 ;;
   esac
   [[ -e "$resolved" ]] || { echo "broken symlink: $link" >&2; exit 1; }
-done < <(cd "$ROOT" && find core tools -type l | LC_ALL=C sort)
+done
 
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "$ROOT" && sha256sum -c SHA256SUMS >/dev/null)
@@ -72,12 +78,16 @@ else
   exit 1
 fi
 
-action_count="$(grep -c '"id":' "$ROOT/core/actions.json")"
-protocol_count="$(find "$ROOT/core/protocols" -maxdepth 1 -type f -name '*.md' | wc -l | tr -d '[:space:]')"
-[[ "$action_count" -eq 23 ]] || { echo "expected 23 actions, got $action_count" >&2; exit 1; }
+# 액션 수와, 어댑터가 맡아야 하는 두 액션의 주인(그 액션의 이름 줄부터 넷째 줄 아래까지)을 한 번에 읽는다
+actions="$(awk '
+  /"id":/ { n++ }
+  /"id": "update"/ { update = NR + 4 }
+  /"id": "set-models"/ { models = NR + 4 }
+  /"owner": "adapter"/ { if (NR <= update) update_ok = 1; if (NR <= models) models_ok = 1 }
+  END { print n + 0, update_ok + 0, models_ok + 0 }' "$ROOT/core/actions.json")"
+[[ "${actions%% *}" -eq 23 ]] || { echo "expected 23 actions, got ${actions%% *}" >&2; exit 1; }
 [[ "$protocol_count" -eq 23 ]] || { echo "expected 23 protocols, got $protocol_count" >&2; exit 1; }
-grep -q '"owner": "adapter"' <<<"$(grep -A4 '"id": "update"' "$ROOT/core/actions.json")"
-grep -q '"owner": "adapter"' <<<"$(grep -A4 '"id": "set-models"' "$ROOT/core/actions.json")"
+[[ "${actions#* }" == "1 1" ]] || { echo "update and set-models must be owned by the adapter" >&2; exit 1; }
 [[ ! -e "$ROOT/core/scripts/update.sh" && ! -e "$ROOT/core/scripts/apply-model-policy.sh" ]] \
   || { echo "adapter-owned entrypoint leaked into core scripts" >&2; exit 1; }
 
@@ -86,7 +96,7 @@ if [[ -f "$ROOT/core/host-profile.env" ]]; then
 fi
 
 if [[ -f "$ROOT/core.lock.json" ]]; then
-  artifact_value="$(sed -n 's/^[[:space:]]*"artifact_sha256":[[:space:]]*//p' "$ROOT/core.lock.json" | sed 's/,[[:space:]]*$//' | head -1)"
+  artifact_value="$(awk 'sub(/^[ \t]*"artifact_sha256":[ \t]*/, "") { sub(/,[ \t]*$/, ""); print; exit }' "$ROOT/core.lock.json")"
   [[ "$artifact_value" == "null" || "$artifact_value" =~ ^\"[0-9a-f]{64}\"$ ]] \
     || { echo "invalid artifact_sha256 in core.lock.json" >&2; exit 1; }
 fi

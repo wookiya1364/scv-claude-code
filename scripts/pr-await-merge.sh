@@ -6,7 +6,7 @@
 #   --no-merge   기다리기만 하고 합치지 않는다
 #
 # 환경: GH_TOKEN(gh 가 쓰는 토큰) · GITHUB_REPOSITORY(owner/repo — 러너가 오지 않은 작업을 다시 돌릴 때 쓴다)
-# 끝 코드: 0 합쳤다(--no-merge 면 합칠 수 있다) · 1 검사 실패 · 충돌 · 초안 · 시간 초과 · 합치기 실패 · 2 잘못된 인자
+# 끝 코드: 0 합쳤다(다른 쪽이 이미 합친 것도. --no-merge 면 합칠 수 있다) · 1 검사 실패 · 충돌 · 초안 · 시간 초과 · 합치기 실패 · 2 잘못된 인자
 # 합치기 명령이 GitHub 서버의 잠깐 오류로 실패하면 네 번까지 다시 한다(0.130.0+). 거절은 한 번에 실패한다.
 #
 # 래퍼가 본체를 싣는 PR 을 사람 손 없이 합칠 때 쓴다. 기다리는 구간은 예전 승격 실행에 있던 것을 그대로 옮겼다 —
@@ -54,8 +54,16 @@ pr_await_mergeable() {
   # macOS pool is short a job can wait for a machine far longer than it runs. A check that ran and failed
   # still stops at once.
   while [ "$waited" -lt 1800 ] && [ "$total" -lt 5400 ]; do
-    json="$(gh pr view "$number" --json mergeStateStatus,statusCheckRollup 2>/dev/null || true)"
+    json="$(gh pr view "$number" --json mergeStateStatus,statusCheckRollup,state 2>/dev/null || true)"
     if [ -n "$json" ]; then
+      # Somebody else may merge it while this waits — a Mac that ran the checks no runner came for merges the PR
+      # itself (tools/mac-gap.sh). GitHub answers UNKNOWN for a merged PR for good: fed the recorded state of one
+      # (2026-12-24), this loop waited its whole 1800s and failed, and the release after it would not have gone out.
+      if [ "$(printf '%s' "$json" | jq -r '.state // "OPEN"')" = MERGED ]; then
+        echo "#${number} is already merged — nothing to wait for."
+        ALREADY=1
+        return 0
+      fi
       state="$(printf '%s' "$json" | jq -r '.mergeStateStatus // "UNKNOWN"')"
       # Two shapes share this list: a check run carries status+conclusion,
       # a commit status carries state only. Read both or half the CI is
@@ -156,9 +164,10 @@ pr_await_mergeable() {
 pr_merge_patient() {
   # The merge call (0.130.0). On 2026-12-17 every check of a wrapper's sync PR had passed and the one merge call got
   # "GraphQL: Something went wrong while executing your query"; the run failed and nothing was released. A short
-  # server error is tried again: four calls in all, 15 · 30 · 60 seconds apart. Before each new call the PR's state
-  # is read — an error answer to a merge that went through must not start a second merge. A real refusal (a
-  # conflict, a draft, a required check) and an answer this does not know still fail at the first call.
+  # server error is tried again: four calls in all, 15 · 30 · 60 seconds apart. After every failed call the PR's state
+  # is read first — it may be merged all the same: the error came after the merge went through, or somebody else merged
+  # it in between and GitHub refused this one. Otherwise a real refusal (a conflict, a draft, a required check) and an
+  # answer this does not know still fail at the first call.
   local number="$1" tries=0 max=4 nap=15 out="" state=""
   while :; do
     tries=$((tries + 1))
@@ -167,14 +176,14 @@ pr_merge_patient() {
       return 0
     fi
     [ -z "$out" ] || printf '%s\n' "$out"
-    if [ "$(scv_pr_merge_fail_kind "$out")" != again ]; then
-      echo "::error::Could not merge #${number}."
-      return 1
-    fi
     state="$(gh pr view "$number" --json state 2>/dev/null | jq -r '.state // empty' 2>/dev/null || true)"
     if [ "$state" = MERGED ]; then
       echo "GitHub answered the merge of #${number} with an error, but the pull request is merged."
       return 0
+    fi
+    if [ "$(scv_pr_merge_fail_kind "$out")" != again ]; then
+      echo "::error::Could not merge #${number}."
+      return 1
     fi
     if [ "$tries" -ge "$max" ]; then
       echo "::error::Could not merge #${number}: GitHub's server error stayed over ${tries} tries. The checks passed; merge it by hand or re-run this job."
@@ -211,11 +220,12 @@ if [[ -z "$HEAD_REF" || -z "$BASE_REF" ]]; then
   exit 1
 fi
 
+ALREADY=0   # 1 = 기다리는 동안(또는 그 전에) 다른 쪽이 이미 합쳐 놓았다 — 합치기 명령을 부르지 않는다
 pr_await_mergeable "$NUMBER" "$HEAD_REF" "$BASE_REF" || exit 1
 
-if [[ $MERGE -eq 0 ]]; then
+if [[ $MERGE -eq 0 && $ALREADY -eq 0 ]]; then
   echo "#${NUMBER} (${HEAD_REF} → ${BASE_REF}) is mergeable — not merging (--no-merge)."
   exit 0
 fi
-pr_merge_patient "$NUMBER" || exit 1
+[[ $ALREADY -eq 1 ]] || pr_merge_patient "$NUMBER" || exit 1
 echo "Merged #${NUMBER} (${HEAD_REF} → ${BASE_REF})."
