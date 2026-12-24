@@ -66,15 +66,20 @@ for f in "${FILES[@]}"; do
   [[ -f "$f" ]] || { echo "guidance-filter: file not found: $f" >&2; exit 2; }
 done
 
+# Case-mismatched marker variants would silently survive the filter (and leak
+# into deck renders) — reject them outright instead of ignoring them. They are
+# rare: look at all files at once, and at each file only when there is one.
+ANY_CASE='<!--[ \t]*/?[ \t]*scv:guidance[ \t]*-->'
+BAD_CASE_SOMEWHERE="$(grep -hiE "$ANY_CASE" "${FILES[@]}" | grep -v 'SCV:GUIDANCE' || true)"
+
 # Validate one file's markers. Prints "<guidance_lines> <total_lines>" on
 # success (marker lines excluded from both counts); a clear error to stderr
 # and exit 3 on any unpaired / nested / malformed marker.
 lint_file() {
   local file="$1"
-  # Case-mismatched marker variants would silently survive the filter (and leak
-  # into deck renders) — reject them outright instead of ignoring them.
-  local bad_case
-  bad_case="$(grep -inE '<!--[ \t]*/?[ \t]*scv:guidance[ \t]*-->' "$file" | grep -v 'SCV:GUIDANCE' | head -3 || true)"
+  local bad_case=""
+  [[ -z "$BAD_CASE_SOMEWHERE" ]] \
+    || bad_case="$(grep -inE "$ANY_CASE" "$file" | grep -v 'SCV:GUIDANCE' | head -3 || true)"
   if [[ -n "$bad_case" ]]; then
     printf '✖ %s: case-mismatched SCV:GUIDANCE marker (markers are case-sensitive):\n%s\n' \
       "$file" "$bad_case" >&2

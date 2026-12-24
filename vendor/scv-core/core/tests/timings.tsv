@@ -116,7 +116,8 @@ tests/test-actions.sh	1
 tests/test-turn-cost.sh	2
 tests/test-check-readme.sh	8
 tests/test-ci-plan.sh	1
-tests/test-mac-gap.sh	2
+tests/test-mac-gap.sh	25
+tests/test-mac-wrapper.sh	21
 tests/test-deck-runtime.sh	12
 tests/test-guard-consistency.sh	1
 tests/test-host-neutral.sh	1
@@ -124,9 +125,11 @@ tests/test-host-runtime-materialization.sh	21
 tests/test-legacy-state.sh	2
 tests/test-profile-and-export.sh	26
 tests/test-promote-wait.sh	28
+tests/test-release-program.sh	20
 tests/test-release-verify.sh	2
 tests/test-state-index.sh	6
 tests/test-sync-dry-run.sh	1
+tests/test-vendor-tools.sh	8
 core/tests/test-turn-check-commits.sh	8
 core/tests/test-turn-check-fast-end.sh	12
 core/tests/test-comments-to-catalog.sh	10

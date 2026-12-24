@@ -20,10 +20,22 @@ done
 TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 "$TOOL_DIR/validate-host-profile.sh" --profile "$PROFILE" >/dev/null
 
+# The profile is read once. A key that is listed twice has the value of its first line.
+PROFILE_LINES=()
+while IFS= read -r line || [[ -n "$line" ]]; do PROFILE_LINES+=("$line"); done < "$PROFILE"
+# @effect profile_has
+# 이유: 읽어 둔 PROFILE_LINES 를 본다 — 그 키의 줄이 있으면 0
+profile_has() {
+  local line
+  for line in "${PROFILE_LINES[@]}"; do [[ "$line" != "$1="* ]] || return 0; done
+  return 1
+}
 profile_get() {
   local key="$1"
-  local value
-  value="$(awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$PROFILE")"
+  local value="" line
+  for line in "${PROFILE_LINES[@]}"; do
+    [[ "$line" != "$key="* ]] || { value="${line#*=}"; break; }
+  done
   if [[ ${#value} -ge 2 ]]; then
     if [[ "${value:0:1}" == "'" && "${value: -1}" == "'" ]] \
       || [[ "${value:0:1}" == '"' && "${value: -1}" == '"' ]]; then
@@ -62,68 +74,71 @@ text_files() {
   \) -print0
 }
 
-TEXT_FILES=()
-while IFS= read -r -d '' file; do
-  TEXT_FILES+=("$file")
-done < <(text_files)
-
 # A dollar-prefixed action sigil (for example "$scv") is valid user-facing
 # syntax but is also shell parameter syntax. Materialized shell files bind the
 # parameter to its own literal spelling. Expansion inside unquoted and
 # double-quoted output contexts therefore emits the intended sigil, while
 # single-quoted contexts remain literal without extra backslashes.
-ACTION_SIGIL_VAR=""
+# text_files() prunes template/: template payloads (incl. template/hooks/*.sh)
+# are project/wrapper-facing canonical files — no host rewriting ever runs on
+# them, so the sigil never appears there and the declaration must not either
+# (profiles must materialize an identical template/ tree).
+SIGIL_DECL=""
 if [[ "$ACTION_TEMPLATE" =~ ^\$([A-Za-z_][A-Za-z0-9_]*):\{action\}$ ]]; then
-  ACTION_SIGIL_VAR="${BASH_REMATCH[1]}"
-  SIGIL_DECL="${ACTION_SIGIL_VAR}='\$${ACTION_SIGIL_VAR}'"
-  SHELL_FILES=()
-  # template/ is pruned for the same reason text_files() prunes it: template
-  # payloads (incl. template/hooks/*.sh) are project/wrapper-facing canonical
-  # files — no host rewriting ever runs on them, so the sigil never appears
-  # there and the declaration must not either (profiles must materialize an
-  # identical template/ tree).
-  while IFS= read -r -d '' file; do
-    SHELL_FILES+=("$file")
-  done < <(find "$CORE_ROOT" -path "$CORE_ROOT/template" -prune -o -type f -name '*.sh' -print0)
-  if [[ ${#SHELL_FILES[@]} -gt 0 ]]; then
-    SIGIL_DECL_VALUE="$SIGIL_DECL" \
-      perl -0pi -e 's/\A(#![^\n]*\n)/$1$ENV{SIGIL_DECL_VALUE}\n/' \
-      "${SHELL_FILES[@]}"
-  fi
+  SIGIL_DECL="${BASH_REMATCH[1]}='\$${BASH_REMATCH[1]}'"
 fi
 
 actions=(
   help status promote work codegen deck update regression report sync
   install-deps workspace handoff set-models install
 )
+# Every literal and its rendering, in the order they are applied to each file.
+# The order decides the result: "action:work" also rewrites the head of
+# "action:workspace". One perl run applies them all, after the sigil line of a
+# shell file; a run per literal would rewrite every file of the core 20 times.
+REWRITES=()
+# @effect rewrite
+# 이유: 바꿀 말과 바뀔 말 한 쌍을 REWRITES 목록 끝에 더한다
+rewrite() {
+  local n=$((${#REWRITES[@]} / 2))
+  REWRITES+=("SCV_REWRITE_FROM_$n=$1" "SCV_REWRITE_TO_$n=$2")
+}
 for action in "${actions[@]}"; do
-  rendered="${ACTION_TEMPLATE//\{action\}/$action}"
-  if [[ ${#TEXT_FILES[@]} -gt 0 ]]; then
-    ACTION_ID="$action" ACTION_RENDERED="$rendered" \
-      perl -pi -e 's/\Qaction:$ENV{ACTION_ID}\E/$ENV{ACTION_RENDERED}/g' \
-      "${TEXT_FILES[@]}"
-  fi
+  rewrite "action:$action" "${ACTION_TEMPLATE//\{action\}/$action}"
 done
+rewrite "the host agent" "$HOST_LABEL"
+rewrite "SCV_CORE_ROOT" "$ROOT_ENV"
+rewrite "{{SCV_ARGS}}" "$ARGUMENT_RENDERED"
+rewrite "{{SCV_HOST_ARGUMENT_CONTEXT}}" "$HOST_ARGUMENT_CONTEXT"
+# The file names come on stdin: a tree with installed packages has thousands of
+# them, more than a command line can hold (1 MB on macOS). $^I = "" is perl -i,
+# which complains when the command line names no file.
+text_files \
+  | env "${REWRITES[@]}" SCV_REWRITE_COUNT=$((${#REWRITES[@]} / 2)) SCV_SIGIL_DECL="$SIGIL_DECL" \
+    perl -0777 -pe '
+      BEGIN {
+        @ARGV = split /\0/, do { local $/; <STDIN> } or exit;
+        $^I = "";
+        for my $n (0 .. $ENV{SCV_REWRITE_COUNT} - 1) {
+          my $from = $ENV{"SCV_REWRITE_FROM_$n"};
+          push @rewrites, [qr/\Q$from\E/, $ENV{"SCV_REWRITE_TO_$n"}];
+        }
+      }
+      s/\A(#![^\n]*\n)/$1$ENV{SCV_SIGIL_DECL}\n/ if length $ENV{SCV_SIGIL_DECL} and $ARGV =~ /\.sh\z/;
+      for my $r (@rewrites) { s/$r->[0]/$r->[1]/g }'
 
-if [[ ${#TEXT_FILES[@]} -gt 0 ]]; then
-  HOST_LABEL_VALUE="$HOST_LABEL" \
-    perl -pi -e 's/\Qthe host agent\E/$ENV{HOST_LABEL_VALUE}/g' "${TEXT_FILES[@]}"
-  ROOT_ENV_VALUE="$ROOT_ENV" \
-    perl -pi -e 's/\QSCV_CORE_ROOT\E/$ENV{ROOT_ENV_VALUE}/g' "${TEXT_FILES[@]}"
-  ARGUMENT_RENDERED_VALUE="$ARGUMENT_RENDERED" \
-    perl -pi -e 's/\Q{{SCV_ARGS}}\E/$ENV{ARGUMENT_RENDERED_VALUE}/g' "${TEXT_FILES[@]}"
-  HOST_ARGUMENT_CONTEXT_VALUE="$HOST_ARGUMENT_CONTEXT" \
-    perl -pi -e 's/\Q{{SCV_HOST_ARGUMENT_CONTEXT}}\E/$ENV{HOST_ARGUMENT_CONTEXT_VALUE}/g' \
-    "${TEXT_FILES[@]}"
+PROTOCOL_FILES=()
+if [[ -d "$CORE_ROOT/protocols" ]]; then
+  while IFS= read -r -d '' protocol; do
+    PROTOCOL_FILES+=("$protocol")
+  done < <(find "$CORE_ROOT/protocols" -type f -name '*.md' -print0)
 fi
 
-if [[ "$ARGUMENT_STYLE" == "template-string" && -d "$CORE_ROOT/protocols" ]]; then
+if [[ "$ARGUMENT_STYLE" == "template-string" && ${#PROTOCOL_FILES[@]} -gt 0 ]]; then
   # A dynamic `!` fence executes before the model sees the prompt. Raw template
   # text must never share that execution surface, so Claude-style projections
   # contain ordinary Bash examples for the agent to invoke after safe parsing.
-  while IFS= read -r -d '' protocol; do
-    perl -pi -e 's/^([ \t]*)```![ \t]*$/$1```bash/' "$protocol"
-  done < <(find "$CORE_ROOT/protocols" -type f -name '*.md' -print0)
+  perl -pi -e 's/^([ \t]*)```![ \t]*$/$1```bash/' "${PROTOCOL_FILES[@]}"
 fi
 
 # Guidance-ablation injection filter (v0.22.0+). SCV_GUIDANCE=minimal strips
@@ -133,15 +148,9 @@ fi
 # The filter validates ALL protocol markers in every mode and aborts the whole
 # materialization on an unpaired/nested marker (fail-closed: a partial
 # injection is never produced).
-if [[ -d "$CORE_ROOT/protocols" && -f "$CORE_ROOT/scripts/guidance-filter.sh" ]]; then
-  PROTOCOL_FILES=()
-  while IFS= read -r -d '' protocol; do
-    PROTOCOL_FILES+=("$protocol")
-  done < <(find "$CORE_ROOT/protocols" -type f -name '*.md' -print0)
-  if [[ ${#PROTOCOL_FILES[@]} -gt 0 ]]; then
-    bash "$CORE_ROOT/scripts/guidance-filter.sh" \
-      --mode "${SCV_GUIDANCE:-full}" --in-place "${PROTOCOL_FILES[@]}"
-  fi
+if [[ ${#PROTOCOL_FILES[@]} -gt 0 && -f "$CORE_ROOT/scripts/guidance-filter.sh" ]]; then
+  bash "$CORE_ROOT/scripts/guidance-filter.sh" \
+    --mode "${SCV_GUIDANCE:-full}" --in-place "${PROTOCOL_FILES[@]}"
 fi
 
 {
@@ -162,7 +171,7 @@ fi
           || "$key" == "SCV_JUDGE_COMMAND" || "$key" == "SCV_CHOICE_REJECTED_PREFIX" || "$key" == "SCV_DECKUI_DIR" || "$key" == "SCV_STEP_TOOL" \
           || "$key" == "SCV_STEP_TOOL_ON_FILE" || "$key" == "SCV_STEP_TOOL_ON_MARK" || "$key" == "SCV_EFFORT_LOG_KEY" || "$key" == "SCV_DRAW_TOOL" \
           || "$key" == "SCV_LEAD_AGENT_TOOL" || "$key" == "SCV_LEAD_SCREEN_TOOLS" || "$key" == "SCV_LEAD_SESSION_TOOL" ) && -z "$value" ]] \
-      && ! grep -q "^$key=" "$PROFILE"; then
+      && ! profile_has "$key"; then
       continue
     fi
     printf '%s=%s\n' "$key" "$value"
