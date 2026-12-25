@@ -74,6 +74,13 @@ other document refers to "Top-level rules" instead of restating it.
   `SCV_DELEGATE_EFFORT` (default `off`; `on` sends deep questions to a
   background investigator when the host ships one — the session's effort is
   never changed).
+- **SCV can be switched off in one project** (v0.138.0+, on by default): the
+  switch in the SCV pane, or `bash "<core>/scripts/power.sh" off` — only when
+  the person asks for it. From the next message everything SCV does by itself
+  here stops: rule texts, checks, records, and the refusal of an agent's push,
+  PR or deletion. An SCV action the person calls still runs and says in one
+  line that SCV is off. Only this project on this computer is off — teammates
+  keep theirs. `power.sh on` brings it back.
 - **Answers lead plain.** A bold topic line, the result first in a short lead
   without a bullet, then bullets (connected reasoning as one short paragraph); code
   values only when asked.

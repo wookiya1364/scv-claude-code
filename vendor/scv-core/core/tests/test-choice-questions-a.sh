@@ -296,6 +296,10 @@ done
 R="$(new_repo t8)"
 o="$(hook_p "$R" "$WORK/profile-pick.env" "안녕")"
 [[ "$(grep -c '^\[SCV choices\] Ask decisions with PickTool' <<<"$o")" == 1 ]] && ok "사람 턴: 한 줄 실림" || fail "T8 사람 턴: $(head -3 <<<"$o")"
+# 질문마다 어느 계획의 일인지 적는 법(contracts/choices.md 11) — 그 바로 아래에 한 줄, 180바이트 안. 답이 맞는 계획에 가는 것은 test-turn-plan-check T67 ~ T71
+pl="$(bash -c 'source "$1"; scv_choice_plans_line PickTool' _ "$LIB")"; none="$(bash -c 'source "$1"; scv_choice_plans_line ""' _ "$LIB")"; n="$(printf '%s\n' "$pl" | wc -c | tr -d ' ')"
+[[ "$pl" == '[SCV choices] '*'metadata.source, in order: '*' (no date-author; - = no plan; '* && -z "$none" && $n -le 180 && "$(grep -A1 'Ask decisions with PickTool' <<<"$o" | tail -n 1)" == "$pl" ]] \
+  && grep -qF '`metadata.source`' "$RULE" && ok "질문마다 계획 이름을 적는 법: 바로 아래 한 줄(${n}B), 도구가 없으면 없음" || fail "T8 계획 이름 줄: ${n}B 도구 없음=[$none] $(grep -A1 'Ask decisions with PickTool' <<<"$o" | tail -n 1)"
 R="$(new_repo t8b)"; hook_p "$R" "$WORK/profile-full.env" "로그인 고쳐" >/dev/null; reg_full "$R" >/dev/null
 stop_p "$R" "$WORK/profile-full.env" "$(printf '%s\n\n%s' "$QUOTE" "끝.")" false >/dev/null
 o="$(hook_p "$R" "$WORK/profile-full.env" $'<machine-event>\n<status>completed</status>\n</machine-event>')"

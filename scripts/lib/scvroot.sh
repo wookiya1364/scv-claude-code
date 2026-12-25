@@ -129,11 +129,16 @@ scv_root_dir() {
 # 함수들에 넘기는 바깥층이다 — 경계를 넘지 말 것.
 # shellcheck source=template-digest.sh
 source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/template-digest.sh"
+# 이 프로젝트에서 SCV 를 켜고 끄는 값. 없어도(불완전한 배포본) 액션은 돈다.
+# shellcheck source=power.sh
+source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/power.sh" 2>/dev/null || true
 
 # 예전 이름을 쓰는 호출부가 남아 있어도 깨지지 않게 남겨 둔다.
 _scv_ver_lt() { scv_ver_lt "$@"; }
 
 scv_autosync() {
+  # 액션은 모두 시작할 때 이 함수를 지난다 — SCV 를 꺼 둔 프로젝트면 그 사실을 여기서 한 줄로 알린다(부른 명령은 그대로 돈다)
+  ! declare -F scv_power_tell >/dev/null 2>&1 || scv_power_tell "${1:-}"
   [[ -n "${SCV_AUTOSYNC_RUNNING:-}" ]] && return 0
   # Claim the whole process tree, not just the sync invocation: one action
   # script spawns several helpers (status → readpath ×4), each of which

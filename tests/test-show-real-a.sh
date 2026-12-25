@@ -56,7 +56,8 @@ grep -qF '[SCV 실체 보여 주기]' <<<"$B1" && grep -qF '처음 돌아가는 
   && ok "안내 문구가 실린다(처음 돌아가는 순간 · 실제 실행 · 확인 질문 · 설명 한두 줄)" || fail "T1 문구: [$B1]"
 grep -qF 'contracts/show-real.md' <<<"$B1" && ok "본문 계약 경로를 가리킨다" || fail "T1 계약 경로"
 [[ "$(printf '%s\n' "$B1" | grep -c .)" == 3 ]] && ok "안내는 세 줄" || fail "T1 줄 수: $(printf '%s\n' "$B1" | grep -c .)"
-_lc="$(printf '%s\n' "$O1" | grep -n '^\[SCV choices\]' | head -1 | cut -d: -f1)"; _ls="$(printf '%s\n' "$O1" | grep -n '^\[SCV 실체 보여 주기\]' | head -1 | cut -d: -f1)"
+# 고르게 할 때 안내는 두 줄이다(고르게 하는 법 · 질문마다 계획 이름을 적는 법) — 그 마지막 줄에서 센다
+_lc="$(printf '%s\n' "$O1" | grep -n '^\[SCV choices\]' | tail -1 | cut -d: -f1)"; _ls="$(printf '%s\n' "$O1" | grep -n '^\[SCV 실체 보여 주기\]' | head -1 | cut -d: -f1)"
 [[ -n "$_lc" && -n "$_ls" && "$_ls" == "$((_lc + 1))" ]] && ok "고르게 할 때 줄 바로 뒤에 실린다" || fail "T1 자리: choices=$_lc show-real=$_ls"
 _bc="$(printf '%s' "$B1" | wc -c | tr -d ' ')"
 # 상한 640 → 760B: 검토 시점 문구(계획 20261009-wookiya1364-show-real-at-checkpoint)를 더해 선택 창 블록이 742B — 매 턴 전체 상한

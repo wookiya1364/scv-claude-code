@@ -450,6 +450,28 @@ long="안 셋을 그렸습니다.${NL}$(printf -- '- 자세한 설명 줄입니�
 end_hook "$R" s1 A "$long"; end_hook "$R" s1 B "표를 고쳤습니다."
 eq "T18 끝 줄의 증거 칸에 갈래가, 까닭 칸에 첫 줄이 있다" "A${T}said:ask${T}안 셋을 그렸습니다.${NL}B${T}-${T}표를 고쳤습니다." "$(ledger "$R" | awk -F'\t' -v OFS='\t' '$1 == "end" { print $4, $8, $9 }')"
 
+# ---------- T19. 저절로 생겨 단계가 없는 계획은 에이전트의 끝에 맞춰 닫히고, 일이 다시 가면 열린다 ----------
+state_of() { sed -n 's/^status: //p' "$1/PLAN.md" 2>/dev/null | head -n 1; }
+R="$(new_repo t19)"; launch_hook "$R" s1 A "소리 파일을 고쳐라"
+(cd "$R" && bash "$CORE/scripts/record.sh" edit-first --session s1 --agent A src/x.txt >/dev/null 2>&1)
+AP="$R/scv/promote/20261215-auto-A"
+eq "T19 계획 없이 맡은 에이전트가 코드를 고치면 단계 없는 계획이 생긴다" "draft 0" "$(state_of "$AP") $(grep -cE '^[0-9]+\. ' "$AP/PLAN.md")"
+end_hook "$R" s1 A "소리를 고쳤습니다."
+eq "T19 그 에이전트가 끝나면 계획도 완료가 된다" "done" "$(state_of "$AP")"
+msg_hook "$R" "$(resumed s1 A "표도" "표도 고쳐라")" >/dev/null
+eq "T19 일이 다시 가면 다시 열린다" "draft" "$(state_of "$AP")"
+end_hook "$R" s1 A "표를 고쳤습니다. 그림 둘이 남았습니다."
+eq "T19 할 일을 남기고 끝나면 열린 채 남는다" "draft" "$(state_of "$AP")"
+launch_hook "$R" s1 B "$P 의 4단계를 맡는다"; PLAN_WAS="$(cat "$R/scv/promote/$P/PLAN.md")"; end_hook "$R" s1 B "고쳤습니다."
+eq "T19 사람이 쓴 계획은 끝 훅이 고치지 않는다" "$PLAN_WAS" "$(cat "$R/scv/promote/$P/PLAN.md")"
+# 끝 훅이 끊겨 끝 줄이 빠졌으면, 그 줄을 채울 때 닫는다
+R="$(new_repo t19f)"; TR="$WORK/t19-log/s1.jsonl"; AP="$R/scv/promote/20261215-auto-A"; mkdir -p "$WORK/t19-log/s1/subagents" "$AP"; : > "$TR"
+printf -- '---\ntitle: t\nstatus: draft\norigin: auto\n---\n\n# t\n\n## 변경 이력\n\n- **2026-12-15 접수** — 맡긴 일\n  - 에이전트: A\n' > "$AP/PLAN.md"
+{ row launch 100 A "$TP" "맡긴 일" auto; row made 110 A 20261215-auto-A - -; } > "$R/scv/journal/.lead-ledger"
+printf '%s\n' "$OVER" > "$WORK/t19-log/s1/subagents/agent-A.jsonl"
+lead "$R" fill-ends --session s1 --transcript "$TR"
+eq "T19 빠진 끝 줄을 채울 때도 닫는다" "1 done" "$(kinds "$R" end) $(state_of "$AP")"
+
 echo
 echo "PASS $pass · FAIL $failc"
 [[ "$failc" -eq 0 ]]

@@ -2,6 +2,7 @@
 # lib/choices.sh — 고르게 할 때 규칙(contracts/choices.md)의 순수부. 효과(호스트 설정 읽기 · 경고 쓰기)는 scripts/choice-gate.sh.
 #
 #   scv_choice_line <도구 이름>                → 매 턴 안내 한 줄 | 빈 값(도구가 없으면)
+#   scv_choice_plans_line <도구 이름>          → 질문마다 계획 이름을 적으라는 안내 한 줄 | 빈 값(도구가 없으면)
 #   scv_answer_body <답>                       → 코드 블록과 인용 줄(다시 쓴 요청 등)을 뺀 본문
 #   scv_asks_in_text <본문>                    → 1(글로 묻거나 번호로 고르게 하면서 끝남) | 0
 #   scv_choice_gate <묻나> <도구 이름> <이미 전달> → ok | block | warn
@@ -113,6 +114,17 @@ scv_choice_line() {
   fi
   # 매 턴 실리는 줄 — 래퍼(요구 항목 블록 약 1.5KB)와 함께 매 턴 글 상한(test-help-rewrite-only 의 "매 턴 글 크기", 이어지는 턴 4,000B) 안. 요지만, 전문은 규칙 문서.
   printf '%s\n' "[SCV choices] Ask decisions with $tool, never in text: recommended option first; each option: how it avoids its own problems; over 4 questions, split; over 4 options, two steps; names, suggested values; cancelled, stop. Next step is no decision (bar first-run check): unblocked, go on; work done, state it unasked. Summary box: recap only. Box asks refused, text flagged (contracts/choices.md)."
+}
+
+# @pure
+# 역할: 선택지 도구 이름으로, 묻는 세션이 질문마다 어느 계획의 일인지 적는 법 한 줄을 만든다 — 답이 그 계획에 적히게(contracts/choices.md 11; 도구 이름이 비면 아무것도 내지 않는다)
+# 종류: 조립
+# 예: "" → ""
+# 예: "PickTool" → "[SCV choices] Name each question's plan in metadata.source, in order: login-fix+new-menu,login-fix,- (no date-author; - = no plan; omit while it is not made yet)."
+# 사람은 이 칸이 다 적혀야 질문을 본다 — 그래서 짧은 이름만 적게 하고(질문 셋에 토큰 30개쯤), 줄도 160바이트 안팎으로 둔다.
+scv_choice_plans_line() {
+  [[ -n "${1:-}" ]] || return 0
+  printf '%s\n' "[SCV choices] Name each question's plan in metadata.source, in order: login-fix+new-menu,login-fix,- (no date-author; - = no plan; omit while it is not made yet)."
 }
 
 # @pure

@@ -32,6 +32,14 @@ while [[ ! -d "$_scv_root/scv" ]]; do
 done
 cd "${_scv_root:-/}" 2>/dev/null || exit 0
 # <<< scv-project-root
+# >>> scv-power — keep these lines the same in every hook (tests/test-power.sh checks it; only the last word of the call differs)
+# A person can switch SCV off for this one project (scripts/power.sh). The switch is read once per message and kept for that turn:
+# quiet → this hook does nothing; loose (switched off in the middle of the turn) → it works as before but never holds the turn.
+SCV_POWER=run
+# shellcheck disable=SC1090
+source "${SCV_CORE_ROOT:-${BASH_SOURCE[0]%/*}/../..}/scripts/lib/power.sh" 2>/dev/null && scv_power_gate prompt
+[[ "$SCV_POWER" != quiet ]] || exit 0
+# <<< scv-power
 
 # Plain-language reminder (v0.31.0+). This hook's stdout is the one channel that
 # reaches the model on EVERY turn, commands or not — both hosts add it to the

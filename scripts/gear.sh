@@ -49,6 +49,9 @@ set -uo pipefail
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 # shellcheck source=lib/gear.sh
 source "$SCRIPT_DIR/lib/gear.sh"
+# SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh) — 부른 명령은 그대로 돈다
+# shellcheck source=lib/power.sh
+source "$SCRIPT_DIR/lib/power.sh" && scv_power_tell
 
 GDIR="${SCV_GEARS_DIR:-scv/gears}"
 TDIR="$GDIR/teeth"

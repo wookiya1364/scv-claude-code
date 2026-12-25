@@ -9,6 +9,8 @@
 #                                                              끝 훅: 되돌릴 이유 글을 낸다(아무것도 안 내면 끝나도 된다)
 #   record.sh reattach   --agent <A> <계획 이름>               잘못 붙은 접수 줄을 맞는 계획으로 옮긴다(장부도 그 계획을 따른다)
 #   record.sh notice                                           지휘 세션의 다음 턴에 실을 글(한 번 읽으면 비운다)
+#   record.sh renew      --session <S>                         SCV 를 껐다가 다시 켰다(power.sh) — 이 세션에서 도는 에이전트마다 지금 모습을
+#                                                              새 바탕으로 찍는다. 꺼져 있던 동안 바뀐 파일을 적으라고 되돌리지 않게
 #
 # 판정과 글은 lib/plan-record.sh 의 순수함수가 하고 여기는 읽기 · 쓰기만 한다. 되돌림 한도는 SCV_RECORD_BACK_CAP(기본 2).
 # 대조가 스스로 실패하면(git 없음 · 파일이 너무 많음 · 쓸 수 없음) 에이전트를 막지 않고 "확인 못 함"을 남긴다. 어떤 실패도 exit 0.
@@ -348,6 +350,17 @@ others_running() {
     ($1 == "launch" || $1 == "resume") { run[$4] = 1 }
     ($1 == "end" || $1 == "close") { run[$4] = 0 }
     END { for (k in run) if (k != a && run[k]) { print 1; exit } print 0 }' "$LEDGER"
+}
+
+# @effect running_here
+# 이유: 지휘 장부에서 이 세션이 띄워 지금 도는 에이전트의 번호를 한 줄에 하나씩 읽는다
+running_here() {
+  [[ -f "$LEDGER" && ! -L "$LEDGER" ]] || return 0
+  LC_ALL=C awk -F'\t' -v s="$SESSION" '
+    $3 != s || $4 == "" || $4 == "-" { next }
+    ($1 == "launch" || $1 == "resume") { run[$4] = 1 }
+    ($1 == "end" || $1 == "close") { run[$4] = 0 }
+    END { for (k in run) if (run[k]) print k }' "$LEDGER"
 }
 
 # @effect tool_chunks
@@ -745,6 +758,9 @@ case "$CMD" in
     [[ -n "$AGENT" && -n "$NOTE" ]] || exit 0
     row="$(agent_row)"; plan="${row%%$'\t'*}"
     [[ -n "$plan" && "$plan" != temp-* && -f "$PROMOTE/$plan/PLAN.md" ]] || exit 0
+    # 단계가 없는 자동 계획은 에이전트가 끝나면 닫힌다 — 일이 다시 갔으면 계획도 다시 연다(아래에서 같은 말이라 줄을 더하지 않아도 일은 간 것이다)
+    [[ "$(scv_plan_auto_bare "$(cat "$PROMOTE/$plan/PLAN.md" 2>/dev/null)")" != done ]] \
+      || bash "$SCRIPT_DIR/plan-link.sh" settle auto "$plan" handed </dev/null >/dev/null 2>&1
     entry="$(scv_pr_receipt "$(today)" "$AGENT" "$NOTE")"
     [[ -n "$entry" ]] || exit 0
     grep -qF -- "${entry%%$'\n'*}" "$PROMOTE/$plan/PLAN.md" 2>/dev/null && exit 0
@@ -871,6 +887,12 @@ case "$CMD" in
     to="${FILE:-}"
     [[ -n "$AGENT" && -n "$to" && -f "$PROMOTE/$to/PLAN.md" && ! -L "$PROMOTE/$to/PLAN.md" ]] || { echo "사용: record.sh reattach --agent <A> <계획 이름>" >&2; exit 0; }
     row="$(agent_row)"; move_receipts "${row%%$'\t'*}" "$to"
+    ;;
+  renew)
+    [[ -n "$SESSION" ]] || exit 0
+    while IFS= read -r AGENT; do
+      [[ -z "$AGENT" ]] || { take_base; rec_append run; } < /dev/null
+    done <<< "$(running_here)"
     ;;
   notice)
     [[ -s "$NOTICE" && ! -L "$NOTICE" ]] || exit 0

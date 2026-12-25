@@ -50,6 +50,14 @@ while [[ ! -d "$_scv_root/scv" ]]; do
 done
 cd "${_scv_root:-/}" 2>/dev/null || exit 0
 # <<< scv-project-root
+# >>> scv-power — keep these lines the same in every hook (tests/test-power.sh checks it; only the last word of the call differs)
+# A person can switch SCV off for this one project (scripts/power.sh). The switch is read once per message and kept for that turn:
+# quiet → this hook does nothing; loose (switched off in the middle of the turn) → it works as before but never holds the turn.
+SCV_POWER=run
+# shellcheck disable=SC1090
+source "${SCV_CORE_ROOT:-${BASH_SOURCE[0]%/*}/../..}/scripts/lib/power.sh" 2>/dev/null && scv_power_gate start
+[[ "$SCV_POWER" != quiet ]] || exit 0
+# <<< scv-power
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 CORE_HOME="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}"
@@ -79,6 +87,8 @@ if [[ -n "$INPUT" && -f "$_scv_mp" ]] && command -v jq >/dev/null 2>&1; then
   if [[ -n "$_scv_ssid" ]]; then
     _scv_std="$(bash "$_scv_mp" session --session "$_scv_ssid" 2>/dev/null | sed -n 's/^TURN_DIR: //p' | head -n 1)"
     [[ -n "$_scv_std" ]] && _scv_rtd=(--turn-dir "$_scv_std")
+    # 이 대화에 SCV 의 글을 실었다는 자리를 남긴다 — 첫 말을 하기 전에 SCV 를 끄면, 그 말에 앞의 안내를 거두는 한 줄을 싣는다(lib/power.sh)
+    [[ -z "$_scv_std" || -L "${_scv_std%/*}" ]] || mkdir -p "$_scv_std" 2>/dev/null || true
   fi
 fi
 if [[ -f "$CORE_HOME/scripts/help-state.sh" ]]; then

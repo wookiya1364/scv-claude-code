@@ -11,6 +11,9 @@
 # Exit: 0 · 1 옮기기 멈춤 · 2 잘못된 인자
 set -uo pipefail
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh) — 부른 명령은 그대로 돈다
+# shellcheck source=lib/power.sh
+source "$SCRIPT_DIR/lib/power.sh" && scv_power_tell
 
 # @pure cs_next
 # 역할: 지금 값과 명령 인자로 바꿀 값을 고른다 — 인자가 on · off 면 그 값, 비었으면 뒤집기, 그 밖은 빈 값(잘못된 인자)

@@ -16,7 +16,7 @@
 #                                                      적고 ROUTE: · SAY: · NEXT: 줄을 낸 뒤 바로 끝난다(에이전트를 기다리지 않는다)
 #   lead.sh forward-done --session <S> --agent <A> [--kind <add|change|delete>]
 #                                                      에이전트가 넘겨받은 일을 마쳤다 — 그 에이전트의 열린 전달이 있으면 끝 줄(finish)을 한 번 적는다(없으면 종료 코드 3)
-#   lead.sh gate-cmd --session <S> --agent <A> [--transcript <T>] [--cwd <에이전트의 폴더>] --command <명령>
+#   lead.sh gate-cmd --session <S> --agent <A> [--transcript <T>] [--cwd <에이전트의 폴더>] [--call <도구 부름 번호>] --command <명령>
 #                                                      에이전트의 되돌릴 수 없는 명령 — 허가가 없으면 막는 까닭을 낸다(지우기는 받은 지울 허가로도, 자기 임시 폴더 안이면 허가 없이도 지나간다)
 #   lead.sh auto-launch | auto-message | auto-end --session <S> --agent <A> …
 #                                                      훅이 부른다 — 에이전트를 띄움 · 이미 띄운 에이전트에게 말을 보냄 · 에이전트가 끝남을 장부에 적는다
@@ -59,7 +59,7 @@ source "$SCRIPT_DIR/lib/switch.sh" 2>/dev/null || exit 0
 source "$SCRIPT_DIR/lib/lead.sh" 2>/dev/null || exit 0
 
 SESSION="" AGENT="" PLAN="" STEPS="" SCOPE="" ACT="" NOTE="" ANSWER="" EVID="" TRANSCRIPT="" COMMAND="" BUNDLE=""
-KIND="" STEP="" FILES="" WCWD="" TOOL="" KEYS="" CHANGED=""
+KIND="" STEP="" FILES="" WCWD="" TOOL="" KEYS="" CHANGED="" CALL=""
 POS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -79,6 +79,7 @@ while [[ $# -gt 0 ]]; do
     --step)       STEP="${2:-}"; shift 2 || shift ;;
     --files)      FILES="${2:-}"; shift 2 || shift ;;
     --cwd)        WCWD="${2:-}"; shift 2 || shift ;;
+    --call)       CALL="${2:-}"; shift 2 || shift ;;
     --tool)       TOOL="${2:-}"; shift 2 || shift ;;
     --keys)       KEYS="${2:-}"; shift 2 || shift ;;
     --changed)    CHANGED="${2:-}"; shift 2 || shift ;;
@@ -132,6 +133,14 @@ lead_append() {
   [[ -L "$LEDGER" ]] && return 0
   [[ -d "$JOURNAL" ]] || mkdir -p "$JOURNAL" 2>/dev/null || return 0
   printf '%s\n' "$1" >> "$LEDGER" 2>/dev/null || true
+}
+
+# @effect lead_use
+# 이유: 허가를 썼다는 줄을 장부에 적는다 — 이 도구 부름이 같은 것을 이미 썼다고 적은 줄이 있으면 더 적지 않는다(한 부름을 두 번 검사하는 호스트)
+lead_use() {
+  local rows="$1" what="$2" file="${3:-}" T=$'\t'
+  if [[ -n "$CALL" && $'\n'"$rows"$'\n' == *"$T$what$T$CALL$T${file:--}"$'\n'* ]]; then return 0; fi
+  lead_append "$(scv_lead_ledger_row use "$(lead_now)" "$SESSION" "$AGENT" "" "" "$what" "$CALL" "$file")"
 }
 
 # @effect lead_prev_sessions
@@ -273,6 +282,17 @@ lead_close_over() {
     lead_append "$(scv_lead_ledger_row close "$at" "$SESSION" "$who" "$plan" "-" "auto" "" "$why")"
     seen="$(lead_rows)"
   done <<< "$list"
+}
+
+# @effect lead_settle_auto
+# 이유: 이 에이전트가 맡았던 계획들을 장부와 계획 파일에서 읽어, 저절로 만든 계획이면 상태를 에이전트의 상태에 맞추게 한다(plan-link.sh settle auto — 일이 모두 끝났으면 닫고, 남았으면 그대로 두거나 다시 연다). 단계가 없는 자동 계획에는 닫아 줄 단계 기록이 오지 않아, 끝 줄을 적은 바로 뒤가 닫을 때다
+lead_settle_auto() {
+  local plan file
+  while IFS= read -r plan; do
+    file="${PROMOTE_DIR:-scv/promote}/$plan/PLAN.md"
+    [[ -n "$plan" && "$plan" != */* && -f "$file" && ! -L "$file" && "$(<"$file")" == *$'\n'"origin: auto"$'\n'* ]] || continue
+    bash "$SCRIPT_DIR/plan-link.sh" settle auto "$plan" </dev/null >/dev/null 2>&1 || true
+  done <<< "$(LC_ALL=C awk -F'\t' -v a="$1" '($1 == "launch" || $1 == "made") && $4 == a && $5 !~ /^temp-/ && !s[$5]++ { print $5 }' "$LEDGER" 2>/dev/null)"
 }
 
 # @effect lead_answer_time
@@ -436,6 +456,7 @@ case "$CMD" in
     [[ -n "$fact" ]] || exit 0
     IFS=$'\t' read -r plan steps why <<< "$fact"
     lead_append "$(scv_lead_ledger_row end "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$steps" "auto" "$(scv_lead_said_kind "$NOTE")" "$why")"
+    lead_settle_auto "$AGENT"
     ;;
   fill-ends)
     # 매 턴 훅 · 턴 끝 훅 · 세션 시작 훅이 뒤에서 부른다(훅은 기다리지 않는다): 끝 훅이 호스트의 제한에 끊기면 끝 줄이 남지 않아 그 에이전트가
@@ -467,6 +488,7 @@ case "$CMD" in
       [[ "$(lead_rows)" == "$seen" ]] || break
       lead_append "$(scv_lead_ledger_row end "${left%%$'\n'*}" "$SESSION" "$who" "$plan" "$steps" "auto" "$(scv_lead_said_kind "${left#*$'\n'}")" "$why")"
       seen="$(lead_rows)"
+      lead_settle_auto "$who"
     done <<< "$(scv_lead_ledger_state "$rows")"
     lead_close_over "$names"
     ;;
@@ -629,7 +651,8 @@ case "$CMD" in
     # 계획 없이 맡긴 에이전트(임시 계획)도 똑같이 허가를 받는다 — 여기서만 임시 계획의 줄까지 본다.
     rows="$(lead_gate_rows)"
     [[ -n "$rows" ]] || exit 0
-    state="$(scv_lead_ledger_state "$rows")"
+    # 한 부름을 두 번 검사하는 호스트가 있다(다른 플러그인이 명령을 바꾼 뒤) — 같은 부름이 이미 쓴 허가는 아직 안 쓴 것으로 보고 판정한다.
+    state="$(scv_lead_ledger_state "$(scv_lead_rows_before_call "$rows" "$CALL")")"
     if [[ "$act" == "rm" ]]; then
       [[ "$(lead_temp_only "$targets" "$state")" != "1" ]] || exit 0
       act="delete"
@@ -641,9 +664,8 @@ case "$CMD" in
       others="$(while IFS= read -r g; do [[ "$g/" == "$root/"* ]] || printf '%s\n' "$g"; done <<< "$targets")"
       [[ -z "$used" || -z "$others" || "$(lead_temp_only "$others" "$state")" == "1" ]] || used=""
       if [[ -n "$used" ]]; then
-        now="$(lead_now)"
         while IFS= read -r g; do
-          [[ -n "$g" ]] && lead_append "$(scv_lead_ledger_row use "$now" "$SESSION" "$AGENT" "" "" grant "" "$g")"
+          [[ -n "$g" ]] && lead_use "$rows" grant "$g"
         done <<< "$used"
         exit 0
       fi
@@ -656,7 +678,7 @@ case "$CMD" in
       printf '%s\n' "$why"
     else
       # 허가 하나에 일 하나 — 통과시키면서 그 허가를 썼다고 적는다.
-      lead_append "$(scv_lead_ledger_row use "$(lead_now)" "$SESSION" "$AGENT" "" "" "$act" "" "")"
+      lead_use "$rows" "$act"
     fi
     ;;
   mark)

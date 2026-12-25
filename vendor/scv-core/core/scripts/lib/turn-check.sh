@@ -72,6 +72,74 @@ scv_tc_diff() {
   printf '%s\n\036\n%s\n' "${1:-}" "${2:-}" | LC_ALL=C awk "$_SCV_TC_AWK_DIFF" | LC_ALL=C sort   # 끝 줄바꿈까지 옛 출력과 같게
 }
 
+# 커밋하지 않은 파일의 지문을 다시 쓰는 규칙(0.138.0+). 전에는 셸 명령마다 그런 파일을 모두 다시 읽어, 많고 큰 저장소에서는 명령
+# 하나에 몇 초가 들었다. 이제 한 번 읽은 지문을 그때의 모습(고친 시각 · 바뀐 시각 · 크기 · 번호)과 함께 지문책에 적어 두고, 모습이
+# 그대로면 다시 읽지 않는다.
+#   놓치지 않는 까닭: 내용이 바뀌면 "바뀐 시각"이 지금으로 바뀌고, 고친 시각과 달리 프로그램이 되돌릴 수 없다 — 모습이 같으면 내용도 같다.
+#   남는 틈 하나: 파일을 읽은 그 순간에 또 고치면 두 시각이 같게 적힐 수 있다. 그래서 바뀐 지 3초가 안 된 파일은 적지 않고 매번 읽는다.
+#   "지금"은 같은 폴더에 방금 쓴 기준 파일의 시각이다. 시각을 1/1000초 아래까지 적지 않는 디스크의 파일도 적지 않는다(바뀐 시각이 따로
+#   없는 디스크를 여기서 거른다). 줄바꿈 규칙(.gitattributes)과 git 설정이 바뀌면 지문도 바뀐다 — 앞의 것은 모습에 붙이고 뒤의 것은
+#   지문책의 첫 줄로 견준다.
+#   한계: 파일을 메모리에 걸어 놓고 고치는 프로그램은 바뀐 시각이 늦게 적힐 수 있다. git 이 바뀐 파일을 가릴 때와 같은 한계다.
+_SCV_TC_AWK_SNAP='BEGIN { FS = "\t" }
+    function settled(at,  p) {
+      return split(at, p, ".") == 2 && length(p[2]) == 9 && substr(p[2], 4) + 0 > 0 && now > 0 && at + 3 <= now
+    }
+    $0 == "\036" { part++; line = 0; next }
+    { line++ }
+    part == 0 {
+      if (line == 1) key = $0
+      else if (line == 2) usable = ($0 == key)
+      else if (usable && NF == 3 && $3 ~ /^[0-9a-f]+$/ && (length($3) == 40 || length($3) == 64)) { was[$1] = $2; mark[$1] = $3 }
+      next
+    }
+    part == 1 {
+      if (line == 1) ref = $0
+      else if (ref != "" && $1 == ref) { split($2, t, ":"); now = t[2] + 0 }
+      else look[$1] = $2
+      next
+    }
+    part == 2 {
+      if (match($0, /: [^ ]+: [^ ]*$/)) { p = substr($0, 1, RSTART - 1); rule[p] = rule[p] "," substr($0, RSTART + 2) }
+      next
+    }
+    $0 != "" {
+      s = look[$0]; plain = (split(s, t, ":") == 5 && t[5] ~ /^8...$/); at = t[2]; size = plain ? t[3] + 0 : 0
+      if (plain) s = s rule[$0]
+      if (plain && ($0 in was) && was[$0] == s) { out[++n] = "=\t" $0 "\t" s "\t" mark[$0]; next }
+      if (!group || files == 1000 || bytes > 64000000) { group++; files = bytes = 0 }
+      files++; bytes += size
+      if (plain && settled(at)) { keep++; out[++n] = "+\t" $0 "\t" s "\t" group } else out[++n] = "-\t" $0 "\t\t" group
+    }
+    END { print "#\t" group + 0 "\t" keep + 0; for (i = 1; i <= n; i++) print out[i] }'
+_SCV_TC_AWK_SNAP_OUT='BEGIN { FS = "\t" }
+    !part { if ($0 == "\036") part = 1; else got[$1] = $2; next }
+    $1 == "=" { print $2 "\t" (book ? $3 "\t" $4 : $4); next }
+    $1 == "#" || !($2 in got) { next }
+    !book { print $2 "\t" got[$2]; next }
+    $1 == "+" && got[$2] != "" && got[$2] != "gone" { print $2 "\t" $3 "\t" got[$2] }'
+
+# @deterministic
+# 역할: 사진에 담을 파일을 셋으로 가른다 — 적어 둔 지문을 다시 쓸 것(=) · 읽고 지문책에 적을 것(+) · 읽기만 할 것(-). 첫 줄(#)은 읽을 묶음의 수와 적을 파일의 수다
+# 종류: 판정/turn
+# 예: <<< $'k\nk\na.txt\t5.000000001:5.000000001:4:7:81a4\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\036\n/now\n/now\t9.000000001:9.000000001:1:8:81a4\na.txt\t5.000000001:5.000000001:4:7:81a4\n\036\n\036\na.txt' → $'#\t0\t0\n=\ta.txt\t5.000000001:5.000000001:4:7:81a4\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+# 예: <<< $'k\n\036\n/now\n/now\t9.000000001:9.000000001:1:8:81a4\nold.txt\t5.000000001:5.000000001:4:7:81a4\nnew.txt\t5.000000001:8.000000001:4:6:81a4\n\036\nold.txt: text: set\n\036\ngone.txt\nnew.txt\nold.txt' → $'#\t1\t1\n-\tgone.txt\t\t1\n-\tnew.txt\t\t1\n+\told.txt\t5.000000001:5.000000001:4:7:81a4,text: set\t1'
+# 표준 입력은 네 덩이고 사이에 \036 한 글자 줄이 있다: 지금의 설정 한 줄 + 지문책(첫 줄은 그때의 설정, 다음은 "경로<TAB>모습<TAB>지문") ·
+# 기준 파일의 이름 + "경로<TAB>모습" 줄들 · git 이 답한 줄바꿈 규칙("경로: 이름: 값") · 찍을 경로들.
+# 모습은 "고친 시각:바뀐 시각:크기:번호:종류" 이고, 보통 파일은 종류가 8 로 시작한다. 한 묶음은 1000개 또는 64MB 까지다.
+scv_tc_snap_plan() { LC_ALL=C awk "$_SCV_TC_AWK_SNAP"; }
+
+# @deterministic
+# 역할: 가른 줄과 새로 읽은 지문을 합쳐 사진("경로<TAB>지문") 또는 지문책("경로<TAB>모습<TAB>지문")의 줄들을 만든다 — 아직 읽지 않은 파일은 싣지 않는다
+# 종류: 조립/turn
+# 예: photo <<< $'b\tbb\nc\tcc\n\036\n#\t1\t1\n=\ta\tA\taa\n+\tb\tB\t1\n-\tc\t\t1' → $'a\taa\nb\tbb\nc\tcc'
+# 예: book <<< $'b\tbb\nc\tcc\n\036\n#\t1\t1\n=\ta\tA\taa\n+\tb\tB\t1\n-\tc\t\t1' → $'a\tA\taa\nb\tB\tbb'
+# 표준 입력: 새로 읽은 "경로<TAB>지문" 줄들, \036 한 글자 줄, scv_tc_snap_plan 이 낸 줄들.
+scv_tc_snap_merge() {
+  local book=0; [[ "${1:-photo}" != book ]] || book=1
+  LC_ALL=C awk -v book="$book" "$_SCV_TC_AWK_SNAP_OUT"
+}
+
 # @deterministic
 # 역할: git 이 HEAD 를 옮긴 기록("커밋 번호<TAB>까닭" 줄들)과 새로 보이는 커밋 번호들을 견줘, 이 자리에서 만든 커밋(commit · cherry-pick · revert · am · rebase 로 다시 쓴 것)만 낸다 — pull · merge · checkout 으로 받아 온 커밋은 내지 않는다
 # 종류: 고르기
@@ -501,19 +569,36 @@ scv_tc_choice_entry() {
 }
 
 # @pure
-# 역할: 계획 하나가 이번 턴에 다뤄졌는지 가린다 — 턴 시작 때 없었거나, 글 길이가 달라졌거나, 턴 시작보다 새것이면 다룬 것
+# 역할: 계획 하나가 이번 턴에 다뤄졌는지 가린다. 받는 값은 "글 길이 탭 일의 길이 탭 상태" 둘(턴 시작 때 · 지금 — turn-check.sh 의 plan_sizes 가 센 것)과 턴 시작보다 새것인가(1|0). 일의 길이는 스크립트가 스스로 적은 줄을 뺀 것이고, 저절로 만든 계획이면 앞에 a 가 붙는다. 턴 시작 때 없던 계획이거나, 일의 길이가 달라졌거나, 상태가 바뀌었거나(완료로 닫힌 것 · 다른 계획으로 옮긴 것 · 자동 계획이 draft 로 다시 열린 것은 스크립트가 한 일이라 뺀다), 글 길이가 같은 채 새것이면 다룬 것이다. 스크립트가 스스로 적은 줄만 늘었으면 다룬 것이 아니다 — 묻는 일과 상관없는 계획에 선택 답이 적혔다(2026-12-25)
 # 종류: 판정/plan
-# 예: $'p1\t100' "p1" 100 0 → "no"
-# 예: $'p1\t100' "p1" 130 0 → "yes"
-# 예: $'p1\t100' "p2" 50 0 → "yes"
-# 예: $'p1\t100' "p1" 100 1 → "yes"
-# 예: "@none" "p1" 100 0 → "no"
+# 예: $'100\t80\tplanned' $'100\t80\tplanned' 0 → "no"
+# 예: $'100\t80\tplanned' $'130\t110\tplanned' 1 → "yes"
+# 예: $'100\t80\tplanned' $'130\t80\tplanned' 1 → "no"
+# 예: $'100\t80\ttesting' $'130\t80\tdone' 1 → "no"
+# 예: $'100\t80\tplanned' $'99\t80\tpaused' 1 → "yes"
+# 예: $'100\t80\tplanned' $'100\t80\tplanned' 1 → "yes"
+# 예: "" $'50\t40\tplanned' 1 → "yes"
+# 예: "" $'50\ta0\tdraft' 1 → "no"
+# 예: $'100\ta0\tdone' $'130\ta0\tdraft' 1 → "no"
+# 예: $'100\ta0\tdraft' $'130\ta0\tsuperseded' 1 → "no"
+# 예: $'100\ta0\tdraft' $'130\ta0\tpaused' 1 → "yes"
+# 예: "@none" $'100\t80\tplanned' 1 → "yes"
+# 예: "100" $'130\t110\tplanned' 0 → "no"
 scv_tc_plan_handled() {
-  local start="${1:-}" slug="${2:-}" size="${3:-}" newer="${4:-0}"
-  [[ "$newer" == 1 ]] && { printf 'yes'; return 0; }
-  # 턴 시작 때의 길이 목록이 없으면(옛 판이 시작한 턴) 시각으로만 가린다
-  [[ "$start" == "@none" ]] && { printf 'no'; return 0; }
-  if [[ $'\n'"$start"$'\n' == *$'\n'"$slug"$'\t'"$size"$'\n'* ]]; then printf 'no'; else printf 'yes'; fi
+  local was="${1:-}" now="${2:-}" newer="${3:-0}" T=$'\t' out=no a b
+  a="${was#*"$T"}"; b="${now#*"$T"}"
+  if [[ -z "$was" ]]; then
+    # 이 턴에 생긴 계획 — 훅이 만들기만 한 자동 계획은 이 턴의 일이 아니다
+    [[ "$b" == "a0$T"* ]] || out=yes
+  elif [[ "$was" != *"$T"* ]]; then
+    # 턴 시작 때의 목록이 없거나(@none) 옛 판이 적은 것이면(칸이 모자람) 시각으로만 가린다
+    [[ "$newer" == 1 ]] && out=yes
+  elif [[ "${a%%"$T"*}" != "${b%%"$T"*}" ]]; then out=yes
+  elif [[ "${was%%"$T"*}" == "${now%%"$T"*}" ]]; then [[ "$newer" == 1 ]] && out=yes
+  elif [[ "${a#*"$T"}" != "${b#*"$T"}" ]]; then
+    case "$b" in *"${T}done"|*"${T}superseded"|a*"${T}draft") ;; *) out=yes ;; esac
+  fi
+  printf '%s' "$out"
 }
 
 # @pure
@@ -528,6 +613,48 @@ scv_tc_choice_target() {
     [[ -n "$l" ]] && { printf '%s' "$l"; return 0; }
   done <<< "${1:-}"
   return 0
+}
+
+# @pure
+# 역할: 묻는 쪽이 적어 둔 값에서 질문 하나의 답을 적을 계획들을 고른다(contracts/choices.md 11). 받는 값은 적어 둔 글(질문 차례대로 쉼표로 나누고, 두 계획의 일이면 + 로 잇고, 어느 계획의 일도 아니면 -) · "몇째 질문/질문 수" · 열린 계획의 폴더 이름들(줄마다 하나). 폴더 이름의 앞(날짜 · 만든 사람)은 빼고 적어도 된다 — 그렇게 끝나는 계획이 하나뿐일 때만 그 계획이다. 칸이 하나면 모든 질문의 것이다. 고른 계획을 줄마다 내고, 적을 계획이 없으면 -, 적어 둔 것이 없는 것과 같으면(빈 글 · 아는 이름이 하나도 없음 · 칸 수가 질문 수와 다름) 빈 값을 낸다
+# 종류: 고르기
+# 예: "order+fix, fix, -" "1/3" $'d-me-order\nd-you-fix' → $'d-me-order\nd-you-fix'
+# 예: "order+fix, fix, -" "2/3" $'d-me-order\nd-you-fix' → "d-you-fix"
+# 예: "order+fix, fix, -" "3/3" $'d-me-order\nd-you-fix' → "-"
+# 예: "d-me-order" "2/3" $'d-me-order\nd-you-fix' → "d-me-order"
+# 예: "order,,gone+fix" "2/3" $'d-me-order\nd-you-fix' → "-"
+# 예: "order,,gone+fix" "3/3" $'d-me-order\nd-you-fix' → "d-you-fix"
+# 예: "order,fix" "1/3" $'d-me-order\nd-you-fix' → ""
+# 예: "order,fix" "0/2" $'d-me-order\nd-you-fix' → ""
+# 예: "remember" "1/1" $'d-me-order\nd-you-fix' → ""
+# 예: "fix" "1/1" $'d-me-fix\nd-you-fix' → ""
+# 예: "fix" "1/1" $'d-me-fix\nfix' → "fix"
+# 예: "" "1/1" "d-me-order" → ""
+scv_tc_choice_plans() {
+  local src="${1:-}" nth="${2:-}" open="${3:-}" i n k=0 cells cell name l hit same out="" known=0 NL=$'\n'
+  src="${src//[[:space:]]/}"; i="${nth%%/*}"; n="${nth##*/}"
+  [[ -n "$src" ]] || return 0
+  cells="${src//[!,]/}"; cells=$(( ${#cells} + 1 ))
+  if (( cells == 1 )); then i=1; elif [[ "$cells" != "$n" || "$i" == 0 ]]; then return 0; fi
+  src="$src,"
+  while [[ -n "$src" ]]; do
+    cell="${src%%,*}"; src="${src#*,}"; k=$((k + 1))
+    [[ "$cell" != "-" ]] || known=1
+    cell="$cell+"
+    while [[ -n "$cell" ]]; do
+      name="${cell%%+*}"; cell="${cell#*+}"; hit=""; same=0
+      [[ -n "$name" ]] || continue
+      while IFS= read -r l; do
+        if [[ "$l" == "$name" ]]; then hit="$l"; same=1; break; fi
+        [[ "$l" != *"-$name" ]] || { hit="$l"; same=$((same + 1)); }
+      done <<< "$open"
+      [[ "$same" == 1 ]] || continue
+      known=1
+      [[ "$k" != "$i" || "$NL$out" == *"$NL$hit$NL"* ]] || out="$out$hit$NL"
+    done
+  done
+  # 다른 질문의 칸에라도 계획이 적혀 있으면 묻는 쪽이 가려 적은 것이다 — 빈 칸을 짐작으로 채우지 않는다
+  if [[ -n "$out" ]]; then printf '%s' "${out%"$NL"}"; elif (( known )); then printf '%s' "-"; fi
 }
 
 # @pure

@@ -37,6 +37,14 @@ while [[ ! -d "$_scv_root/scv" ]]; do
 done
 cd "${_scv_root:-/}" 2>/dev/null || exit 0
 # <<< scv-project-root
+# >>> scv-power — keep these lines the same in every hook (tests/test-power.sh checks it; only the last word of the call differs)
+# A person can switch SCV off for this one project (scripts/power.sh). The switch is read once per message and kept for that turn:
+# quiet → this hook does nothing; loose (switched off in the middle of the turn) → it works as before but never holds the turn.
+SCV_POWER=run
+# shellcheck disable=SC1090
+source "${SCV_CORE_ROOT:-${BASH_SOURCE[0]%/*}/../..}/scripts/lib/power.sh" 2>/dev/null && scv_power_gate turn
+[[ "$SCV_POWER" != quiet ]] || exit 0
+# <<< scv-power
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 JOURNAL_APPEND="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}/scripts/journal-append.sh"
@@ -182,7 +190,9 @@ _scv_journal() {
 # ---------- handed-over turn (계획 20261217-wookiya1364-host-hands-over-at-once) ------------------------------
 # 본 세션이 명령도 쓰기도 없이 맡기기만 한 턴이면 여기서 끝낸다. 이 훅이 도는 동안 사람은 다음 말을 하지 못한다 — 커밋하지 않은 파일을
 # 모두 훑는 계획 기록 검사와 답 검사는 바꾼 것도 보고도 없는 턴에 볼 것이 없다. 턴의 끝 표시 · 대화 기록 · 저널은 그대로 남긴다.
-if [[ "$_scv_ht" == 1 && -z "$_scv_gt" ]]; then
+# 이 턴의 도중에 SCV 를 껐을 때(loose)도 여기서 끝낸다 — 켜진 채 시작한 턴이라 기록은 남기되, 껐는데도 붙잡지는 않는다.
+if [[ "$SCV_POWER" == loose && "$_scv_human" != 1 ]]; then exit 0; fi
+if [[ "$SCV_POWER" == loose || ( "$_scv_ht" == 1 && -z "$_scv_gt" ) ]]; then
   [[ -f "$_scv_core/scripts/turn-check.sh" ]] && { bash "$_scv_core/scripts/turn-check.sh" handed --dir "$_scv_tdir" >/dev/null 2>&1 || true; }
   _scv_rec write
   [[ "$SUMMARY" == *[![:space:]]* ]] && _scv_journal

@@ -28,6 +28,14 @@ while [[ ! -d "$_scv_root/scv" ]]; do
 done
 cd "${_scv_root:-/}" 2>/dev/null || exit 0
 # <<< scv-project-root
+# >>> scv-power — keep these lines the same in every hook (tests/test-power.sh checks it; only the last word of the call differs)
+# A person can switch SCV off for this one project (scripts/power.sh). The switch is read once per message and kept for that turn:
+# quiet → this hook does nothing; loose (switched off in the middle of the turn) → it works as before but never holds the turn.
+SCV_POWER=run
+# shellcheck disable=SC1090
+source "${SCV_CORE_ROOT:-${BASH_SOURCE[0]%/*}/../..}/scripts/lib/power.sh" 2>/dev/null && scv_power_gate turn
+[[ "$SCV_POWER" != quiet ]] || exit 0
+# <<< scv-power
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 _scv_lead="${SCV_CORE_ROOT:-$SCRIPT_DIR/../..}/scripts/lead.sh"
 # An agent that works in another git worktree of this project may end there: that checkout has no lead ledger, so this
@@ -53,7 +61,7 @@ _scv_last="$(printf '%s' "$INPUT" | jq -r 'try ((.last_assistant_message // "") 
 # another agent's check before it may end. scripts/record.sh prints the reason to turn the agent back (empty = may end). Any failure
 # there lets the agent end (never trap it). A turned-back agent has not ended, so no end row is written.
 _scv_rec="$(dirname "$_scv_lead")/record.sh"
-if [[ "${SCV_RECORD_CHECK:-on}" != "off" && -f "$_scv_rec" ]]; then
+if [[ "${SCV_RECORD_CHECK:-on}" != "off" && "$SCV_POWER" != loose && -f "$_scv_rec" ]]; then
   _scv_tp="$(printf '%s' "$INPUT" | jq -r 'try (.agent_transcript_path // "" | strings) catch empty' 2>/dev/null || true)"
   _scv_why="$(SCV_RECORD_SPENT="$SECONDS" bash "$_scv_rec" stop-check --session "$_scv_sid" --agent "$_scv_aid" --last "$_scv_last" --transcript "$_scv_tp" 2>/dev/null | head -c 6000 || true)"
   if [[ -n "${_scv_why//[[:space:]]/}" ]]; then

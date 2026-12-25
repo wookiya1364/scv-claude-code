@@ -38,6 +38,9 @@ fi
 set -uo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh) — 부른 명령은 그대로 돈다
+# shellcheck source=lib/power.sh
+source "$SCRIPT_DIR/lib/power.sh" && scv_power_tell
 # 엔진은 런타임 캐시에서 돈다 — 문서 생성기가 코어(Graft 어댑터 scripts/graft.sh)를 찾을 자리를 넘긴다.
 export SCV_DECK_CORE_ROOT="$( cd "$SCRIPT_DIR/.." && pwd )"
 DECK_RUNTIME="$SCRIPT_DIR/deck-runtime.sh"

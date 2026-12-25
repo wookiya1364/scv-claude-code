@@ -29,6 +29,7 @@ source "$SCRIPT_DIR/lib/switch.sh"
 source "$SCRIPT_DIR/lib/scvroot.sh"
 
 SCV_ROOT="$(scv_root_dir 2>/dev/null || printf 'scv')"
+scv_power_tell "$SCV_ROOT"   # SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh)
 WFILE="${SCV_WORDS_FILE:-$SCV_ROOT/words/WORDS.tsv}"
 # 설정 파일은 같은 scv/ 아래에서 읽는다(하위 폴더에서 불러도 같은 프로젝트의 설정을 본다).
 export SCV_SETTINGS_FILE="${SCV_SETTINGS_FILE:-$SCV_ROOT/scv_settings.json}"
