@@ -6,4 +6,6 @@ skip this section only when sets	쉬운 말 블록의 첫 줄 — 위와 같은 
 non blocking guarantee this hook never fails the	훅 템플릿 머리말 — 훅마다 같은 보증을 각자 선언한다 (템플릿은 파일 단위로 복사된다)
 registration/installation is wrapper owned core ships only this	훅 템플릿 머리말 — 위와 같은 이유
 write wrappers copying this template must preserve that	훅 템플릿 머리말 — 위와 같은 이유
+scv power keep these lines the same in	훅의 스위치 블록 — 모든 훅에 같은 줄을 일부러 찍는다 (훅은 파일 단위로 복사되고, tests/test-power.sh 가 글자까지 같은지 본다)
+quiet → this hook does nothing loose switched	훅의 스위치 블록 — 위와 같은 이유
 tests md archived at md and the other	9c 폐기 표시 질문 템플릿 — work 와 regression 이 같은 질문을 각자 사용자에게 보여준다 (프로토콜은 따로 로드된다; 경계 요구 자체는 contracts/boundaries.md 한 곳)

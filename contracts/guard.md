@@ -212,10 +212,35 @@ and a gate that denies because the store is unusable swaps its reason for one
 that names the store path and points at `SCV_GUARD_STATE`, instead of blaming
 the workflow.
 
+**A hook that runs out of time also lets the write through** — the host cuts it (5 seconds in both
+wrappers) and proceeds. So nothing slow may stand in front of a refusal. The turn-plan check takes a
+photo of every uncommitted file before a shell command, and its cost grows with the repository;
+since v0.138.0 it runs last, from `allow`, after every rule has had its say, and a refused command is
+not photographed at all. The one place where it still runs first is `gate-any` on a tool that is not
+a shell command: Rules Q and F count the files the previous command changed. When two hooks see the
+same call, the call id decides and only the first takes the photo.
+
 The guard is inert where SCV is not adopted: resolve the workflow root by walking
 up from the payload's working directory, and allow immediately when there is
 none. Do not test for a directory relative to the current directory — a caller
 one level down would silently disable the guard.
+
+## The project switch (v0.138.0+)
+
+A person can switch SCV off for one project (`scripts/power.sh off`). While it is off this hook has no opinion in
+any mode: no rule refuses, and `mint` records nothing. `SCV_GUARD=off` stays a process value; this is the one value
+the guard takes from a file, because it is a person's decision about one project on one computer. The file sits in
+the repository's `.git/scv-off/`, so it is never committed.
+
+- **It never frees the turn it was used in.** The value is read once per message and kept for that turn. Switched
+  off in the middle of a turn, the rules hold until the next message; switched on in the middle of a turn, they come
+  back with the next message. A subagent follows the session that started it.
+- **A subagent does not switch it off.** `gate-bash` refuses a subagent's command that runs `power.sh … off`: it
+  would lift the gates that stop that agent from pushing, opening a PR or deleting. Reading the value, switching on
+  and reading the script pass. The main session is not refused — the person can ask for it there.
+- **A session SCV never spoke to** has nothing to finish: it is let through as soon as the switch is off.
+- Limit: a command that writes into `scv-off/` by itself, without the script, is not watched.
+- While on, the check is one look for that folder: no program starts.
 
 ## Rule P — this turn's request must be registered first (v0.62.0+)
 

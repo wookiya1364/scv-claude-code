@@ -164,6 +164,8 @@ if [[ $DIR_GIVEN -eq 0 && ! -d scv ]]; then
   if [[ "$_root" == /*/scv && -d "$_root" ]]; then cd "${_root%/scv}" 2>/dev/null || die 1 "cannot enter ${_root%/scv}"; fi
 fi
 
+scv_power_tell   # SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh)
+
 # ---------------------------------------------------------------- 진단 읽기(입구)
 HYDRATED="$(inst_hydrated)"
 LANG_NOW="$(inst_lang_now)"

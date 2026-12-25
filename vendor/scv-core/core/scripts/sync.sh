@@ -94,6 +94,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh) — 부른 명령은 그대로 돈다
+# shellcheck source=lib/power.sh
+source "$SCRIPT_DIR/lib/power.sh" && scv_power_tell "$PROJECT_DIR/scv"
+
 CANONICAL_STATE_INDEX="$PROJECT_DIR/scv/$SCV_STATE_INDEX"
 BROKEN_POINTERS="$(scv_state_index_broken_pointers "$PROJECT_DIR/scv")"
 if [[ -n "$BROKEN_POINTERS" ]]; then

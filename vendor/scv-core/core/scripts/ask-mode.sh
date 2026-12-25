@@ -12,6 +12,9 @@
 # Exit: 0 바꿈 · 2 잘못된 인자 · 1 쓰기 실패
 set -uo pipefail
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# SCV 를 꺼 둔 프로젝트면 그 사실을 한 줄로 알린다(lib/power.sh) — 부른 명령은 그대로 돈다
+# shellcheck source=lib/power.sh
+source "$SCRIPT_DIR/lib/power.sh" && scv_power_tell
 # shellcheck source=lib/choices.sh
 source "$SCRIPT_DIR/lib/choices.sh" || exit 1
 ARG="${1:-}"

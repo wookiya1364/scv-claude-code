@@ -18,7 +18,10 @@
 #
 # Optional environment, all supplied by the wrapper:
 #   SCV_GUARD           off        disable entirely (process env only — never a file,
-#                                  or the agent could exempt itself in one line)
+#                                  or the agent could exempt itself in one line; the one
+#                                  value read from a file is the person's project switch,
+#                                  scripts/power.sh — it never frees the turn it was used
+#                                  in and is refused to a subagent)
 #   SCV_GUARD_STATE     <dir>      where receipts live; defaults under the temp dir
 #   SCV_GUARD_ACTIONS   <regex>    action ids the host may report (mint mode)
 #   SCV_GUARD_SCRIPTS   <dirs>     action-script directories, colon-separated;
@@ -53,7 +56,7 @@
 
 set -uo pipefail
 
-allow()  { exit 0; }
+allow()  { [[ -z "${_scv_tc_due:-}" ]] || turn_photo; exit 0; }   # a photo still due is taken last (turn plan check, below)
 notice() { printf 'scv-guard: %s\n' "$1" >&2; }
 give_up() { notice "$1 — allowing"; exit 0; }
 
@@ -210,6 +213,21 @@ ACTIONS_RE="${SCV_GUARD_ACTIONS:-help|status|promote|work|codegen|deck|update|re
 _scv_mp_dir="${SCV_GUARD_SCRIPTS:-}"; _scv_mp_dir="${_scv_mp_dir%%:*}"
 [[ -n "$_scv_mp_dir" ]] || _scv_mp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../scripts" 2>/dev/null && pwd)"
 
+# ---------- the project switch (0.138.0+) ------------------------------------
+# A person can switch SCV off for this one project (scripts/power.sh). The switch is read once per message and kept for that turn
+# (lib/power.sh): while it is off this hook has no opinion, in any mode. Switched off in the middle of a turn, the rules hold until
+# that turn ends. The value lives in a file, so an agent could free itself in one line — gate-bash refuses that below.
+SCV_POWER=run
+# shellcheck disable=SC1090
+if source "$_scv_mp_dir/lib/power.sh" 2>/dev/null; then
+  scv_power_place "$PROJECT_ROOT"
+  if [[ -d "$SCV_POWER_DIR" ]]; then
+    _scv_pw_sid="$SESSION"; [[ "$SESSION" != nosession ]] || _scv_pw_sid=""
+    scv_power_look turn "$SCV_ROOT" "$_scv_pw_sid"
+  fi
+fi
+[[ "$SCV_POWER" != quiet ]] || allow
+
 deny() {
   # Collapse to one line, strip every remaining control character, then escape
   # backslash and quote. Building the JSON by hand keeps this dependency-free —
@@ -227,6 +245,19 @@ deny() {
 # ---------- turn plan check (0.87.0+) ----------------------------------------
 # 턴 끝 계획 기록 검사(scripts/turn-check.sh)의 도구 앞 몫: (1) 명령이 계획 기록 명령이면 이번 턴 영수증을 남긴다,
 # (2) 쓰기 도구는 적힌 파일을, 셸 명령은 돌기 전 모습을 적어 이 세션이 쓴 파일만 세게 한다. 막지 않는다 — 어떤 실패도 그냥 넘어간다.
+# 순서(0.138.0+): 막는 검사가 모두 끝난 뒤에 찍는다(allow 가 마지막에 부름). 커밋하지 않은 파일이 많고 크면 찍기가 훅의 한도(5초)를 넘길 수
+# 있는데, 먼저 찍으면 막는 검사가 돌기 전에 훅이 끊겨 명령이 그냥 지나간다. 막힌 명령은 돌지 않으므로 찍지도 않는다.
+# 셸 명령이 아닌 도구의 gate-any 만 먼저 찍는다: 물음 검사(Rule Q · F)가 앞 명령이 바꾼 파일까지 세고, 되돌릴 수 없는 일은 셸 명령뿐이다.
+
+# @effect turn_photo
+# 이유: 이 도구 부름의 영수증 · 단계 표시 · 사진을 적는다(turn-check.sh). 훅 둘이 같은 부름을 보면 부름 번호로 먼저 온 쪽만 찍는다
+turn_photo() {
+  ( cd "$PROJECT_ROOT" 2>/dev/null || exit 0
+    [[ "$_scv_tc_cmd" != *plan-link.sh* ]] || printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" receipt --session "$SESSION"
+    bash "$_scv_tc_sh" touch --session "$SESSION" --call "$(field '.tool_use_id')" --tool "$_scv_tc_tool" --kind "$_scv_tc_kind" \
+      ${_scv_tc_paths[@]+"${_scv_tc_paths[@]}"}
+  ) >/dev/null 2>&1 || true
+}
 _scv_tc_sh="$_scv_mp_dir/turn-check.sh"
 if [[ -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]] \
    && { declare -F scv_tc_tool_kind >/dev/null 2>&1 || source "$_scv_mp_dir/lib/turn-check.sh" 2>/dev/null; }; then
@@ -239,19 +270,19 @@ if [[ -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]] \
     while IFS= read -r _scv_tc_p; do [[ -n "$_scv_tc_p" ]] && _scv_tc_paths+=("$_scv_tc_p"); done < <(
       printf '%s\n' "$_scv_tc_cmd" | grep -oE '(^|[;&|[:space:]])(cd|-C)[[:space:]]+"?/[^"[:space:];&|]+' 2>/dev/null \
         | sed -E 's/^.*(cd|-C)[[:space:]]+"?//' | head -n 10)
-    (cd "$PROJECT_ROOT" && printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" receipt --session "$SESSION" >/dev/null 2>&1) || true
   fi
   _scv_tc_tool="$(field '.tool_name')"
-  [[ -n "$_scv_tc_tool" ]] && { (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" step --session "$SESSION" --tool "$_scv_tc_tool" >/dev/null 2>&1) || true; }
   # 도구 종류는 입력 칸 모양으로 정한다(도구 이름은 호스트마다 다름): 명령 글 → 셸, 경로 + 쓸 내용 → 쓰기, 그 밖 → 읽기.
   # 읽기 도구는 폴더도 파일도 세지 않지만, 앞 셸 명령의 정산을 위해 touch 는 늘 부른다.
   _scv_tc_body=""
-  for _scv_tc_k in '.tool_input.content' '.tool_input.old_string' '.tool_input.new_string' '.tool_input.edits' '.tool_input.new_source'; do
-    [[ -n "$(field "$_scv_tc_k")" ]] && { _scv_tc_body=1; break; }
-  done
+  if [[ -z "$_scv_tc_cmd" ]]; then
+    for _scv_tc_k in '.tool_input.content' '.tool_input.old_string' '.tool_input.new_string' '.tool_input.edits' '.tool_input.new_source'; do
+      [[ -n "$(field "$_scv_tc_k")" ]] && { _scv_tc_body=1; break; }
+    done
+  fi
   _scv_tc_p1=""; [[ ${#_scv_tc_paths[@]} -gt 0 ]] && _scv_tc_p1="${_scv_tc_paths[0]}"
   _scv_tc_kind="$(scv_tc_tool_kind "$_scv_tc_cmd" "$_scv_tc_p1" "$_scv_tc_body")"
-  (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" touch --session "$SESSION" --kind "$_scv_tc_kind" ${_scv_tc_paths[@]+"${_scv_tc_paths[@]}"} >/dev/null 2>&1) || true
+  if [[ "$MODE" == gate-any && "$_scv_tc_kind" != shell ]]; then turn_photo; else _scv_tc_due=1; fi
   # 0.119.0+ 코드 파일은 쓰기 도구로: 셸 명령이 프로젝트의 코드 파일을 고치려 하면 막는다(같은 명령의 두 번째는 지나감).
   if [[ "$_scv_tc_kind" == shell && -n "$_scv_tc_cmd" ]]; then
     _scv_tc_why="$( (cd "$PROJECT_ROOT" && printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" shell-gate --session "$SESSION" 2>/dev/null | head -c 2048) || true)"
@@ -396,7 +427,7 @@ if [[ "$MODE" == "gate-any" ]]; then
   # are never blocked. The decision is a pure function (lib/choices.sh); turn-check.sh reads this turn's
   # state and names the choice tool from the host profile. No choice tool, another ask mode, or any failure
   # means no opinion: the call passes. Off: environment SCV_GUARD_RULE_Q=off, or SCV_ASK_MODE=every.
-  if [[ -n "$_scv_tool" && "${SCV_GUARD_RULE_Q:-}" != off && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
+  if [[ -n "$_scv_tool" && -z "$_scv_cmd" && "${SCV_GUARD_RULE_Q:-}" != off && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
     _scv_qwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" ask --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_qwhy//[[:space:]]/}" ]] && deny "$_scv_qwhy"
   fi
@@ -405,7 +436,7 @@ if [[ "$MODE" == "gate-any" ]]; then
   # the flow picture). A call to the choice tool after this session changed files, while such a plan in
   # progress has no replay page or one older than its run record, is refused once per turn with the two
   # commands that make it. The decision is a pure function (lib/flow.sh). Off: SCV_REVIEW_VISUAL=off.
-  if [[ -n "$_scv_tool" && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
+  if [[ -n "$_scv_tool" && -z "$_scv_cmd" && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
     _scv_fwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" end-gate --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_fwhy//[[:space:]]/}" ]] && deny "$_scv_fwhy"
   fi
@@ -454,7 +485,7 @@ if [[ "$MODE" == "gate-bash" ]]; then
   if [[ -n "$_scv_lagent" && -f "$_scv_mp_dir/lead.sh" && -d "$PROJECT_ROOT" \
         && -s "$PROJECT_ROOT/${SCV_JOURNAL_DIR:-scv/journal}/.lead-ledger" ]]; then
     _scv_lwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_mp_dir/lead.sh" gate-cmd --session "$SESSION" --agent "$_scv_lagent" \
-      --transcript "$(field '.transcript_path')" --cwd "$CWD" --command "$cmd" 2>/dev/null | head -c 2048) || true)"
+      --transcript "$(field '.transcript_path')" --cwd "$CWD" --call "$(field '.tool_use_id')" --command "$cmd" 2>/dev/null | head -c 2048) || true)"
     [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
   fi
   # 0.129.0+ — 하위 에이전트의 가이드 읽음 표시 · 요청 등록: 에이전트의 읽기는 에이전트의 기록에 있어 이 세션의 기록에서
@@ -462,6 +493,14 @@ if [[ "$MODE" == "gate-bash" ]]; then
   if [[ -n "$_scv_lagent" && "$cmd" == *model-prompting.sh* && "${SCV_GUARD_RULE_P:-on}" != "off" ]]; then
     _scv_lwhy="$( source "$_scv_mp_dir/lib/lead.sh" 2>/dev/null || exit 0
       [[ "$(scv_lead_agent_registers "$cmd")" != 1 ]] || scv_lead_agent_register_text )"
+    [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
+  fi
+  # 0.138.0+ — SCV 를 끄는 것은 사람이 정한다: 하위 에이전트가 끄면 저를 막는 검사를 한 줄로 푸는 셈이다(머리말의 SCV_GUARD 와 같은
+  # 까닭). 값을 보는 것 · 켜는 것 · 그 스크립트를 읽는 것은 지나간다. 이름만 같은 프로젝트의 스크립트(서버 전원 등)는 SCV 의 것이 아니므로,
+  # SCV 의 폴더가 명령에 보일 때만 본다.
+  if [[ -n "$_scv_lagent" && "$cmd" == *power.sh* && ( "$cmd" == *scv* || "$cmd" == *core/scripts* ) ]]; then
+    _scv_lwhy="$( source "$_scv_mp_dir/lib/lead.sh" 2>/dev/null || exit 0
+      [[ -z "$(scv_lead_switches_off "$cmd")" ]] || { cd "$PROJECT_ROOT" && scv_power_line agent "$(scv_power_lang)"; } )"
     [[ -n "${_scv_lwhy//[[:space:]]/}" ]] && deny "$_scv_lwhy"
   fi
   # Colon-separated list; each entry keeps the original fixed-string match.

@@ -58,6 +58,17 @@ turns included:
     tool first and calls the summary tool again with the recap alone. That refusal comes before the
     closing text, so the choice is never shown late. In one real session 33 of 134 turns had put a
     decision into the box.
+11. Say which plan each question is about, in the tool's own field for the source of a question that
+    the user does not see (`metadata.source`): one entry per question, in order, separated by commas;
+    two plans joined with `+`; `-` for a question that belongs to no plan —
+    `login-fix+new-menu,login-fix,-`. The date and author in front of a plan folder's name may be left
+    off; one single entry stands for every question of the call. The answers then go into exactly those
+    plans' histories (`-`: the turn log only), whatever other plan was written last. Leave the field out
+    while the plan is not made yet. Without it — or when none of its names is an open plan, or the
+    entries do not match the questions — an answer goes to the plan this turn worked on, as before.
+    (2026-12-25: three questions sent in one call belonged to two plans, one plan and none, and a
+    background agent's record landed just before another question — the answers went to whichever plan
+    was written last.)
 
 Information is not a decision. Tables that report — the solution table of the rewrite principle, result
 tables, the help item table — stay as text.
