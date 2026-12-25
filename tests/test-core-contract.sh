@@ -71,6 +71,14 @@ tool = next(l.split("=", 1)[1].strip() for l in open("adapter/claude-code.env") 
 cmds = [x.get("command", "") for e in h.get("PostToolUse", []) if e.get("matcher") == tool for x in e.get("hooks", [])]
 assert any("on-choice-answer.sh" in c and "SCV_CORE_ROOT=" in c and "CLAUDE_PLUGIN_ROOT" in c for c in cmds), cmds
 PY
+# The Bash entry (gate-bash) is where an agent's push, merge or delete is refused. A hook the app cuts off at its
+# time limit refuses nothing — the command runs — and on a busy machine this check takes longer than 5 seconds.
+python3 - <<'PY' || fail "hooks.json: the Bash entry (guard.sh gate-bash) must have a 30-second limit"
+import json
+h = json.load(open("hooks/hooks.json"))["hooks"]
+limits = [x.get("timeout") for e in h.get("PreToolUse", []) for x in e.get("hooks", []) if "SCV_GUARD_MODE=gate-bash" in x.get("command", "")]
+assert limits == [30], limits
+PY
 # Core 0.80.0+: help first — a PreToolUse entry with no matcher runs the guard in gate-any mode.
 python3 - <<'PY' || fail "hooks.json: PreToolUse with no matcher must run guard.sh gate-any with SCV_HELP_FIRST_ALLOW"
 import json
