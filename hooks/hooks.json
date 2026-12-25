@@ -73,7 +73,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_GUARD_MODE=gate-bash SCV_GUARD_SCRIPTS=\"@/vendor/scv-core/core/scripts\" SCV_GUARD_EXEMPT=\".claude/settings.json:.claude/settings.local.json\" -- vendor/scv-core/core/template/hooks/guard.sh",
-            "timeout": 5
+            "timeout": 30
           }
         ]
       },
@@ -83,7 +83,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_GUARD_MODE=gate-write SCV_GUARD_SCRIPTS=\"@/vendor/scv-core/core/scripts\" SCV_GUARD_EXEMPT=\".claude/settings.json:.claude/settings.local.json\" -- vendor/scv-core/core/template/hooks/guard.sh",
-            "timeout": 5
+            "timeout": 30
           }
         ]
       },
@@ -92,7 +92,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.sh\" hook SCV_GUARD_MODE=gate-any SCV_SUMMARY_ASK=\"mcp__ccd_turn__wrap_up=ask\" SCV_HELP_FIRST_ALLOW=\"ToolSearch|TodoWrite|mcp__ccd_turn__update_plan|mcp__ccd_turn__wrap_up\" SCV_GUARD_SCRIPTS=\"@/vendor/scv-core/core/scripts\" -- vendor/scv-core/core/template/hooks/guard.sh",
-            "timeout": 5
+            "timeout": 30
           }
         ]
       }

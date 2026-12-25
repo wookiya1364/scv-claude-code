@@ -71,6 +71,16 @@ tool = next(l.split("=", 1)[1].strip() for l in open("adapter/claude-code.env") 
 cmds = [x.get("command", "") for e in h.get("PostToolUse", []) if e.get("matcher") == tool for x in e.get("hooks", [])]
 assert any("on-choice-answer.sh" in c and "SCV_CORE_ROOT=" in c and "CLAUDE_PLUGIN_ROOT" in c for c in cmds), cmds
 PY
+# The guard's three checks before a tool (gate-bash, gate-write, gate-any) refuse what must not happen — an agent's
+# push, merge or delete; plan and code files written around the actions. A hook the app cuts off at its time limit
+# refuses nothing — the tool runs — and on a busy machine these checks take longer than 5 seconds.
+python3 - <<'PY' || fail "hooks.json: the guard's three checks before a tool (gate-bash, gate-write, gate-any) must each have a 30-second limit"
+import json, re
+h = json.load(open("hooks/hooks.json"))["hooks"]
+cmds = [(re.search(r"SCV_GUARD_MODE=(gate-\w+)", x.get("command", "")), x.get("timeout")) for e in h.get("PreToolUse", []) for x in e.get("hooks", [])]
+limits = sorted((m.group(1), t) for m, t in cmds if m)
+assert limits == [("gate-any", 30), ("gate-bash", 30), ("gate-write", 30)], limits
+PY
 # Core 0.80.0+: help first — a PreToolUse entry with no matcher runs the guard in gate-any mode.
 python3 - <<'PY' || fail "hooks.json: PreToolUse with no matcher must run guard.sh gate-any with SCV_HELP_FIRST_ALLOW"
 import json
