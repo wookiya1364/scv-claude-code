@@ -441,21 +441,20 @@ scv_flow_gate() {
 }
 
 # @pure
-# 역할: 재생 화면이 없거나 낡은 계획의 끝 질문 · 보관을 막을지 정한다 — 질문은 한 턴에 한 번, 보관은 재생 화면이 생길 때까지
+# 역할: 재생 화면이 없거나 낡은 계획의 보관을 막을지 정한다 — 지금 설정과 계획의 표시가 모두 replay 일 때만
 # 종류: 판정/flow
-# 예: replay replay missing ask 0 → "deny"
-# 예: replay replay missing ask 1 → "allow"
-# 예: replay replay stale ask 0 → "deny"
-# 예: replay replay ok ask 0 → "allow"
-# 예: replay replay missing archive 1 → "deny"
-# 예: replay flow missing archive 0 → "allow"
-# 예: off replay missing archive 0 → "allow"
-# <설정값> <계획의 표시> <재생 화면 ok|missing|stale> <자리 ask|archive> <이번 턴에 이미 막음 0|1> → deny | allow.
-# 질문을 끝없이 막지 않는 까닭: 되돌릴 수 없는 일의 확인 질문까지 막히면 안 된다. 보관이 마지막 문이다.
+# 예: replay replay missing → "deny"
+# 예: replay replay stale → "deny"
+# 예: replay replay ok → "allow"
+# 예: flow replay missing → "allow"
+# 예: replay flow missing → "allow"
+# 예: off replay missing → "allow"
+# <설정값 off|flow|replay> <계획의 표시> <재생 화면 ok|missing|stale> → deny | allow.
+# 지금 설정도 보는 까닭: 표시는 계획을 쓸 때 한 번 적혀 틀리거나 낡을 수 있다 — 재생을 고르지 않은 사람에게 재생 화면을 요구하지 않는다.
+# 질문은 막지 않는다 — 끝 확인인지 다른 결정인지 가릴 수 없고, 막으면 사람이 같은 질문을 두 번 본다.
 scv_flow_end_gate() {
-  local mode="${1:-replay}" mark="${2:-}" state="${3:-missing}" where="${4:-ask}" denied="${5:-0}"
-  if [[ "$mode" == off || "$mark" != replay || "$state" == ok ]]; then printf 'allow'; return 0; fi
-  if [[ "$where" == archive || "$denied" != 1 ]]; then printf 'deny'; else printf 'allow'; fi
+  local mode="${1:-replay}" mark="${2:-}" state="${3:-missing}"
+  if [[ "$mode" == replay && "$mark" == replay && "$state" != ok ]]; then printf 'deny'; else printf 'allow'; fi
 }
 
 # @pure

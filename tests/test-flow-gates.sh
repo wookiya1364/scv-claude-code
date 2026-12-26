@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# test-flow-gates.sh — 검토 자료의 두 문: 흐름 그림 없는 계획의 첫 코드 쓰기, 재생 화면 없는 끝 질문 · 보관 (계획 20261206-wookiya1364-review-flow-replay-gallery).
+# test-flow-gates.sh — 검토 자료의 두 문: 흐름 그림 없는 계획의 첫 코드 쓰기, 재생 화면 없는 보관. 질문은 막지 않는다 (계획 20261206-wookiya1364-review-flow-replay-gallery).
 #
 # 왜: "꼭 보여야 한다"는 말은 안내만으로 지켜지지 않는다 — 자료가 없으면 도구 앞에서 막아야 한다. 그리고 막는 것만큼, 설정이
 # 꺼졌거나 이 기능 전에 만든 계획(표시 없음)은 아무것도 막지 않는 것이 중요하다 — 지금 열려 있는 계획들이 멈추면 안 된다.
-# G1 순수: 쓰기 판정 · G2 순수: 끝 판정 · G3 쓰기 앞 검사 · G4 끝 질문 앞 검사 · G5 보관 · G6 도구 앞 훅(쓰기 · 기록 파일 손 쓰기) ·
+# G1 순수: 쓰기 판정 · G2 순수: 끝 판정 · G3 쓰기 앞 검사 · G4 선택 창은 막지 않음 · G5 보관 · G6 도구 앞 훅(쓰기 · 기록 파일 손 쓰기) ·
 # G7 설정이 끔 · 표시 없는 계획 · G8 규칙 글과 설정 목록.
 # scv-test: serial
 set -uo pipefail
@@ -28,9 +28,9 @@ echo "── G1 순수: 흐름 그림 없는 계획의 쓰기"
 r="$(scv_flow_gate replay replay no src/a.ts) $(scv_flow_gate flow flow no src/a.ts) $(scv_flow_gate replay replay yes src/a.ts) $(scv_flow_gate off replay no src/a.ts) $(scv_flow_gate replay "" no src/a.ts) $(scv_flow_gate replay replay no scv/promote/x/FLOW.json) $(scv_flow_gate replay replay no /tmp/x) $(scv_flow_gate replay replay no "")"
 [[ "$r" == "deny deny allow allow allow allow allow allow" ]] && ok "G1 그림 없음 → 막음 · 그림 있음 · 끔 · 표시 없음 · scv 안 · 프로젝트 밖 · 빈 경로 → 지나감" || bad "G1 $r"
 
-echo "── G2 순수: 재생 화면 없는 끝 질문 · 보관"
-r="$(scv_flow_end_gate replay replay missing ask 0) $(scv_flow_end_gate replay replay missing ask 1) $(scv_flow_end_gate replay replay stale ask 0) $(scv_flow_end_gate replay replay ok ask 0) $(scv_flow_end_gate replay replay missing archive 0) $(scv_flow_end_gate replay replay missing archive 1) $(scv_flow_end_gate replay flow missing archive 0) $(scv_flow_end_gate off replay missing archive 0) $(scv_flow_end_gate replay "" missing ask 0)"
-[[ "$r" == "deny allow deny allow deny deny allow allow allow" ]] && ok "G2 질문은 한 턴에 한 번 · 낡아도 막음 · 보관은 언제나 · 표시 flow · 끔 · 표시 없음은 지나감" || bad "G2 $r"
+echo "── G2 순수: 재생 화면 없는 보관"
+r="$(scv_flow_end_gate replay replay missing) $(scv_flow_end_gate replay replay stale) $(scv_flow_end_gate replay replay ok) $(scv_flow_end_gate flow replay missing) $(scv_flow_end_gate flow replay stale) $(scv_flow_end_gate replay flow missing) $(scv_flow_end_gate off replay missing) $(scv_flow_end_gate replay "" missing)"
+[[ "$r" == "deny deny allow allow allow allow allow allow" ]] && ok "G2 없거나 낡음 → 막음 · 만듦 · 설정 flow(표시가 replay 여도) · 표시 flow · 끔 · 표시 없음 → 지나감" || bad "G2 $r"
 
 echo "── 저장소 준비"
 R="$WORK/repo"; mkdir -p "$R/scv/promote/p-new" "$R/scv/promote/p-old" "$R/scv/archive" "$R/src"; cd "$R" || exit 1
@@ -43,7 +43,10 @@ printf 'a\n' > src/a.ts; git add -A && git commit -qm init
 reset() { git reset -q --hard HEAD; git clean -qfdx; rm -rf scv/journal; }
 start() { printf '%s' "${1:-고쳐 줘}" | bash "$TC" start --session s1; }
 wgate() { bash "$TC" flow-gate --session s1 "$1"; }
-egate() { bash "$TC" end-gate --session s1 --tool PickTool; }
+asks() {  # 선택 창 호출 하나를 도구 앞 훅에 보낸다 → 훅의 답(막지 않으면 빈 값)
+  jq -cn --arg d "$R" '{tool_name:"PickTool",session_id:"s1",cwd:$d,transcript_path:"",tool_input:{questions:[{question:"어느 쪽?"}]}}' \
+    | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" bash "$GUARD" 2>/dev/null
+}
 wrote() { bash "$TC" touch --session s1 --kind write "$1" >/dev/null 2>&1; }
 
 echo "── G3 쓰기 앞 검사"
@@ -60,23 +63,20 @@ printf '%s' "$FLOWJSON" > scv/promote/p-new/FLOW.json
 bash "$FLOW" page p-new >/dev/null 2>&1
 [[ -z "$(wgate "$R/src/a.ts")" ]] && ok "G3f 흐름 그림을 만든 뒤 → 지나감" || bad "G3f [$(wgate "$R/src/a.ts")]"
 
-echo "── G4 끝 질문 앞 검사"
-[[ -z "$(egate)" ]] && ok "G4a 이 세션이 파일을 바꾸기 전의 질문 → 지나감" || bad "G4a [$(egate)]"
+echo "── G4 선택 창은 막지 않음"
+# 막았다가 같은 질문을 다시 보내게 하면 사람은 막힌 질문과 같은 질문을 두 번 본다 — 재생 화면이 없어도 질문은 바로 간다.
 printf 'b\n' > src/a.ts; wrote "$R/src/a.ts"
-o="$(egate)"
-[[ "$o" == *"[SCV 재생 화면 먼저]"*"p-new"*"없다"*"flow.sh replay p-new"* ]] && ok "G4b 재생 화면 없이 질문 → 거절 글(만드는 명령)" || bad "G4b [$o]"
-[[ -z "$(egate)" ]] && ok "G4c 같은 턴에 다시 질문 → 지나감(한 턴에 한 번)" || bad "G4c"
-start "다음 말"; printf 'c\n' > src/a.ts; wrote "$R/src/a.ts"
+printf '{ "SCV_ASK_MODE": "every", "SCV_REVIEW_VISUAL": "flow" }\n' > scv/scv_settings.json
+o="$(asks)"; rm -f scv/scv_settings.json
+[[ "$o" != *deny* ]] && ok "G4c 결정마다 묻기 · 설정 flow · 계획의 표시만 replay → 바로 지나감" || bad "G4c [$o]"
+o="$(asks)"
+[[ "$o" != *deny* ]] && ok "G4a 파일을 바꾼 뒤 재생 화면이 없는 채 질문 → 바로 지나감" || bad "G4a [$o]"
 bash "$FLOW" run p-new --node a,b,c -- true >/dev/null 2>&1; bash "$FLOW" replay p-new >/dev/null 2>&1
-rm -f scv/journal/.turn-plan/end-denied scv/journal/.help-turns/s1/.turn-plan/end-denied 2>/dev/null
-[[ -z "$(egate)" ]] && ok "G4d 재생 화면을 만든 뒤 질문 → 지나감" || bad "G4d [$(egate)]"
 sleep 1; bash "$FLOW" run p-new --node a,b,c -- true >/dev/null 2>&1
-o="$(egate)"
-[[ "$o" == *"기록보다 낡았다"* ]] && ok "G4e 기록이 재생 화면보다 새로움 → 거절(낡음)" || bad "G4e [$o]"
-[[ -z "$(SCV_CHOICE_TOOL=PickTool bash "$TC" end-gate --session s1 --tool OtherTool)" ]] && ok "G4f 선택 도구가 아닌 도구 → 의견 없음" || bad "G4f"
+o="$(asks)"
+[[ "$o" != *deny* ]] && ok "G4b 재생 화면이 기록보다 낡은 채 질문 → 바로 지나감" || bad "G4b [$o]"
 
 echo "── G5 보관"
-printf '# 마무리\n' > /dev/null
 o="$(bash "$CORE/scripts/work.sh" p-new --archive --reason=t 2>&1)"; rc=$?
 [[ $rc -ne 0 && -d scv/promote/p-new && "$o" == *"재생 화면이 기록보다 낡았다"* ]] && ok "G5a 낡은 재생 화면 → 보관 거절, 폴더는 그대로" || bad "G5a rc=$rc [$(printf '%s' "$o" | tail -2)]"
 rm -f scv/promote/p-new/evidence/replay.html
@@ -84,6 +84,9 @@ o="$(bash "$CORE/scripts/work.sh" p-new --archive --reason=t 2>&1)"; rc=$?
 [[ $rc -ne 0 && "$o" == *"재생 화면이 없다"* ]] && ok "G5b 재생 화면 없음 → 보관 거절" || bad "G5b rc=$rc"
 o="$(bash "$CORE/scripts/work.sh" p-new --archive --reason=t 2>&1)"; rc=$?
 [[ $rc -ne 0 && -d scv/promote/p-new ]] && ok "G5c 다시 보관해도 거절(재생 화면이 생길 때까지)" || bad "G5c"
+cp -R scv/promote/p-new scv/promote/p-flow; printf '{ "SCV_REVIEW_VISUAL": "flow" }\n' > scv/scv_settings.json
+o="$(bash "$CORE/scripts/work.sh" p-flow --archive --reason=t 2>&1)"; rc=$?; rm -f scv/scv_settings.json
+[[ $rc -eq 0 && ! -d scv/promote/p-flow && -d scv/archive/p-flow ]] && ok "G5e 설정 flow · 계획의 표시만 replay · 재생 화면 없음 → 그대로 보관됨" || bad "G5e rc=$rc [$(printf '%s' "$o" | tail -2)]"
 bash "$FLOW" replay p-new >/dev/null 2>&1
 o="$(bash "$CORE/scripts/work.sh" p-new --archive --reason=t 2>&1)"
 [[ "$o" != *"재생 화면이"* ]] && ok "G5d 재생 화면을 만든 뒤 → 이 검사로는 막지 않음" || bad "G5d [$(printf '%s' "$o" | tail -2)]"
@@ -101,14 +104,10 @@ echo "── G7 설정이 끔 · 표시 없는 계획"
 reset; start
 mkdir -p scv; printf '{ "SCV_REVIEW_VISUAL": "off" }\n' > scv/scv_settings.json
 [[ -z "$(wgate "$R/src/a.ts")" ]] && ok "G7a 설정 off → 쓰기를 막지 않음" || bad "G7a [$(wgate "$R/src/a.ts")]"
-printf 'b\n' > src/a.ts; wrote "$R/src/a.ts"
-[[ -z "$(egate)" ]] && ok "G7b 설정 off → 질문을 막지 않음" || bad "G7b"
 o="$(printf '%s' "$EIN" | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" bash "$GUARD" 2>/dev/null)"
 [[ "$o" != *'SCV 흐름 그림 먼저'* ]] && ok "G7c 설정 off → 도구 앞 훅도 이 검사로 막지 않음" || bad "G7c [$o]"
 reset; start; rm -rf scv/promote/p-new
 [[ -z "$(wgate "$R/src/a.ts")" ]] && ok "G7d 표시 없는 계획만 진행 중 → 쓰기를 막지 않음" || bad "G7d [$(wgate "$R/src/a.ts")]"
-printf 'b\n' > src/a.ts; wrote "$R/src/a.ts"
-[[ -z "$(egate)" ]] && ok "G7e 표시 없는 계획만 진행 중 → 질문을 막지 않음" || bad "G7e"
 o="$(bash "$CORE/scripts/work.sh" p-old --archive --reason=t 2>&1)"
 [[ "$o" != *"재생 화면이"* ]] && ok "G7f 표시 없는 계획의 보관 → 이 검사로 막지 않음" || bad "G7f"
 
@@ -116,7 +115,7 @@ echo "── G8 규칙 글과 설정 목록"
 PM="$CORE/protocols/promote.md"; WM="$CORE/protocols/work.md"
 grep -q 'flow.sh" page --flow' "$PM" && grep -q 'review_visual: replay' "$PM" && grep -q 'SCV_REVIEW_VISUAL' "$PM" && grep -q 'always let the script draw the picture' "$PM" \
   && ok "G8a 계획 쓰기: 윤곽 질문 전에 흐름 그림 · 승인 뒤 자료와 표시를 씀 · 끔이면 하지 않음" || bad "G8a"
-grep -q 'flow.sh" run ' "$WM" && grep -q 'flow.sh" replay ' "$WM" && grep -q 'UNVISITED' "$WM" && grep -q '`SCV_REVIEW_VISUAL` is `off`' "$WM" \
+grep -q 'flow.sh" run ' "$WM" && grep -q 'flow.sh" replay ' "$WM" && grep -q 'UNVISITED' "$WM" && grep -q 'Applies only when the project setting `SCV_REVIEW_VISUAL` is `replay` now' "$WM" \
   && ok "G8b 구현: 시험과 실행을 기록기로 · 끝 질문 전에 재생 화면 · 지나지 않은 칸을 보고" || bad "G8b"
 grep -q 'SCV_REVIEW_VISUAL' "$CORE/scripts/lib/settings.sh" && jq -e '.SCV_REVIEW_VISUAL == "replay"' "$CORE/template/scv/scv_settings.example.json" >/dev/null 2>&1 \
   && ok "G8c 설정 목록과 예시 파일에 값이 있음(기본 replay)" || bad "G8c"

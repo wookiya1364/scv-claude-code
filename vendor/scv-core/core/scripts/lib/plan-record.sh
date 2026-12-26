@@ -19,19 +19,22 @@
 # 예: $'- **2026-12-22 진행** — 한 일\n  - 에이전트: A1\n  - 파일: a.js\n- **2026-12-22 진행** — 또\n  - 에이전트: A1\n  - 파일: a.js, c.js' A1 → $'a.js\nc.js'
 # 예: $'- **2026-12-22 진행** — 한 일\n  - 파일: a.js' A1 → ""
 # 예: $'- **2026-12-22 진행** — 옛 일\n  - 에이전트: A1\n  - 기록 시각: 100\n  - 파일: a.js\n- **2026-12-22 진행** — 새 일\n  - 에이전트: A1\n  - 기록 시각: 300\n  - 파일: b.js' A1 200 → "b.js"
+# 예: $'- **2026-12-22 진행** — 옛 일\n  - 에이전트: A1\n  - 기록 시각: 100\n  - 파일: a.js\n- **2026-12-22 진행** — 새 일\n  - 에이전트: A1\n  - 기록 시각: 300\n  - 파일: b.js' A1 200 before → "a.js"
 # 예: "" A1 → ""
 # 예: "x" "" → ""
+# 예: $'- **2026-12-22 안 맞음** — 되돌림 2번에도 안 맞음\n  - 에이전트: A1\n  - 파일: a.js' A1 → ""
+# 넷째 값이 before 면 그 시각보다 앞에 적은 줄만 본다. 스크립트가 적은 "안 맞음" 줄은 에이전트의 기록이 아니다.
 scv_pr_files() {
-  local text="${1:-}" agent="${2:-}" since="${3:-0}"
+  local text="${1:-}" agent="${2:-}" since="${3:-0}" side="${4:-after}"
   [[ -n "$text" && -n "$agent" ]] || return 0
   [[ "$since" =~ ^[0-9]+$ ]] || since=0
-  printf '%s\n' "$text" | LC_ALL=C awk -v agent="$agent" -v since="$since" '
+  printf '%s\n' "$text" | LC_ALL=C awk -v agent="$agent" -v since="$since" -v side="$side" '
     function flush(   i, n, p, parts) {
       d = (ts + 0) - (since + 0)
-      if (mine && (since + 0 == 0 || substr(d, 1, 1) != "-")) { n = split(files, parts, ","); for (i = 1; i != n + 1; i++) { p = parts[i]; gsub(/^[ \t]+|[ \t]+$/, "", p); if (p != "" && !(p in seen)) { seen[p] = 1; order[++cnt] = p } } }
+      if (mine && !told && ((side == "before") ? (substr(d, 1, 1) == "-") : (since + 0 == 0 || substr(d, 1, 1) != "-"))) { n = split(files, parts, ","); for (i = 1; i != n + 1; i++) { p = parts[i]; gsub(/^[ \t]+|[ \t]+$/, "", p); if (p != "" && !(p in seen)) { seen[p] = 1; order[++cnt] = p } } }
       mine = 0; files = ""; ts = 0
     }
-    /^- \*\*/ { flush(); next }
+    /^- \*\*/ { flush(); told = ($0 ~ /^- \*\*[^*]* 안 맞음\*\*/); next }
     /^  - 기록 시각: / { ts = substr($0, length("  - 기록 시각: ") + 1) + 0; next }
     /^  - 에이전트: / { v = substr($0, length("  - 에이전트: ") + 1); gsub(/[ \t]+$/, "", v); if (v == agent) mine = 1; next }
     /^  - 파일: / { files = files (files == "" ? "" : ",") substr($0, length("  - 파일: ") + 1); next }
@@ -61,6 +64,21 @@ scv_pr_diff() {
       if (mc != 0) print "빠짐: " list(m, mc)
       if (ec != 0) print "남음: " list(e, ec)
     }'
+}
+
+# @pure
+# 역할: 이름들 가운데 이 프로젝트 안의 것만 남긴다 — 전체 경로로 남은 것(프로젝트 밖 · 임시 폴더)과 윗폴더로 나가는 것(../)은 이 저장소로는 바뀌었는지 말할 수 없으므로 뺀다
+# 종류: 고르기/plan-record
+# 예: $'src/a.js\n/tmp/s/run.sh\n../other/b.js\nc.js' → $'src/a.js\nc.js'
+# 예: "/tmp/x" → ""
+# 예: "" → ""
+scv_pr_inside() {
+  local line out=""
+  while IFS= read -r line; do
+    case "$line" in ""|/*|../*|"~"*) continue ;; esac
+    out="$out${out:+$'\n'}$line"
+  done <<< "${1:-}"
+  printf '%s' "$out"
 }
 
 # @deterministic
@@ -117,6 +135,7 @@ scv_pr_commits() {
 # 종류: 조립/plan-record
 # 예: "a.js" $'a.js\tX\t1\t/w/wt\na.js\tK\tbb\tabcdef0123456 200\nb.js\tK\tcc\tffff 100' → " · 작업 폴더: /w/wt · 커밋: abcdef0123"
 # 예: "a.js" $'a.js\tU\t1\t-' → ""
+# 예: "a.js" $'a.js\tK\t1\t-' → ""
 scv_pr_places() {
   [[ -n "${1:-}" && -n "${2:-}" ]] || return 0
   printf '%s\n\036\n%s\n' "$1" "$2" | LC_ALL=C awk -F'\t' '
@@ -124,7 +143,7 @@ scv_pr_places() {
     part == 0 { f[$0] = 1; next }
     !($1 in f) { next }
     $2 == "X" && !($4 in w) { w[$4] = 1; dirs = dirs (dirs == "" ? "" : ", ") $4 }
-    $2 == "K" { split($4, p, " "); c = substr(p[1], 1, 10); if (!(c in s) && n != 5) { s[c] = 1; n++; ids = ids (ids == "" ? "" : ", ") c } }
+    $2 == "K" { split($4, p, " "); c = substr(p[1], 1, 10); if (c != "-" && !(c in s) && n != 5) { s[c] = 1; n++; ids = ids (ids == "" ? "" : ", ") c } }
     END { if (dirs != "") printf " · 작업 폴더: %s", dirs; if (ids != "") printf " · 커밋: %s", ids }'
 }
 
@@ -259,7 +278,7 @@ scv_pr_reason() {
       printf '%s\n' "[SCV 기록 · 되돌림 $n/$cap] 코드를 고쳤는데 계획 기록과 고친 파일이 맞지 않는다."
       [[ -z "$missing" ]] || printf '%s\n' "$missing"
       [[ -z "$extra" ]] || printf '%s\n' "$extra"
-      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다. 다만 그 단계를 다 했으면 doing 대신 done, 사람의 확인만 남았으면 review 로 적는다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 기록한 뒤 다시 끝낸다."
+      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다. 다만 그 단계를 다 했으면 doing 대신 done, 사람의 확인만 남았으면 review 로 적는다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 이 일이 그 단계의 일이 아니면 맞는 단계 번호나 맞는 계획 이름으로 바꿔 적는다. 기록한 뒤 다시 끝낸다."
       ;;
     verify)
       printf '%s\n' "[SCV 확인 요청 $m/$askcap] 기록과 고친 파일은 맞다. 이제 다른 에이전트의 확인이 필요하다 — 고친 에이전트 스스로의 맞음은 인정되지 않는다."
@@ -568,13 +587,15 @@ scv_pr_owned() {
 }
 
 # @pure
-# 역할: 임시 계획의 일이 코드를 고쳤을 때 붙일 만한 계획을 "점수 탭 이름" 줄로 낸다 — 후보 줄("이름 탭 계획 글")마다 고친 파일의 이름이 글에 나오면 3점, 말의 낱말(두 글자 이상)이 나오면 1점(같은 이름 · 낱말은 한 번만). 셋 이상의 계획에 나오는 이름 · 낱말과 어느 프로젝트에나 있는 파일 이름(CHANGELOG · README · VERSION · package.json · index 등)은 세지 않는다. 파일이 하나도 안 맞으면 낱말이 아무리 많이 맞아도 내지 않고, 4점 이상만 낸다
+# 역할: 임시 계획의 일이 코드를 고쳤을 때 붙일 만한 계획을 "점수 탭 이름" 줄로 낸다 — 후보 줄("이름 탭 계획 글")마다 고친 파일의 이름이 글에 나오면 3점, 말의 낱말(두 글자 이상)이 나오면 1점(같은 이름 · 낱말은 한 번만). 셋 이상의 계획에 나오는 이름 · 낱말과 어느 프로젝트에나 있는 파일 이름(CHANGELOG · README · VERSION · package.json · index 등)은 세지 않는다. 파일이 하나도 안 맞으면 낱말이 아무리 많이 맞아도 내지 않고, 4점 이상만 낸다. 후보 줄의 셋째 칸(탭 뒤)은 변경 이력에만 나온 파일 이름들이다 — 이력에는 지나간 남의 일의 파일도 쌓이므로, 말의 낱말이 둘 이상 계획 글에 나올 때(주제가 같을 때)만 센다
 # 종류: 고르기/plan-record
 # 예: $'p-a\t로그인 화면 login.js 를 고친다\np-b\t결제 pay.js' "src/login.js" "로그인 버튼" → $'4\tp-a'
 # 예: $'p-a\t로그인 화면 login.js\np-b\t로그인 login.js' "src/login.js" "로그인 화면" → $'5\tp-a\n4\tp-b'
 # 예: $'p-a\t릴리스 준비 도구 원인' "src/x.js" "릴리스 준비 도구 원인" → ""
 # 예: $'p-a\t릴리스 CHANGELOG.md' "CHANGELOG.md" "릴리스" → ""
 # 예: $'p-a\t릴리스 a.js\np-b\t릴리스\np-c\t릴리스' "a.js" "릴리스" → ""
+# 예: $'p-a\t서버에 올리기\tlook.js view.js' $'src/look.js\nsrc/view.js' "주문 목록 새로" → ""
+# 예: $'p-a\t주문 목록 그리기\tlook.js' "src/look.js" "주문 목록 고치기" → $'5\tp-a'
 # 예: "" "a.js" "x" → ""
 scv_pr_attach_scores() {
   local cands="${1:-}" files="${2:-}" said="${3:-}" names="" words="" list f w
@@ -606,16 +627,33 @@ scv_pr_attach_scores() {
     }
     $0 == "\036" { part++; next }
     $0 == "" { next }
-    part == 0 { at = index($0, "\t"); if (at != 1 && at != 0) { slug[++n] = substr($0, 1, at - 1); body[n] = substr($0, at + 1) }; next }
+    part == 0 {
+      if (split($0, cell, "\t") != 1 && cell[1] != "") { slug[++n] = cell[1]; body[n] = cell[2]; past[n] = cell[3] }
+      next
+    }
     { worth = (part == 1) ? 3 : 1; got = 0; hit[1] = 0; hit[2] = 0
       for (i = 1; i != n + 1; i++) {
-        if (index(body[i], $0) == 0 || (part == 1 && !named(body[i], $0))) continue
+        old[i] = 0
+        if (index(body[i], $0) == 0 || (part == 1 && !named(body[i], $0))) {
+          if (part != 1 || !named(past[i], $0)) continue
+          old[i] = 1
+        }
         got++; if (got == 3) next
         hit[got] = i
       }
-      for (i = 1; i != got + 1; i++) { score[slug[hit[i]]] += worth; if (part == 1) byname[slug[hit[i]]] = 1 }
+      for (i = 1; i != got + 1; i++) {
+        k = hit[i]
+        if (old[k]) { aged[k] += worth; continue }
+        score[k] += worth
+        if (part == 1) byname[k] = 1; else topic[k]++
+      }
     }
-    END { for (i = 1; i != n + 1; i++) if ((slug[i] in byname) && score[slug[i]] !~ /^[0-3]$/) { printf "%s%s\t%s", sep, score[slug[i]], slug[i]; sep = "\n" } }'
+    END {
+      for (i = 1; i != n + 1; i++) {
+        if (aged[i] + 0 != 0 && topic[i] + 0 !~ /^[01]$/) { score[i] += aged[i]; byname[i] = 1 }
+        if ((i in byname) && score[i] !~ /^[0-3]$/) { printf "%s%s\t%s", sep, score[i], slug[i]; sep = "\n" }
+      }
+    }'
 }
 
 # @pure
@@ -632,6 +670,44 @@ scv_pr_attach() {
     if [[ "$n" -gt "$top" ]]; then top="$n"; best="$slug"; elif [[ "$n" -eq "$top" ]]; then best=""; fi
   done <<< "$rows"
   printf '%s' "$best"
+}
+
+# @pure
+# 역할: 자동 계획 글의 제목과 목표를 실제 한 일로 바꾼다 — 앞머리의 title · 큰 제목 · Goals 아래 줄들만 바꾸고 단계와 변경 이력은 그대로 둔다. 제목이나 목표를 빈 글로 주면 그쪽은 그대로
+# 종류: 변환/plan-record
+# 예: $'---\ntitle: 옛\n---\n# 옛\n- **Goals**\n  - 옛\n- **Non-Goals**\n  - x' "새 이름" $'하나\n둘' → $'---\ntitle: 새 이름\n---\n# 새 이름\n- **Goals**\n  - 하나\n  - 둘\n- **Non-Goals**\n  - x'
+# 예: $'# 옛\n- **Goals**\n  - 옛' "" "" → $'# 옛\n- **Goals**\n  - 옛'
+# 예: $'- **Goals**\n  - 옛\n\n## 변경 이력\n- **Goals**\n  - 이력' "" "새" → $'- **Goals**\n  - 새\n\n## 변경 이력\n- **Goals**\n  - 이력'
+scv_pr_shape() {
+  local text="${1:-}" title="${2:-}" goals="${3:-}" line g out="" first=1 skip="" titled="" headed="" aimed=""
+  title="${title//$'\n'/ }"
+  while IFS= read -r line; do
+    if [[ -n "$skip" ]]; then
+      [[ "$line" != "  "* ]] || continue
+      skip=""
+    fi
+    if [[ -n "$title" && -z "$titled" && "$line" == "title: "* ]]; then line="title: $title"; titled=1
+    elif [[ -n "$title" && -z "$headed" && "$line" == "# "* ]]; then line="# $title"; headed=1
+    elif [[ -n "$goals" && -z "$aimed" && "$line" == "- **Goals**"* ]]; then
+      skip=1; aimed=1
+      while IFS= read -r g; do [[ -z "$g" ]] || line="$line"$'\n'"  - $g"; done <<< "$goals"
+    fi
+    if [[ -n "$first" ]]; then out="$line"; first=""; else out="$out"$'\n'"$line"; fi
+  done <<< "$text"
+  printf '%s' "$out"
+}
+
+# @pure
+# 역할: 자동 계획의 일을 마친 에이전트에게, 제목 · 목표 · 단계를 실제 한 일로 고쳐 쓰라고 돌려줄 글을 만든다 — 에이전트나 계획 이름이 없으면 빈 글. 받는 값은 에이전트 · 계획 · 명령(record.sh)의 자리 · 프로젝트 폴더
+# 종류: 조립/plan-record
+# 예: A1 "" "/x/record.sh" "/w" → ""
+# 예: "" p "/x/record.sh" "/w" → ""
+scv_pr_shape_text() {
+  local agent="${1:-}" plan="${2:-}" cmd="${3:-}" home="${4:-}"
+  [[ -n "$agent" && -n "$plan" ]] || return 0
+  printf '%s\n' "[SCV 자동 계획 다듬기] 계획 $plan 은 받은 첫마디로 저절로 만든 것이다. 계획 글을 읽고, 제목 · 목표 · 단계를 실제 한 일로 고쳐 쓴 뒤 끝낸다:"
+  printf '%s\n' "(cd \"$home\" && bash \"$cmd\" shape --agent $agent $plan --title \"무엇을 하는 일인지\" --goal \"이룬 것이나 이루려는 것 한 줄\" --step \"done|한 일 한 줄\")"
+  printf '%s' "--goal 과 --step 은 여러 번 쓴다. 목표는 준 것으로 모두 바뀌므로 아직 맞는 옛 목표도 함께 적는다. 단계는 글이 같으면 상태만 바뀌고 새 글이면 뒤에 붙는다. 상태는 done · doing(할 일이 남음) · blocked · review(사람의 확인이 꼭 있어야 끝나는 일) 가운데 사실대로 고른다. 지난번에 고쳐 쓴 그대로가 맞으면 --same 만 붙인다."
 }
 
 # @pure

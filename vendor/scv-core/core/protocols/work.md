@@ -29,7 +29,7 @@ If `scv/scv_settings.json` `SCV_LANG` is unset, you may suggest the user run `/s
 **Ask at the ends, run in between (0.107.0+).** In the default ask mode (`SCV_ASK_MODE` unset or `ends`) a person is asked twice in a piece of work — once at the start, once at the end — and every `Question:` block of this protocol follows that, whatever its own wording says (`core/contracts/choices.md`, "Ask only at the ends"):
 
 - **Start** — everything that needs the person's word goes into one call before the first edit: the requirements, the plan outline, an input the work cannot go on without.
-- **In between** — no other `Question:` block is asked (document split, video setup, regression pre-flight, archive, conversation archive, supersede marking, retention). Take its recommended option, go on, and list it in the end report under the decisions made on the person's behalf. A choice-tool call made after this request changed a file is refused once by the guard.
+- **In between** — no other `Question:` block is asked (document split, video setup, regression pre-flight, archive, conversation archive, supersede marking, retention). Take its recommended option, go on, and list it in the end report under the decisions made on the person's behalf.
 - **End** — one call when the work is ready to be checked: the result to verify, shown as what was really run, and in the same call every act that reaches outside or cannot be undone (PR, push, release, deleting the person's data). The archive follows the person's "it is right" in that answer — nothing is archived before it.
 
 `SCV_ASK_MODE=every` asks each `Question:` block as written.
@@ -629,8 +629,9 @@ Step 9c-2 brings A back when B is archived.
 
 ### Step 6c — Record real runs on the flow picture (0.120.0+)
 
-Applies to a plan whose PLAN.md frontmatter carries `review_visual: replay`, unless the project setting
-`SCV_REVIEW_VISUAL` is `off`. The person checks the finished work on a **replay page**: the real log on one
+Applies only when the project setting `SCV_REVIEW_VISUAL` is `replay` now (absent or unknown = `replay`) and
+PLAN.md frontmatter carries `review_visual: replay`. With the setting `flow` or `off`, skip this step whatever the
+plan's mark says. The person checks the finished work on a **replay page**: the real log on one
 side, the plan's flow picture on the other, the boxes each run passed coloured step by step. Its log comes only
 from commands run through the recorder — so run the tests and the commands that show the thing working this way:
 
@@ -656,8 +657,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" replay "<SCV_DIR>/promote/<slug>"
 ```
 
 It writes `evidence/replay.html` and prints `UNVISITED:` — the boxes no run passed; name them in the end report.
-Without a replay page, or with one older than the record, the end question is refused once per turn and the
-archive is refused until the page exists.
+Without a replay page, or with one older than the record, the archive is refused until the page exists. The end
+question is never refused.
 
 ### Step 7 — Run TESTS
 

@@ -297,21 +297,17 @@ but it only leaves a note for the next turn (holding the turn there would show t
   `SCV_CHOICE_GATE=off`, or the host's unattended condition holds.
 - Core names no tool and no field. Without `SCV_SUMMARY_ASK`, or with a malformed value, nothing changes.
 
-## Rule Q — a question in the middle of the work is refused once (v0.107.0+)
+## The choice tool is never refused
 
-Under the default ask mode (`contracts/choices.md`, "Ask only at the ends"), a call to the choice tool made
-after this request has already changed a file is a mid-work question. One real session asked 56 times in three days while the rule against it lived in
-text only. The guard refuses that call once, before anything is shown to the person, and says the way on:
-take the recommended option, keep working, list it in the end report. The same question sent again
-passes — the end check and an act that cannot be undone are never blocked.
+A call to the host's choice tool always reaches the person. Two rules used to refuse it once and let the same
+question through when it was sent again: Rule Q (0.107.0, a question in the middle of the work) and Rule F (0.120.0,
+an end question without a replay page). The model did send it again, so the person saw a refused question and then the
+same question once more, and the guard could not tell an end question from any other. Both rules are gone.
 
-- What counts as "changed a file": a file this session wrote in this request that the turn-end check
-  counts as work (record folders and host settings paths do not) — `scripts/turn-check.sh ask`.
-- The decision is a pure function (`scv_ask_midwork` in `scripts/lib/choices.sh`): deny only when the
-  mode is `ends`, the count is above zero and nothing was refused yet in this request.
-- No opinion — the call passes — when the host names no choice tool, the mode is `every`, the turn has
-  no state, or anything fails.
-- Off: environment `SCV_GUARD_RULE_Q=off`.
+- Asking only at the ends is guidance in the per-turn text (`contracts/choices.md`), not a check.
+- A missing replay page still holds the **archive** (`scripts/work.sh`), and only when the project setting
+  `SCV_REVIEW_VISUAL` is `replay` now and the plan carries `review_visual: replay`.
+- A new rule must not refuse a choice-tool call. The environment value `SCV_GUARD_RULE_Q` does nothing any more.
 
 ## Rule W — long work runs in the background, not behind a foreground wait (v0.104.0+)
 

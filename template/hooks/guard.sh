@@ -13,7 +13,7 @@
 #   SCV_GUARD_MODE=gate-bash   a shell command — mints on an action script, else may deny
 #   SCV_GUARD_MODE=gate-any    any tool (0.80.0+) — the rules that look at a tool call itself, not at a
 #                              path: Rule W (long foreground waits), Rule S (a question in the
-#                              closing-summary tool), Rule Q (a question in the middle of the work);
+#                              closing-summary tool), Rule L (the lead session hands work over);
 #                              never mints, never checks paths
 #
 # Optional environment, all supplied by the wrapper:
@@ -247,7 +247,7 @@ deny() {
 # (2) 쓰기 도구는 적힌 파일을, 셸 명령은 돌기 전 모습을 적어 이 세션이 쓴 파일만 세게 한다. 막지 않는다 — 어떤 실패도 그냥 넘어간다.
 # 순서(0.138.0+): 막는 검사가 모두 끝난 뒤에 찍는다(allow 가 마지막에 부름). 커밋하지 않은 파일이 많고 크면 찍기가 훅의 한도(5초)를 넘길 수
 # 있는데, 먼저 찍으면 막는 검사가 돌기 전에 훅이 끊겨 명령이 그냥 지나간다. 막힌 명령은 돌지 않으므로 찍지도 않는다.
-# 셸 명령이 아닌 도구의 gate-any 만 먼저 찍는다: 물음 검사(Rule Q · F)가 앞 명령이 바꾼 파일까지 세고, 되돌릴 수 없는 일은 셸 명령뿐이다.
+# 셸 명령이 아닌 도구의 gate-any 만 먼저 찍는다: 되돌릴 수 없는 일은 셸 명령뿐이라, 훅이 끊겨도 지나가면 안 될 것이 없다.
 
 # @effect turn_photo
 # 이유: 이 도구 부름의 영수증 · 단계 표시 · 사진을 적는다(turn-check.sh). 훅 둘이 같은 부름을 보면 부름 번호로 먼저 온 쪽만 찍는다
@@ -419,27 +419,7 @@ if [[ "$MODE" == "gate-any" ]]; then
       [[ -n "${_scv_swhy//[[:space:]]/}" ]] && deny "$_scv_swhy"
     fi
   fi
-  # ---------- Rule Q (0.107.0+): a question in the middle of the work is refused once ----------------
-  # In a project that asks only at the start and the end (the default), a call to the choice tool after
-  # this request has already changed files is a mid-work question: one real session asked 56 times in three
-  # days. It is refused once, before anything is shown, with the way on: take the recommendation and list it
-  # in the end report. The same question sent again passes — the end check and an act that cannot be undone
-  # are never blocked. The decision is a pure function (lib/choices.sh); turn-check.sh reads this turn's
-  # state and names the choice tool from the host profile. No choice tool, another ask mode, or any failure
-  # means no opinion: the call passes. Off: environment SCV_GUARD_RULE_Q=off, or SCV_ASK_MODE=every.
-  if [[ -n "$_scv_tool" && -z "$_scv_cmd" && "${SCV_GUARD_RULE_Q:-}" != off && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
-    _scv_qwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" ask --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
-    [[ -n "${_scv_qwhy//[[:space:]]/}" ]] && deny "$_scv_qwhy"
-  fi
-  # ---------- Rule F (0.120.0+): the end question is asked with the replay page -------------------
-  # A plan that carries review_visual: replay is checked by a person on its replay page (the real log beside
-  # the flow picture). A call to the choice tool after this session changed files, while such a plan in
-  # progress has no replay page or one older than its run record, is refused once per turn with the two
-  # commands that make it. The decision is a pure function (lib/flow.sh). Off: SCV_REVIEW_VISUAL=off.
-  if [[ -n "$_scv_tool" && -z "$_scv_cmd" && -f "$_scv_tc_sh" && "$SESSION" != nosession && -d "$PROJECT_ROOT" ]]; then
-    _scv_fwhy="$( (cd "$PROJECT_ROOT" && bash "$_scv_tc_sh" end-gate --session "$SESSION" --tool "$_scv_tool" 2>/dev/null | head -c 2048) || true)"
-    [[ -n "${_scv_fwhy//[[:space:]]/}" ]] && deny "$_scv_fwhy"
-  fi
+  # No rule here may stop a question to the person (contracts/guard.md, the choice tool's section says why).
   # ---------- Rule L: the lead session hands work over instead of doing it --------------------------
   # The person waits for this session to be free. Each tool use of the main session is marked in the turn's
   # folder (handed · call · shell · wrote); the third working tool without a hand-over is refused once, with

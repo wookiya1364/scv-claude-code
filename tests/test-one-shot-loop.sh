@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-one-shot-loop.sh — 요구사항과 검증만 사람이 (계획 20261129-wookiya1364-one-shot-loop · TESTS.md T1 ~ T12).
 #
-# 묻기 방식의 기본과 자리별 판정, 훅이 시키는 질문, 일하는 중의 질문 거절, 작은 일의 한 줄 기록과 한도, 가벼운 턴,
+# 묻기 방식의 기본과 자리별 판정, 훅이 시키는 질문, 일하는 중의 질문은 막지 않음, 작은 일의 한 줄 기록과 한도, 가벼운 턴,
 # 등록 글의 두 줄, 안 쓰게 된 코드 찾기, 보관 앞의 문, 규약 글을 본다. 픽스처는 중립 도구 이름(PickTool)만 쓴다.
 set -uo pipefail
 
@@ -13,7 +13,7 @@ FIX="$CORE/tests/fixtures/model-prompting"
 command -v jq >/dev/null 2>&1 || { echo "jq 없음 — 이 검사는 jq 가 필요하다" >&2; exit 1; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 unset SCV_LEAN_LOOP SCV_ASK_MODE SCV_RULES_ONCE SCV_JOURNAL_DIR PROMOTE_DIR ARCHIVE_DIR SCV_TURN_PLAN_CHECK SCV_WORKSPACE_REPOS \
-      SCV_SMALL_FILES SCV_SMALL_LINES SCV_LIGHT_TURN SCV_FINISH_GATE SCV_CATALOG_GATE SCV_GUARD_RULE_Q SCV_VERIFY_QUICK_SECONDS 2>/dev/null || true
+      SCV_SMALL_FILES SCV_SMALL_LINES SCV_LIGHT_TURN SCV_FINISH_GATE SCV_CATALOG_GATE SCV_VERIFY_QUICK_SECONDS 2>/dev/null || true
 export SCV_TODAY=2026-11-29
 fail=0
 ok() { echo "ok $1"; }
@@ -67,10 +67,10 @@ need protocols/promote.md 'One round of questions, then no stop (0.107.0+)'
 need protocols/codegen.md 'Questions follow the ask mode (0.107.0+)'
 need contracts/choices.md 'Ask only at the ends (the default since 0.107.0'
 need contracts/choices.md '**one call**, when the work is ready to be checked'
-need contracts/choices.md 'A mid-work question is refused once'
+need contracts/choices.md 'A question is never refused'
 need contracts/choices.md 'A question from the person gets an answer, not a question'
 need contracts/choices.md 'The smallest way is always among the options'
-need contracts/guard.md 'Rule Q — a question in the middle of the work is refused once'
+need contracts/guard.md '## The choice tool is never refused'
 [[ -z "$miss" ]] && ok "T3 규약 셋의 머리와 계약에 처음 · 끝만 묻는 규칙이 있다" || bad "T3 없음:$miss"
 miss=""
 need protocols/work.md 'No stop between the plan and the end question'
@@ -100,28 +100,16 @@ if [[ "$ca" == *"선택 창으로 물어라"* && "$ce" != *"물어라"* && "$ce"
   ok "T4 정정 · 기어 안내 — 결정마다 묻기에서는 묻게 하고, 처음과 끝만에서는 묻지 않고 끝 보고에 적게 한다"
 else bad "T4 정정all=[${ca:0:40}] 정정ends=[${ce:0:60}] 기어ends=[${ge:0:60}]"; fi
 
-# ---------- T5 — 일하는 중의 질문은 한 번 거절된다 ----------
-got="$(for a in "ends 3 0" "ends 3 1" "ends 0 0" "all 3 0"; do printf '%s,' "$(src choices.sh scv_ask_midwork $a)"; done)"
-P="$(mkproj t5)"
-printf '값 바꿔 줘' | tc "$P" start --session s1
-a0="$(tc "$P" ask --session s1 --tool PickTool)"                       # 파일을 바꾸기 전 — 처음의 요구 묻기
-tc "$P" touch --session s1 --kind write src/a.txt; printf 'b\n' >> "$P/src/a.txt"
-a1="$(tc "$P" ask --session s1 --tool PickTool)"                       # 바꾼 뒤 처음 — 거절
-a2="$(tc "$P" ask --session s1 --tool PickTool)"                       # 다시 보낸 질문 — 통과
-a3="$(tc "$P" ask --session s1 --tool OtherTool)"                      # 선택 도구가 아님
-P2="$(mkproj t5b '{"SCV_LANG":"korean","SCV_ASK_MODE":"every"}')"
-printf '값 바꿔 줘' | tc "$P2" start --session s1; tc "$P2" touch --session s1 --kind write src/a.txt; printf 'b\n' >> "$P2/src/a.txt"
-b1="$(tc "$P2" ask --session s1 --tool PickTool)"                      # 결정마다 묻기 — 통과
-# 가드로도 본다: 바꾼 뒤의 첫 질문 호출이 거절되고, 둘째는 이 규칙에 걸리지 않는다
+# ---------- T5 — 일하는 중의 질문도 막지 않는다 ----------
+# 0.107.0 ~ 0.138.0 은 처음과 끝만 묻는 방식(기본)에서 파일을 바꾼 뒤의 첫 질문을 거절하고 같은 질문을 다시 보내면 통과시켰다 — 사람은
+# 막힌 질문과 같은 질문을 두 번 봤다. 이제 그 방식은 매 턴 안내로만 지킨다.
 P3="$(mkproj t5c '{"SCV_LANG":"korean","SCV_MODEL_PROMPTING":"off"}')"
 printf '값 바꿔 줘' | tc "$P3" start --session s1; tc "$P3" touch --session s1 --kind write src/a.txt; printf 'b\n' >> "$P3/src/a.txt"
 gq() { (cd "$P3" && jq -cn --arg c "$P3" '{session_id:"s1",cwd:$c,tool_name:"PickTool",tool_input:{questions:[{question:"어느 쪽?"}]}}' \
         | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_HOST_PROFILE="$PROF" bash "$GUARD" 2>/dev/null); }
-g1="$(gq)"; g2="$(gq)"
-if [[ "$got" == "deny,allow,allow,allow," && -z "$a0" && "$a1" == "[SCV 묻기] 일하는 중의 질문이다"*"다시 보내라"* && -z "$a2" && -z "$a3" && -z "$b1" \
-      && "$g1" == *'"permissionDecision":"deny"'*"SCV 묻기"* && "$g2" != *"SCV 묻기"* ]]; then
-  ok "T5 바꾸기 전 통과 · 바꾼 뒤 첫 질문 거절(추천대로 · 다시 보내면 통과) · 둘째 통과 · every 와 다른 도구는 판정 없음 · 가드도 같음"
-else bad "T5 판정=[$got] 전=[$a0] 첫=[${a1:0:40}] 둘째=[$a2] 다른도구=[$a3] every=[$b1] 가드1=[${g1:0:80}] 가드2=[${g2:0:60}]"; fi
+g1="$(gq)"; m="$(cat "$P3/scv/journal/.turn-plan/mine" "$P3/scv/journal/.help-turns/s1/.turn-plan/mine" 2>/dev/null)"
+if [[ "$g1" != *deny* && "$m" == *src/a.txt* ]]; then ok "T5 처음과 끝만 묻는 방식 · 파일을 바꾼 뒤의 첫 질문 → 막지 않는다"
+else bad "T5 가드=[${g1:0:80}] 내 파일=[${m:0:60}]"; fi
 
 # ---------- T7 — 작은 일의 한 줄 기록과 한도 ----------
 got="$(for a in "3 40 3 40" "4 10 3 40" "1 41 3 40" "1 x 3 40"; do printf '%s,' "$(src turn-check.sh scv_small_fits $a)"; done)"

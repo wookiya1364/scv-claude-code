@@ -3,7 +3,7 @@
 #
 # 왜: 셸 명령이 들어간 저장소는 명령 앞과 다음 도구 앞의 모습을 견줘 달라진 파일을 모두 '내 파일'로 적는다. 그 사이 그 저장소에서 다른
 # 세션이 고친 파일도 내 것이 됐다 — 실제 세션(2026-12-06)에서 읽기만 한 턴이 "파일 9개가 바뀌었는데"로 막혔고 시작 질문도 거절됐다.
-# F1 ~ F3 순수 판정 · F4 ~ F6 두 세션을 흉내 낸 임시 프로젝트 둘 · F7 옛 판 턴 폴더와 속도 · F8 묻기 검사 ·
+# F1 ~ F3 순수 판정 · F4 ~ F6 두 세션을 흉내 낸 임시 프로젝트 둘 · F7 옛 판 턴 폴더와 속도 ·
 # F9 같은 프로젝트의 두 세션 · F10 한 번 끝난 세션에서도 도중에 온 말은 턴을 이어 간다(0.120.0 ~ 0.122.0 은 새로 시작했다).
 # 다른 세션의 목록이 내 턴의 시작보다 새것인지를 파일 시각으로 본다 — 옛 bash 는 초 단위로 견주므로 장면 사이에 1초씩 쉰다.
 # scv-test: serial
@@ -99,13 +99,6 @@ BIG=""; TW=""; i=0; while (( i < 1000 )); do i=$((i+1)); BIG+="/q/src/f${i}.ts"$
 t0="$(perl -MTime::HiRes=time -e 'printf "%d", time()*1000')"; r="$(d "$BIG" "" "$TW" "" /p | grep -c .)"; t1="$(perl -MTime::HiRes=time -e 'printf "%d", time()*1000')"
 [[ "$r" == 500 && $((t1 - t0)) -lt 500 ]] && ok "F7b 파일 1,000개 목록의 판정이 0.5초 안($((t1 - t0))ms, 500개 남음)" || bad "F7b ${r}개 $((t1 - t0))ms"
 
-echo "── F8 묻기 검사"
-clean; printf '남의 일' | them start; printf '저 프로젝트 좀 봐' | me start; sleep 1
-me touch --kind shell "$Q"; them touch --kind write "$Q/src/x.ts"; printf 'x2\n' >> "$Q/src/x.ts"; me touch --kind read
-o1="$(me ask --tool AskQ)"; rm -f "$THEM/wrote" "$THEM/mine"; o2="$(me ask --tool AskQ)"
-[[ -z "$o1" ]] && ok "F8a 내 목록에 남의 파일만 있으면 질문이 지나간다" || bad "F8a [$o1]"
-[[ "$o2" == *"일하는 중의 질문이다"* ]] && ok "F8b 같은 장면에서 남의 목록이 없으면 지금처럼 거절한다" || bad "F8b [$o2]"
-
 echo "── F9 같은 프로젝트의 두 세션"
 clean; printf '옆 일' | peer start; printf '읽기만' | me start; sleep 1
 me touch --kind shell; peer touch --kind write "$P/src/a.ts"; printf 'a2\n' >> "$P/src/a.ts"; me touch --kind read
@@ -116,8 +109,8 @@ me touch --kind shell; printf 'y2\n' >> "$P/src/y.ts"; peer touch --kind shell; 
 [[ "$o" == *"TURN_PLAN: block"* && "$o" == *"파일 1개가 바뀌었는데"* ]] && ok "F9b 옆 세션이 셸 명령 뒤에 잡았을 뿐인 내 프로젝트의 파일은 뺄 수 없다 — 지금처럼 센다" || bad "F9b [$o]"
 
 echo "── F10 한 번 끝난 세션에서 도중에 온 말"
-clean; printf '첫 요청' | me start; : > "$ME/end-denied"; o="$(verdict)"
-printf '둘째 요청' | me start; id2="$(cat "$ME/id")"; e2=0; [[ -e "$ME/ended" || -e "$ME/end-denied" ]] && e2=1
+clean; printf '첫 요청' | me start; : > "$ME/write-denied"; o="$(verdict)"
+printf '둘째 요청' | me start; id2="$(cat "$ME/id")"; e2=0; [[ -e "$ME/ended" || -e "$ME/write-denied" ]] && e2=1
 me touch --kind write "$P/src/a.ts"; printf '도중에 온 말' | me start; id3="$(cat "$ME/id")"
 [[ "$o" == "TURN_PLAN: pass" && "$e2" == 0 ]] && ok "F10a 새 턴이 시작되면 앞 턴의 끝 표시와 한 번 거절 표시가 지워진다" || bad "F10a [$o] 남은 표시 $e2"
 [[ -n "$id2" && "$id2" == "$id3" && -s "$ME/mine" && -s "$ME/wrote" ]] && ok "F10b 도중에 온 말은 턴을 이어 간다 — 번호와 내 파일 목록이 그대로" || bad "F10b [$id2] [$id3]"

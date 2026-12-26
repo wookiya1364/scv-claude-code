@@ -8,6 +8,8 @@
 #   record.sh stop-check --session <S> --agent <A> [--last <끝 글>] [--transcript <에이전트 기록 파일>]
 #                                                              끝 훅: 되돌릴 이유 글을 낸다(아무것도 안 내면 끝나도 된다)
 #   record.sh reattach   --agent <A> <계획 이름>               잘못 붙은 접수 줄을 맞는 계획으로 옮긴다(장부도 그 계획을 따른다)
+#   record.sh shape      --agent <A> <계획> --title <제목> --goal <목표>… --step "상태|글"… | --same
+#                                                              저절로 만든 계획의 제목 · 목표 · 단계를 실제 한 일로 고쳐 쓴다(사람이 쓴 계획은 거절)
 #   record.sh notice                                           지휘 세션의 다음 턴에 실을 글(한 번 읽으면 비운다)
 #   record.sh renew      --session <S>                         SCV 를 껐다가 다시 켰다(power.sh) — 이 세션에서 도는 에이전트마다 지금 모습을
 #                                                              새 바탕으로 찍는다. 꺼져 있던 동안 바뀐 파일을 적으라고 되돌리지 않게
@@ -16,7 +18,8 @@
 # 대조가 스스로 실패하면(git 없음 · 파일이 너무 많음 · 쓸 수 없음) 에이전트를 막지 않고 "확인 못 함"을 남긴다. 어떤 실패도 exit 0.
 # 끝 대조는 SCV_RECORD_LIMIT(기본 7)초 안에 끝낸다. 넘으면 스스로 멈추고 "확인 못 함"을 적는다 — 말없이 빠지지 않는다.
 # 상태: <저널>/.record-ledger(덧붙이기만) · <저널>/.record-snap/<에이전트>(시작 때의 모습) · <저널>/.record-snap/.sums(안 바뀐 파일을
-#   다시 읽지 않게 적어 둔 합계) · <저널>/.record-notice.
+#   다시 읽지 않게 적어 둔 합계) · .record-snap/.tools/(큰 에이전트 기록 파일을 이어 읽은 것) · .record-snap/<에이전트>.tool(git 으로 못
+#   견줄 때의 바탕) · .record-snap/<에이전트>.owed(안 맞은 채 끝나 맞춰야 할 파일) · <저널>/.record-notice.
 # 계획 20261222-wookiya1364-plan-code-match · 20261223-wookiya1364-end-check-in-time.
 set -u
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
@@ -50,6 +53,8 @@ LIMIT="${SCV_RECORD_LIMIT:-7}"
 if [[ "${SCV_RECORD_SPENT:-}" =~ ^[1-9][0-9]?$ ]]; then LIMIT=$((LIMIT - SCV_RECORD_SPENT)); [[ "$LIMIT" -ge 1 ]] || LIMIT=1; fi
 unset SCV_RECORD_SPENT
 
+# shellcheck source=lib/text.sh
+source "$SCRIPT_DIR/lib/text.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/plan-record.sh
 source "$SCRIPT_DIR/lib/plan-record.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/plan-link.sh
@@ -59,7 +64,7 @@ SCV_LEAD_LIGHT=1
 source "$SCRIPT_DIR/lib/lead.sh" 2>/dev/null || exit 0
 
 CMD="${1:-}"; [[ $# -gt 0 ]] && shift
-SESSION="" AGENT="" NOTE="" LAST="" FILE="" TRANSCRIPT="" CHANGED_MODE="" LIVE=""
+SESSION="" AGENT="" NOTE="" LAST="" FILE="" TRANSCRIPT="" CHANGED_MODE="" LIVE="" TITLE="" GOALS="" SHAPES="" SAME=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --session) SESSION="${2:-}"; shift 2 || shift ;;
@@ -68,7 +73,11 @@ while [[ $# -gt 0 ]]; do
     --last)    LAST="${2:-}"; shift 2 || shift ;;
     --transcript) TRANSCRIPT="${2:-}"; shift 2 || shift ;;
     --live)    LIVE="${2:-}"; shift 2 || shift ;;
-    *) [[ -z "$FILE" ]] && FILE="$1"; shift ;;
+    --title)   TITLE="${2:-}"; shift 2 || shift ;;
+    --goal)    GOALS="$GOALS${GOALS:+$'\n'}${2:-}"; shift 2 || shift ;;
+    --step)    SHAPES="$SHAPES${SHAPES:+$'\n'}${2:-}"; shift 2 || shift ;;
+    --same)    SAME=1; shift ;;
+    *)[[ -z "$FILE" ]] && FILE="$1"; shift ;;
   esac
 done
 
@@ -165,21 +174,26 @@ file_sums() {
 }
 
 # @effect git_snapshot
-# 이유: 지금 폴더의 git 저장소에서 마지막 커밋과 다르거나(색인에 올린 것 포함) 새로 생겼거나 지운 파일마다 "경로 탭 내용 합계"를 낸다 — git 이 없거나 파일이 너무 많으면 실패(1)
+# 이유: 지금 폴더의 git 저장소에서 마지막 커밋과 다르거나(색인에 올린 것 포함) 새로 생겼거나 지운 파일마다 "경로 탭 내용 합계"를 낸다. 계획 폴더(scv/)의 파일은 대조하지 않으므로 처음부터 뺀다 — git 이 없거나 파일이 너무 많으면 실패(1)
 git_snapshot() {
   command -v git >/dev/null 2>&1 || return 1
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
   local list n f gone=""; local -a have=()
-  list="$({ git -c core.quotepath=off ls-files -m -o -d --exclude-standard; git -c core.quotepath=off diff --cached --name-only --no-renames --relative HEAD; } 2>/dev/null | LC_ALL=C sort -u)"
+  # git 이 따옴표로 바꿔 적는 이름(탭 · 따옴표가 든 이름)은 진짜 이름으로 되돌린다
+  list="$({ git -c core.quotepath=off ls-files -m -o -d --exclude-standard; git -c core.quotepath=off diff --cached --name-only --no-renames --relative HEAD; } 2>/dev/null)"
+  list="$(scv_git_names "$list" | LC_ALL=C grep -v -e '^scv/' -e '/scv/' | LC_ALL=C sort -u)"
   n="$(printf '%s\n' "$list" | grep -c . || true)"
-  [[ "${n:-0}" -le "${SCV_RECORD_MAX_FILES:-3000}" ]] || return 1
+  # 한도는 넉넉히 둔다 — 넘으면 셸로 고친 파일을 못 보는 길(tool_table)로 떨어져, 맞게 적은 기록도 안 맞는 것처럼 보인다.
+  # 합계는 안 바뀐 파일을 다시 읽지 않으므로(file_sums) 파일 수천 개도 1초 안에 끝난다
+  [[ "${n:-0}" -le "${SCV_RECORD_MAX_FILES:-20000}" ]] || return 1
   while IFS= read -r f; do
     # 빗금으로 끝나는 줄은 안에 든 다른 작업 폴더 · 저장소다 — 파일이 아니다
     [[ -n "$f" && "$f" != */ ]] || continue
-    if [[ -f "$f" ]]; then have+=("$f"); else gone="$gone$f${T}gone"$'\n'; fi
+    if [[ -f "$f" ]]; then have+=("$f"); else gone="$gone${f//$T/ }${T}gone"$'\n'; fi
   done <<< "$list"
+  # 이름 속 탭은 빈칸으로 적는다 — 표의 칸을 탭으로 가르고, 쓰기 기록(.lead-files)도 그렇게 적는다
   { printf '%s' "$gone"
-    [[ ${#have[@]} -eq 0 ]] || printf '%s\n' "${have[@]}" | file_sums
+    [[ ${#have[@]} -eq 0 ]] || printf '%s\n' "${have[@]}" | file_sums | LC_ALL=C awk -F'\t' 'NF == 2 { print; next } { s = $NF; sub(/\t[^\t]*$/, ""); gsub(/\t/, " "); print $0 "\t" s }'
   } | LC_ALL=C sort
 }
 
@@ -207,12 +221,18 @@ repo_layout() {
 }
 
 # @effect take_base
-# 이유: 견줄 바탕을 쓴다 — 프로젝트의 지금 모습(<에이전트>)과, 지금 있는 커밋들의 끝 번호 · 이 에이전트가 앞서 다룬 다른 작업 폴더의 모습(<에이전트>.more). git 이 없으면 지운다
+# 이유: 견줄 바탕을 쓴다 — 프로젝트의 지금 모습(<에이전트>)과, 지금 있는 커밋들의 끝 번호 · 이 에이전트가 앞서 다룬 다른 작업 폴더의 모습(<에이전트>.more). git 이 없거나 파일이 너무 많으면 그 둘은 지우고, 이 에이전트가 쓰기 도구로 쓴 파일들의 지금 합계(<에이전트>.tool)를 적는다 — 없으면 이미 통과한 파일을 끝날 때마다 다시 묻는다
 take_base() {
   local snap p known="" file="$SNAPDIR/$AGENT" WTS HEADS PREFIX ROOTS
   mkdir -p "$SNAPDIR" 2>/dev/null || return 0
-  [[ -L "$SNAPDIR" || -L "$file" || -L "$file.more" ]] && return 0
-  if ! snap="$(git_snapshot)"; then rm -f "$file" "$file.more" 2>/dev/null; return 0; fi
+  [[ -L "$SNAPDIR" || -L "$file" || -L "$file.more" || -L "$file.tool" ]] && return 0
+  if ! snap="$(git_snapshot)"; then
+    rm -f "$file" "$file.more" 2>/dev/null
+    repo_layout || true
+    tool_table | cut -f1,3,4 > "$file.tool" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$file.tool" 2>/dev/null
   [[ ! -f "$file.more" ]] || known="$(LC_ALL=C awk -F'\t' '$1 == "root" { print $2 }' "$file.more")"
   repo_layout || true
   { { git rev-parse --all 2>/dev/null; printf '%s' "$HEADS"; } | LC_ALL=C awk 'NF && !s[$0]++ { print "tip\t" $0 }' | head -n 5000
@@ -223,6 +243,131 @@ take_base() {
     done <<< "$known"
   } > "$file.more" 2>/dev/null || true
   printf '%s\n' "$snap" > "$file" 2>/dev/null || true
+}
+
+# @effect tool_table
+# 이유: git 으로 견줄 수 없을 때(git 없음 · 파일이 너무 많음) 이 에이전트가 쓰기 도구로 쓴 프로젝트 안 파일을 에이전트 기록 파일과 쓰기 기록에서 읽어 "이름 탭 tool 탭 지금 합계 탭 자리 탭 표시" 줄로 낸다 — 표시는 S 이번 일에서 씀 · O 앞 일에서만 씀 · L 언제 썼는지 모름. 프로젝트 밖 파일(임시 폴더)과 계획 폴더의 파일은 뺀다. 첫째 값은 일이 시작된 시각, ROOTS 가 있어야 한다
+tool_table() {
+  local raw rows sums
+  raw="$({ tool_chunks "$TRANSCRIPT" "${1:-0}" | LC_ALL=C awk -F'\t' '($1 == "S" || $1 == "O") && $2 != "" { print $1 "\t" $2 }'
+    [[ ! -f "$JOURNAL/.lead-files" || -L "$JOURNAL/.lead-files" ]] || LC_ALL=C awk -F'\t' -v a="$AGENT" '$1 == a && $2 != "" { print "L\t" $2 }' "$JOURNAL/.lead-files"
+  } | LC_ALL=C awk '!s[$0]++')"
+  [[ -n "$raw" ]] || return 0
+  # 같은 파일이 여러 꼴의 경로로 적혔어도 자리는 하나로 모은다 — 다른 작업 폴더의 같은 이름은 따로 둔다
+  rows="$(LC_ALL=C awk -F'\t' '
+    $0 == "\036" { part = 1; next }
+    part == 0 { r = $0; sub(/^=/, "", r); if (NR == 1) here = r; if (NR == 1 || r != $0) own[r] = 1; next }
+    $2 == "" || $2 ~ /^\// || $2 ~ /^\.\.\// || $2 ~ /^scv\// || $2 ~ /\/scv\// { next }
+    { key = $3
+      if (key !~ /^\// || ((substr(key, 1, length(key) - length($2) - 1)) in own)) key = here "/" $2
+      if (!(key in name)) order[++n] = key
+      name[key] = $2; if ($1 == "S" || mark[key] == "" || (mark[key] == "L" && $1 == "O")) mark[key] = $1 }
+    END { for (i = 1; i <= n; i++) print name[order[i]] "\t" order[i] "\t" mark[order[i]] }' \
+    <(printf '%s\n\036\n' "$ROOTS"; paste <(cut -f1 <<<"$raw") <(scv_pr_canon "$(cut -f2 <<<"$raw")" "$ROOTS") <(cut -f2 <<<"$raw")))"
+  [[ -n "$rows" ]] || return 0
+  sums="$(cut -f2 <<<"$rows" | while IFS= read -r raw; do [[ ! -f "$raw" ]] || printf '%s\n' "$raw"; done | file_sums)"
+  LC_ALL=C awk -F'\t' 'NR == FNR { s[$1] = $2; next } { print $1 "\ttool\t" (($2 in s) ? s[$2] : "gone") "\t" $2 "\t" $3 }' <(printf '%s\n' "$sums") <(printf '%s\n' "$rows")
+}
+
+# @effect tool_changes
+# 이유: tool_table 에서 이번 일에 바뀐 것만 낸다 — 바탕(<에이전트>.tool)에 적힌 합계와 같은 파일은 이미 끝을 본 것이고, 바탕에 없는데 앞 일에서만 쓴 파일도 뺀다. 만들었다가 지운 파일(git 이 모르는 이름)은 바뀐 것이 아니다. 바탕 파일과 git 을 읽는다
+tool_changes() {
+  local base="$SNAPDIR/$AGENT.tool" name kind sum at mark git=""
+  [[ -f "$base" && ! -L "$base" ]] || base=/dev/null
+  ! git rev-parse --is-inside-work-tree >/dev/null 2>&1 || git=1
+  while IFS="$T" read -r name kind sum at mark; do
+    [[ -n "$name" ]] || continue
+    [[ "$sum" != gone || -z "$git" ]] || git ls-files --error-unmatch -- "$name" >/dev/null 2>&1 || continue
+    printf '%s\t%s\t%s\t%s\n' "$name" "$kind" "$sum" "$at"
+  done <<< "$(LC_ALL=C awk -F'\t' '$0 == "\036" { part = 1; next } part == 0 { s[$3] = $2; next } $4 in s { if (s[$4] != $3) print; next } $5 != "O"' <(cat "$base"; printf '\036\n'; tool_table "$1"))"
+}
+
+# @effect red_state
+# 이유: 지휘 장부에서 이 에이전트에게 남은 안 맞음 표시를 읽는다 — red(안 맞음) · unknown(확인 못 함) · 빈 값(없거나 맞춰짐)
+red_state() {
+  [[ -f "$LEDGER" && ! -L "$LEDGER" ]] || return 0
+  LC_ALL=C awk -F'\t' -v a="$AGENT" '$4 != a { next } $1 == "unmatched" { r = ($7 == "unknown") ? (r == "red" ? r : "unknown") : "red" } $1 == "matched" { r = "" } END { printf "%s", r }' "$LEDGER"
+}
+
+# @effect red_off
+# 이유: 안 맞음 표시가 남아 있으면 지휘 장부에 "맞춰짐" 줄을 적어 내린다 — 창은 이 줄을 보고 빨강 · 노랑을 끈다. 맞춰야 할 파일 목록(<에이전트>.owed)도 비운다
+red_off() {
+  [[ -z "$RED" ]] || [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row matched "$(now)" "$SESSION" "$AGENT" "$PLAN" "-" "" "" "$1")" >> "$LEDGER" 2>/dev/null || true
+  RED=""
+  rm -f "$SNAPDIR/$AGENT.owed" 2>/dev/null
+}
+
+# @effect owed_save
+# 이유: 안 맞는 채로 끝난 파일들을 적어 둔다(<에이전트>.owed) — 기록을 세기 시작할 시각, 파일의 표 줄(row), 그때 바뀌어 있던 이름 모두(all). 다음에 끝날 때 이 파일들까지 다시 견줘, 맞춰졌을 때만 빨강을 끈다
+owed_save() {
+  local file="$SNAPDIR/$AGENT.owed"
+  [[ ! -L "$SNAPDIR" && ! -L "$file" ]] && mkdir -p "$SNAPDIR" 2>/dev/null || return 0
+  { printf 'since\t%s\n' "$RSINCE"
+    # 앞의 빨강이 어느 파일이었는지 모르는 채로 또 안 맞았다 — 이번 파일들이 맞춰져도 앞의 것은 견준 것이 아니다
+    [[ "$RED" != red || -n "$OWED" ]] || printf 'blind\n'
+    LC_ALL=C awk -F'\t' '$0 == "\036" { part = 1; next } part == 0 { f[$0] = 1; next } $1 in f { print "row\t" $0 }' <(printf '%s\n\036\n%s\n' "$files" "$changed")
+    printf '%s\n' "$allfiles" | LC_ALL=C awk 'NF { print "all\t" $0 }'
+  } > "$file" 2>/dev/null || true
+}
+
+# @effect owed_merge
+# 이유: 빨강이 남은 에이전트면 앞에서 안 맞은 채 끝난 파일들을 이번에 견줄 파일(files · changed · allfiles)에 더하고, 기록을 세기 시작할 시각(RSINCE)을 그때로 되돌린다. 그 사이 되돌려진 파일은 맞출 것이 없으므로 뺀다. 적어 둔 것이 없는 옛 빨강은 계획의 "안 맞음" 줄에 적힌 파일로 되살린다. 무엇이 안 맞았는지 알았으면 OWED=1. 파일 시스템 · git · 계획 글을 읽는다
+owed_merge() {
+  local file="$SNAPDIR/$AGENT.owed" rows="" all="" plan name kind sum at path cur keep="" add="" text
+  [[ "$RED" == red ]] || return 0
+  [[ ! -f "$file" || -L "$file" ]] || rows="$(LC_ALL=C awk '/^row\t/ { print substr($0, 5) }' "$file")"
+  if [[ -n "$rows" ]]; then
+    RSINCE="$(LC_ALL=C awk -F'\t' '$1 == "since" { print $2 + 0; exit }' "$file")"; RSINCE="${RSINCE:-0}"
+    all="$(LC_ALL=C awk '/^all\t/ { print substr($0, 5) }' "$file")"
+  elif [[ -f "$file" && ! -L "$file" ]] && grep -qx blind "$file"; then return 0
+  else
+    plan="$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$1 == "unmatched" && $4 == a && $7 != "unknown" { p = $5 } END { print p }' "$LEDGER")"
+    [[ -n "$plan" && "$plan" != */* ]] || return 0
+    plan="$PROMOTE/$plan/PLAN.md"; [[ -f "$plan" ]] || plan="${ARCHIVE_DIR:-scv/archive}/${plan#"$PROMOTE/"}"
+    [[ -f "$plan" ]] || return 0
+    text="$(LC_ALL=C awk -v a="$AGENT" '/^- \*\*/ { bad = ($0 ~ /안 맞음\*\*/); mine = 0; next } bad && $0 == "  - 에이전트: " a { mine = 1; next }
+      bad && mine && /^  - 파일: / { s = $0; sub(/^  - 파일: /, "", s) } END { print s }' "$plan")"
+    [[ -n "$text" ]] || return 0
+    rows="$(scv_pr_inside "$(scv_pr_canon "$(printf '%s\n' "$text" | tr ',' '\n' | LC_ALL=C sed 's/^ *//; s/ *$//')" "$ROOTS")" | LC_ALL=C awk 'NF { print $0 "\tU\t?\t-" }')"
+    [[ -n "$rows" ]] || return 0
+    RSINCE=0
+  fi
+  OWED=1; [[ ! -f "$file" || -L "$file" ]] || ! grep -qx blind "$file" || OWED=""
+  while IFS="$T" read -r name kind sum at; do
+    [[ -n "$name" ]] || continue
+    case $'\n'"$files"$'\n' in *$'\n'"$name"$'\n'*) continue ;; esac
+    case $'\n'"$changed" in *$'\n'"$name$T"*) keep="$keep$name"$'\n'; continue ;; esac
+    path="$PWD/$name"; [[ "$kind" != X ]] || path="$at/$name"; [[ "$kind" != tool ]] || path="$at"
+    if [[ "$kind" == X && ! -d "$at" ]]; then kind=K; at="-"; fi
+    if [[ "$kind" != K ]]; then
+      cur="gone"; [[ ! -f "$path" ]] || cur="$(printf '%s\n' "$path" | file_sums | LC_ALL=C awk -F'\t' '{ print $2; exit }')"
+      # 탭이 든 이름은 빈칸으로 적혀 있어 그 이름의 파일이 없다 — 방금 찍은 모습에서 찾는다
+      [[ "$cur" != gone || "$kind" != U ]] || cur="$(SCV_NAME="$name" LC_ALL=C awk -F'\t' '$1 == ENVIRON["SCV_NAME"] { s = $2 } END { print (s == "" ? "gone" : s) }' <<<"${snap:-}")"
+      if [[ "$cur" != "$sum" ]]; then
+        [[ "$cur" != gone ]] || continue
+        # 내용이 그때와 다른데 커밋 안 한 변화도 없으면 되돌려진 것이다
+        [[ "$CHANGED_MODE" != git || "$sum" == "?" ]] || [[ -n "$(git -C "${path%"/$name"}" status --porcelain -- "$name" 2>/dev/null)" ]] || continue
+      fi
+      sum="$cur"
+      if [[ "$CHANGED_MODE" != git ]]; then kind=tool; at="$path"
+      elif [[ "$kind" == tool ]]; then if [[ "$path" == "${ROOTS%%$'\n'*}/$name" ]]; then kind=U; at="-"; else kind=X; at="${path%"/$name"}"; fi; fi
+    fi
+    keep="$keep$name"$'\n'; add="$add$name$T$kind$T$sum$T$at"$'\n'
+  done <<< "$rows"
+  add="${add%$'\n'}"; keep="${keep%$'\n'}"
+  [[ -z "$add" ]] || changed="$changed${changed:+$'\n'}$add"
+  [[ -z "$keep" ]] || files="$(printf '%s\n%s\n' "$files" "$keep" | LC_ALL=C awk 'NF && !s[$0]++')"
+  allfiles="$(printf '%s\n%s\n%s\n' "$allfiles" "$keep" "$all" | LC_ALL=C awk 'NF && !s[$0]++')"
+}
+
+# @effect told_before
+# 이유: 이 에이전트가 앞 일에서 고쳤거나 앞서 기록한 파일 이름을 낸다 — 지난 일을 다시 적은 것은 "고치지 않은 파일을 적은 것"이 아니다. 에이전트 기록 파일에서 앞에 쓴 파일과, 앞서 기록했고 아직 커밋하지 않은 채 바뀌어 있는 파일이다. 계획 글과 파일 모습(snap)을 읽는다
+told_before() {
+  local wrote old
+  wrote="$(tool_chunks "$TRANSCRIPT" "${since:-0}" | LC_ALL=C awk -F'\t' '$1 == "O" && !s[$2]++ { print $2 }')"
+  scv_pr_inside "$(scv_pr_canon "$wrote" "$ROOTS")"; echo
+  old="$(recorded_files "$RSINCE" before | tail -n +2)"
+  LC_ALL=C awk -F'\t' 'NR == FNR { d[$1] = 1; next } $0 in d' <(printf '%s\n' "$snap") <(printf '%s\n' "$(scv_pr_canon "$old" "$ROOTS")")
 }
 
 # @effect mark_seen
@@ -244,8 +389,10 @@ touched_roots() {
   [[ -n "$WTS" ]] || return 0
   while IFS= read -r p; do [[ -z "$p" ]] || pats+=(-e "$p" -e "../${p##*/}" -e "${p#/private}"); done <<< "$WTS"
   seen="$({ if [[ -n "$TRANSCRIPT" && -f "$TRANSCRIPT" && ! -L "$TRANSCRIPT" ]]; then
+      # 큰 기록 파일은 이어 읽기가 뽑아 둔 도구 입력에서 찾는다 — 끝날 때마다 파일 전체를 훑으면 제한을 넘긴다
+      if [[ "$(wc -c < "$TRANSCRIPT" 2>/dev/null | tr -d ' ')" -gt "${SCV_RECORD_BIG:-30000000}" ]]; then tool_all "$TRANSCRIPT" | LC_ALL=C grep -aoF "${pats[@]}"
       # 긴 이름부터 견준다(grep 처럼 가장 긴 것을 낸다). perl 이 큰 기록 파일에서 몇 배 빠르고, 없으면 grep 이다
-      if command -v perl >/dev/null 2>&1; then LC_ALL=C perl -ne 'BEGIN { $f = pop @ARGV; $p = join "|", map { quotemeta } sort { length $b <=> length $a } grep { $_ ne "-e" } @ARGV; @ARGV = ($f) } while (/($p)/g) { print "$1\n" if !$s{$1}++ }' -- "${pats[@]}" "$TRANSCRIPT"
+      elif command -v perl >/dev/null 2>&1; then LC_ALL=C perl -ne 'BEGIN { $f = pop @ARGV; $p = join "|", map { quotemeta } sort { length $b <=> length $a } grep { $_ ne "-e" } @ARGV; @ARGV = ($f) } while (/($p)/g) { print "$1\n" if !$s{$1}++ }' -- "${pats[@]}" "$TRANSCRIPT"
       else LC_ALL=C grep -aohF "${pats[@]}" "$TRANSCRIPT"; fi
     fi
     if [[ -f "$JOURNAL/.lead-files" && ! -L "$JOURNAL/.lead-files" ]]; then LC_ALL=C awk -F'\t' -v a="$AGENT" '$1 == a { print $2 }' "$JOURNAL/.lead-files" | LC_ALL=C grep -oF "${pats[@]}"; fi
@@ -289,22 +436,22 @@ gather_changes() {
     if [[ -n "$got" ]] && grep -qxF -- "late$T$p" "$base.more"; then got="$(since_base "$got" "$p")"; fi
     [[ -z "$got" ]] || printf '%s\n' "$got"
   done
-  scv_pr_commits "$(LC_ALL=C awk -F'\t' '$1 == "tip" { print "^" $2 }' "$base.more" \
-    | git -c core.quotepath=off log --ignore-missing --exclude=refs/stash --exclude='refs/scv/*' --all --stdin --cc --raw --no-abbrev --no-renames --format='@%H %ct' -n 2000 2>/dev/null)" "$since" "$PREFIX" \
+  scv_pr_commits "$(scv_git_names "$(LC_ALL=C awk -F'\t' '$1 == "tip" { print "^" $2 }' "$base.more" \
+    | git -c core.quotepath=off log --ignore-missing --exclude=refs/stash --exclude='refs/scv/*' --all --stdin --cc --raw --no-abbrev --no-renames --format='@%H %ct' -n 2000 2>/dev/null)" " ")" "$since" "$PREFIX" \
     | LC_ALL=C awk -F'\t' '{ print $1 "\tK\t" $2 "\t" $3 " " $4 }'
 }
 
 # @effect recorded_files
-# 이유: 이 에이전트의 기록 줄이 있는 계획 글들을 모두 읽어 가리킨 파일을 모은다 — 기록이 장부의 계획이 아닌 곳에 쌓였어도 찾는다. 찾은 계획 이름들은 LANDED 에 둔다
+# 이유: 이 에이전트의 기록 줄이 있는 계획 글들을 모두 읽어 가리킨 파일을 모은다 — 기록이 장부의 계획이 아닌 곳에 쌓였어도 찾는다. 찾은 계획 이름들은 LANDED 에 둔다. 둘째 값이 before 면 그 시각보다 앞에 적은 것만 본다
 recorded_files() {
-  local f slug out="" got since="${1:-0}"
+  local f slug out="" got since="${1:-0}" side="${2:-after}"
   LANDED=""
   for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
     grep -qF -- "에이전트: $AGENT" "$f" 2>/dev/null || continue
     slug="${f%/PLAN.md}"; slug="${slug##*/}"
     LANDED="$LANDED${LANDED:+ }$slug"
-    got="$(scv_pr_files "$(<"$f")" "$AGENT" "$since")"
+    got="$(scv_pr_files "$(<"$f")" "$AGENT" "$since" "$side")"
     [[ -z "$got" ]] || out="$out${out:+$'\n'}$got"
   done
   printf '%s\n' "$LANDED"
@@ -322,22 +469,22 @@ add_history() {
 }
 
 # @effect ask_state
-# 이유: 기록 장부에서 이 에이전트의 센 값들을 읽는다 — 되돌린 횟수 · 확인 요청 횟수(일이 시작되거나 말을 받거나 통과 · 안 맞음 뒤로 새로 센다) · 마지막 확인 요청의 번호와 합계와 판정 · 놓아 준 합계 · 바탕을 찍은 시각 · 아직 끝을 보지 못한 일이 있는지(1|0 — 통과했거나 놓아 주었거나 고친 것 없이 끝났으면 0)
+# 이유: 기록 장부에서 이 에이전트의 센 값들을 읽는다 — 되돌린 횟수 · 확인 요청 횟수(일이 시작되거나 말을 받거나 통과 · 안 맞음 뒤로 새로 센다) · 마지막 확인 요청의 번호와 합계와 판정 · 놓아 준 합계 · 바탕을 찍은 시각 · 아직 끝을 보지 못한 일이 있는지(1|0 — 통과했거나 놓아 주었거나 고친 것 없이 끝났으면 0) · 마지막으로 통과한 합계
 ask_state() {
-  [[ -f "$RL" && ! -L "$RL" ]] || { printf '0|0|||||0|0'; return 0; }
+  [[ -f "$RL" && ! -L "$RL" ]] || { printf '0|0|||||0|0|'; return 0; }
   LC_ALL=C awk -F'\t' -v a="$AGENT" '
     $1 == "verify" { vd[$4] = $5; vv[$4] = $3; next }
     $3 != a { next }
-    $1 == "run" || $1 == "pass" { backs = 0; asks = 0; nonce = ""; dig = ""; ud = ""; since = $2; open = ($1 == "run"); next }
+    $1 == "run" || $1 == "pass" { backs = 0; asks = 0; nonce = ""; dig = ""; ud = ""; since = $2; open = ($1 == "run"); if ($1 == "pass") pd = $4; next }
     $1 == "more" { backs = 0; asks = 0; open = 1; next }
     $1 == "clean" { open = 0; next }
-    $1 == "unmatched" { backs = 0; asks = 0; nonce = ""; dig = ""; ud = $4; if ($5 == "git") since = $2; open = 0; next }
+    $1 == "unmatched" { backs = 0; asks = 0; nonce = ""; dig = ""; ud = $4; pd = ""; since = $2; open = 0; next }
     $1 == "back" { backs++; open = 1; if ($4 == "verify-diff") used[$5] = 1; next }
     $1 == "ask" { asks++; open = 1; nonce = $4; dig = $5; next }
     END {
       verdict = ""
       if (nonce != "" && (nonce in vd) && vv[nonce] != a && !(nonce in used)) verdict = vd[nonce]
-      print backs + 0 "|" asks + 0 "|" nonce "|" dig "|" verdict "|" ud "|" since + 0 "|" open + 0
+      print backs + 0 "|" asks + 0 "|" nonce "|" dig "|" verdict "|" ud "|" since + 0 "|" open + 0 "|" pd
     }' "$RL"
 }
 
@@ -363,38 +510,104 @@ running_here() {
     END { for (k in run) if (run[k]) print k }' "$LEDGER"
 }
 
-# @effect tool_chunks
-# 이유: 에이전트 기록 파일(JSON 줄들)에서 그 에이전트가 부른 도구의 입력만 읽는다 — 쓰기 도구의 파일 이름은 S 줄, 셸 명령은 W 줄(번호 · 시작한 시각 · 뒤에서 도는지 · 명령 — 그 명령이 다른 폴더에서 시작했으면 앞에 cd 를 붙이고, 기록 명령 plan-link.sh · record.sh 부터 뒤는 뺀다). 둘째 값(일이 시작된 시각)을 주면 그 전에 쓴 파일은 O 줄로 내고 그 전 셸 명령은 뺀다. 커밋 명령은 K 줄(번호 · 시각), 셸 결과는 R 줄(번호 · 시각 · 글에 찍힌 커밋 번호). 읽을 수 없으면 아무것도 안 낸다
-tool_chunks() {
-  local tp="${1:-}" since="${2:-0}"
-  [[ -n "$tp" && -f "$tp" && ! -L "$tp" ]] || return 0
-  command -v jq >/dev/null 2>&1 || return 0
-  # 30MB 를 넘는 기록 파일은 그림이 대부분이다 — 도구를 부른 줄과 커밋 결과가 찍힌 줄만 골라 읽고, 그 밖의 결과는 번호와 시각만 남긴다(건너뛰면 셸로 고친 파일의 주인과 때를 모른다)
-  local pick=(cat "$tp")
-  if [[ "$(wc -c < "$tp" 2>/dev/null | tr -d ' ')" -gt "${SCV_RECORD_BIG:-30000000}" ]]; then
-    # 맥의 grep 은 300MB 에 2초가 넘고 perl 은 0.2초다 — perl 이 없을 때만 grep 으로 고른다
-    if command -v perl >/dev/null 2>&1; then pick=(perl -ne 'if (/"tool_use"| changed, /) { print } elsif (/"tool_use_id":"([^"\\]+)"/) { my $i = $1; print qq({"type":"user","timestamp":"$1","message":{"content":[{"type":"tool_result","tool_use_id":"$i","content":""}]}}\n) if /.*"timestamp":"([^"\\]+)"/ }' "$tp"); else pick=(grep -aF -e '"tool_use"' -e ' changed, ' "$tp"); fi
-  fi
-  # 시작 시각은 5초 봐준다 — 에이전트가 뜬 뒤에 모습을 찍는 훅이 돈다
-  LC_ALL=C "${pick[@]}" 2>/dev/null | jq -r --argjson since "$((since - 5))" --arg here "$PWD" --arg real "$(pwd -P)" '
-    (try ((.timestamp // "") | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) as $t
+# @effect tool_rows
+# 이유: 표준 입력의 에이전트 기록 줄(JSON)에서 도구 입력만 꺼내 S(파일 · 쓴 시각) · W(번호 · 시각 · 뒤에서 도는지 · 명령) · K(번호 · 시각) · R(번호 · 시각 · 커밋 번호) 줄로 낸다 — 지금 폴더의 자리를 읽어, 다른 폴더에서 시작한 명령 앞에 cd 를 붙인다. E 줄(이어 읽기의 끝 표시)은 그대로 넘긴다
+tool_rows() {
+  jq -r --arg here "$PWD" --arg real "$(pwd -P)" '
+    if .type == "scv-end" then "E\t\(.pos)\t\(.sig)\t\(.reset)\t\(.more)" else
+    (try ((.timestamp // "") | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch 0 | floor) as $t
     | (.cwd // "") as $d
     | .type as $k
     | (.message.content | if type == "array" then .[] else empty end)
     | if $k == "assistant" and .type == "tool_use" then
         if (.name | test("^(Edit|Write|MultiEdit|NotebookEdit)$")) then
-          (if $t != null and $t < $since then "O\t" else "S\t" end) + ((.input.file_path // .input.notebook_path // "") | tostring)
+          "S\t" + ((.input.file_path // .input.notebook_path // "") | tostring | gsub("[\\n\\r\\t]"; " ")) + "\t\($t)"
         elif .name == "Bash" then
           ((.input.command // "") | tostring | gsub("[\\n\\r\\t]"; " ")) as $c
-          | (if $c | test("git( +-[cC] +[^ ]+| +-[^ ]+)* +commit( |$)") then "K\t\(.id // "")\t\($t // 0 | floor)" else empty end),
-            (if $t != null and $t < $since then empty
-             else "W\t\(.id // "")\t\($t // 0 | floor)\t\(if .input.run_in_background == true then 1 else 0 end)\t" + (if $d == "" or $d == $here or $d == $real then "" else "cd \($d) ; " end)
-               + ($c | sub("(plan-link|record)\\.sh[\"\u0027]? +(progress|append|receipt|snap|edit-first|stop-check|reattach|notice)( .*)?$"; "")) end)
+          | (if $c | test("git( +-[cC] +[^ ]+| +-[^ ]+)* +commit( |$)") then "K\t\(.id // "")\t\($t)" else empty end),
+            ("W\t\(.id // "")\t\($t)\t\(if .input.run_in_background == true then 1 else 0 end)\t" + (if $d == "" or $d == $here or $d == $real then "" else "cd \($d) ; " end)
+               + ($c | sub("(plan-link|record)\\.sh[\"\u0027]? +(progress|append|receipt|snap|edit-first|stop-check|reattach|notice|shape)( .*)?$"; "")))
         else empty end
       elif $k == "user" and .type == "tool_result" then
         (.content | if type == "array" then (map(.text? // "") | join("\n")) else tostring end) as $r
-        | "R\t\(.tool_use_id // "")\t\($t // 0 | floor)\t" + ([$r | scan("(?:^|\n)\\[[^\\]\n]+ ([0-9a-f]{7,40})\\] ") | .[0]] | join(","))
-      else empty end' 2>/dev/null || true
+        | "R\t\(.tool_use_id // "")\t\($t)\t" + ([$r | scan("(?:^|\n)\\[[^\\]\n]+ ([0-9a-f]{7,40})\\] ") | .[0]] | join(","))
+      else empty end end' 2>/dev/null
+}
+
+# @effect tool_store
+# 이유: 큰 에이전트 기록 파일을 이어 읽어 tool_rows 의 줄을 모은 파일을 만들고 그 자리를 TOOL_STORE 에 둔다 — 읽은 자리와 뽑은 줄을 <.record-snap>/.tools 에 적어 두고 다음에는 늘어난 뒤쪽만 읽는다. 기록 파일은 몇 GB 까지 커지는데 끝날 때마다 처음부터 읽으면 끝 대조의 제한을 넘긴다. 256MB 마다 적으므로 도중에 끊겨도 다음에는 그 뒤부터 읽는다. 파일이 줄었거나 읽은 자리 바로 앞이 달라졌으면 처음부터 읽는다. 적을 수 없으면 실패(1)
+tool_store() {
+  local tp="$1" dir="$SNAPDIR/.tools" file head pos sig last reset more
+  [[ ! -L "$SNAPDIR" && ! -L "$dir" ]] && mkdir -p "$dir" 2>/dev/null || return 1
+  file="$dir/$(printf '%s' "$tp" | cksum | cut -d' ' -f1)-${tp##*/}"
+  [[ ! -L "$file" ]] || return 1
+  while :; do
+    pos=0; sig="-"; head=""
+    if [[ -f "$file" ]]; then
+      IFS= read -r head < "$file" || head=""
+      IFS="$T" read -r last pos sig <<< "$head"
+      [[ "$last" == scv-tools-1 && "$pos" =~ ^[0-9]+$ ]] || { pos=0; sig="-"; }
+    fi
+    # shellcheck disable=SC2016
+    LC_ALL=C perl -e '
+      my ($file, $pos, $sig, $cap) = @ARGV; my $reset = 0;
+      sub mark { my ($fh, $at) = @_; my $n = $at < 160 ? $at : 160; my $b = ""; return "-" if !$n; seek($fh, $at - $n, 0); read($fh, $b, $n); return unpack("H*", $b) }
+      open(my $fh, "<", $file) or exit 1; binmode $fh;
+      if ($pos && ((-s $fh) < $pos || mark($fh, $pos) ne $sig)) { $pos = 0; $reset = 1 }
+      if (!$pos) { $reset = 1 }
+      seek($fh, $pos, 0); my $from = $pos; my $more = 0;
+      while (my $l = <$fh>) {
+        last if substr($l, -1) ne "\n";
+        $pos += length $l;
+        if (index($l, "\"tool_use\"") >= 0 || index($l, " changed, ") >= 0) { print $l }
+        elsif ((my $a = index($l, "\"tool_use_id\":\"")) >= 0) {
+          my $b = rindex($l, "\"timestamp\":\"");
+          if ($b >= 0 && substr($l, $a + 15, 200) =~ /^([^"\\]+)"/) { my $i = $1; print qq({"type":"user","timestamp":"$1","message":{"content":[{"type":"tool_result","tool_use_id":"$i","content":""}]}}\n) if substr($l, $b + 13, 80) =~ /^([^"\\]+)"/ }
+        }
+        if ($pos - $from >= $cap) { $more = 1; last }
+      }
+      my $s = mark($fh, $pos);
+      print qq({"type":"scv-end","pos":$pos,"sig":"$s","reset":$reset,"more":$more}\n);
+    ' "$tp" "$pos" "$sig" "${SCV_RECORD_BITE:-268435456}" 2>/dev/null | tool_rows > "$file.new.$$" 2>/dev/null
+    # 줄 수만 개를 셸 변수에 담아 자르면 몇 초가 걸린다 — 파일로만 옮긴다
+    last="$(tail -n 1 "$file.new.$$" 2>/dev/null)"
+    if [[ "$last" != "E$T"* ]]; then rm -f "$file.new.$$" 2>/dev/null; return 1; fi
+    IFS="$T" read -r _ pos sig reset more <<< "$last"
+    if [[ "$reset" == 1 || "$head" != "scv-tools-1$T$pos$T$sig" ]]; then
+      { printf 'scv-tools-1\t%s\t%s\n' "$pos" "$sig"
+        [[ "$reset" == 1 ]] || tail -n +2 "$file"
+        LC_ALL=C sed '$d' "$file.new.$$"
+      } > "$file.$$" 2>/dev/null && mv -f "$file.$$" "$file" 2>/dev/null || return 1
+    fi
+    rm -f "$file.new.$$" 2>/dev/null
+    [[ "$more" == 1 ]] || break
+  done
+  TOOL_STORE="$file"
+}
+
+# @effect tool_all
+# 이유: 에이전트 기록 파일 하나의 도구 입력을 처음부터 끝까지 읽는다 — 30MB 를 넘으면 이어 읽기(tool_store)로, 그것이 안 되면(perl 없음 · 적을 수 없음) 도구를 부른 줄과 커밋 결과가 찍힌 줄만 골라 읽는다
+tool_all() {
+  local tp="${1:-}" TOOL_STORE=""
+  [[ -n "$tp" && -f "$tp" && ! -L "$tp" ]] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  if [[ "$(wc -c < "$tp" 2>/dev/null | tr -d ' ')" -gt "${SCV_RECORD_BIG:-30000000}" ]]; then
+    if command -v perl >/dev/null 2>&1 && tool_store "$tp"; then tail -n +2 "$TOOL_STORE"; return 0; fi
+    LC_ALL=C grep -aF -e '"tool_use"' -e ' changed, ' "$tp" 2>/dev/null | LC_ALL=C tool_rows || true
+    return 0
+  fi
+  LC_ALL=C tool_rows < "$tp" || true
+}
+
+# @effect tool_chunks
+# 이유: 에이전트 기록 파일(JSON 줄들)에서 그 에이전트가 부른 도구의 입력만 읽는다 — 쓰기 도구의 파일 이름은 S 줄, 셸 명령은 W 줄(번호 · 시작한 시각 · 뒤에서 도는지 · 명령 — 그 명령이 다른 폴더에서 시작했으면 앞에 cd 를 붙이고, 기록 명령 plan-link.sh · record.sh 부터 뒤는 뺀다). 둘째 값(일이 시작된 시각)을 주면 그 전에 쓴 파일은 O 줄로 내고 그 전 셸 명령은 뺀다. 커밋 명령은 K 줄(번호 · 시각), 셸 결과는 R 줄(번호 · 시각 · 글에 찍힌 커밋 번호). 읽을 수 없으면 아무것도 안 낸다
+tool_chunks() {
+  # 시작 시각은 5초 봐준다 — 에이전트가 뜬 뒤에 모습을 찍는 훅이 돈다. 시각을 모르는 줄(0)은 이번 일의 것으로 본다
+  tool_all "${1:-}" | LC_ALL=C awk -F'\t' -v since="$((${2:-0} - 5))" '
+    { old = ($3 + 0 != 0 && $3 + 0 < since + 0) }
+    $1 == "S" && old { print "O\t" $2 "\t" $3; next }
+    $1 == "W" && old { next }
+    { print }'
 }
 
 # @effect written_names
@@ -566,8 +779,9 @@ step_ask() {
   [[ -n "$open_steps" ]] || return 1
   from="$(scv_lead_given_at "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$4 == a' "$LEDGER")" "$AGENT")"
   IFS='|' read -r count last <<< "$(LC_ALL=C awk -F'\t' -v a="$AGENT" -v from="${from:-0}" '
-    $3 == a && ($2 + 0 >= from + 0) && ($1 == "step" || $1 == "stepped") { last = $1; if ($1 == "step") n++ } END { print n + 0 "|" last }' "$RL" 2>/dev/null)"
-  if [[ "$last" == "step" ]]; then rec_append stepped "$open_steps"; return 1; fi
+    $3 == a && ($2 + 0 >= from + 0) && ($1 == "step" || $1 == "stepped" || $1 == "shape-ask") { last = $1; if ($1 == "step") n++ } END { print n + 0 "|" last }' "$RL" 2>/dev/null)"
+  # 계획을 다듬으라고 막 돌려보낸 뒤에도 이어서 묻지 않는다 — 그 글이 단계의 상태까지 적게 한다
+  if [[ "$last" == "step" || "$last" == "shape-ask" ]]; then rec_append stepped "$open_steps"; return 1; fi
   [[ "${count:-0}" -lt 3 ]] || return 1
   # 뒤에서 도는 일을 기다린다고 말한 끝은 일의 끝이 아니다 — 깨어나 정말 끝날 때 묻는다
   [[ "$(scv_lead_said_kind "$LAST")" != "said:wait" ]] || return 1
@@ -575,22 +789,75 @@ step_ask() {
   scv_pr_step_text "$AGENT" "$PLAN" "$open_steps" "$SCRIPT_DIR/plan-link.sh" "$PWD"
 }
 
+# @effect shape_ask
+# 이유: 대조를 통과한 에이전트의 계획이 저절로 만든 계획(origin: auto)이면, 제목 · 목표 · 단계를 실제 한 일로 고쳐 쓰라는 글을 낸다 — 첫마디로 만든 목표가 그대로 남아 계획이 빈 껍데기가 되던 것을 막는다. 맡긴 말 하나에 한 번만 묻고, 이미 고쳐 썼거나 사람이 확인해 닫은 계획 · 뒤에서 도는 일을 기다리는 끝이면 묻지 않는다. 계획 글과 기록 장부를 읽는다. 물었으면 성공(0)
+shape_ask() {
+  local file="$PROMOTE/$PLAN/PLAN.md" text
+  case "$PLAN" in ""|-|temp-*|*/*) return 1 ;; esac
+  [[ -f "$file" && ! -L "$file" && ! -L "$RL" ]] || return 1
+  text="$(<"$file")"
+  [[ "$(scv_plan_fm_get "$text" origin)" == auto && "$text" != *"사람이 확인해 완료로"* ]] || return 1
+  case "$(scv_plan_fm_get "$text" status)" in draft|done) ;; *) return 1 ;; esac
+  [[ -n "$(scv_lead_told_result "$(scv_lead_end_note "$LAST")")" && "$(scv_lead_said_kind "$LAST")" != "said:wait" ]] || return 1
+  [[ "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$3 == a { if ($1 == "run" || $1 == "more") n = 0; if ($1 ~ /^shape/) n = 1 } END { print n + 0 }' "$RL" 2>/dev/null)" == 0 ]] || return 1
+  rec_append shape-ask "$PLAN"
+  scv_pr_shape_text "$AGENT" "$PLAN" "$SCRIPT_DIR/record.sh" "$PWD"
+}
+
+# @effect shape_plan
+# 이유: 저절로 만든 계획 글의 제목 · 목표 · 단계를 받은 값으로 고쳐 쓴다 — 단계는 같은 글이 있으면 그 단계, 없으면 맨 뒤에 붙이고, 상태를 진행 줄로 적는다(plan-link.sh progress). 사람이 쓴 계획은 고치지 않는다. 받는 값은 계획 이름, 읽는 값은 TITLE · GOALS · SHAPES("상태|글" 줄들) · SAME
+shape_plan() {
+  local slug="$1" file="$PROMOTE/$1/PLAN.md" text old new row state words num last todo=""
+  [[ -n "$slug" && "$slug" != */* && -f "$file" && ! -L "$file" ]] || { echo "계획이 없다: $slug" >&2; return 1; }
+  old="$(cat "$file"; printf x)"; old="${old%x}"; text="$old"
+  [[ "$(scv_plan_fm_get "$text" origin)" == auto ]] || { echo "저절로 만든 계획(origin: auto)이 아니라 고쳐 쓰지 않는다: $slug — 단계 기록은 plan-link.sh progress 로 적는다" >&2; return 1; }
+  if [[ -n "$SAME" ]]; then rec_append shape "$slug"; echo "SHAPED: $slug (그대로 둠)"; return 0; fi
+  [[ -n "$TITLE$GOALS$SHAPES" ]] || { echo "사용: record.sh shape --agent <A> <계획> --title <제목> --goal <목표> --step \"done|한 일\" (또는 --same)" >&2; return 1; }
+  while IFS= read -r row; do
+    [[ -n "$row" ]] || continue
+    case "${row%%|*}" in doing|done|review|blocked) [[ "$row" == *"|"?* ]] && continue ;; esac
+    echo "단계는 \"상태|글\" 로 쓴다(상태: doing · done · review · blocked): $row" >&2; return 1
+  done <<< "$SHAPES"
+  text="$(scv_pr_shape "$text" "$TITLE" "$GOALS")"$'\n'
+  while IFS='|' read -r state words; do
+    [[ -n "$words" ]] || continue
+    num="$(scv_plan_steps "$text" | LC_ALL=C awk -F'\t' -v w="$words" '$3 == w { print $1; exit }')"
+    if [[ -z "$num" ]]; then
+      new="$(scv_plan_insert_step "$text" 9999 "$words"; printf x)"; text="${new%x}"
+      num="$(scv_plan_steps "$text" | tail -n 1 | cut -f1)"
+    fi
+    todo="$todo$num|$state|$words"$'\n'
+  done <<< "$SHAPES"
+  [[ "$(cat "$file"; printf x)" == "${old}x" ]] || { echo "그 사이 계획이 바뀌었다 — 다시 부른다" >&2; return 1; }
+  printf '%s' "$text" > "$file" 2>/dev/null || return 1
+  last="$(scv_plan_step_last "$text")"
+  while IFS='|' read -r num state words; do
+    [[ -n "$num" ]] || continue
+    case "$state" in doing) row=시작 ;; done) row=끝 ;; review) row="확인 기다림" ;; *) row=막힘 ;; esac
+    [[ $'\n'"$last"$'\n' != *$'\n'"$num$T$row"$'\n'* ]] || continue
+    PROMOTE_DIR="$PROMOTE" bash "$SCRIPT_DIR/plan-link.sh" progress "$slug" --step "$num" --state "$state" --agent "$AGENT" --note "$words" --accept-conflict </dev/null >/dev/null 2>&1 || true
+  done <<< "$todo"
+  rec_append shape "$slug"
+  echo "SHAPED: $slug"
+}
+
 # @effect plans_naming
-# 이유: 계획 글들을 처음부터 끝까지 한 번에 읽어, 고친 파일의 이름이 온전히 나오는 계획을 "계획 탭 파일 이름" 줄로 낸다 — 앞뒤에 이름을 잇는 글자가 붙으면 다른 파일이다(data.js 속의 a.js)
+# 이유: 계획 글들을 처음부터 끝까지 한 번에 읽어, 고친 파일의 이름이 온전히 나오는 계획을 "계획 탭 파일 이름 탭 자리" 줄로 낸다 — 앞뒤에 이름을 잇는 글자가 붙으면 다른 파일이다(data.js 속의 a.js). 자리는 목표 · 단계가 있는 본문이면 body, 변경 이력에만 있으면 past 다. 이력에는 지나간 일의 파일이 쌓여, 이름이 같다는 것만으로는 그 계획의 일이라고 말할 수 없다
 plans_naming() {
   local f; local -a list=()
   for f in "$PROMOTE"/*/PLAN.md; do [[ ! -f "$f" ]] || list+=("$f"); done
   [[ -n "$1" && ${#list[@]} -gt 0 ]] || return 0
   printf '%s\n' "$1" | LC_ALL=C awk '
-    FNR == 1 { file++; if (file != 1) { k = split(FILENAME, p, "/"); slug = p[k - 1] } }
+    FNR == 1 { file++; part = "body"; if (file != 1) { k = split(FILENAME, p, "/"); slug = p[k - 1] } }
     file == 1 { k = split($0, p, "/"); if (p[k] != "" && !(p[k] in have)) { have[p[k]] = 1; name[++n] = p[k] } ; next }
+    /^## / { part = ($0 ~ /^## 변경 이력/) ? "past" : "body" }
     { for (i = 1; i <= n; i++) {
-        if ((slug, i) in done || !index($0, name[i])) continue
+        if ((slug, i, part) in done || !index($0, name[i])) continue
         rest = $0; last = ""
         while ((at = index(rest, name[i])) != 0) {
           if (at > 1) last = substr(rest, at - 1, 1)
           rest = substr(rest, at + length(name[i]))
-          if (last !~ /[A-Za-z0-9_.-]/ && rest !~ /^[A-Za-z0-9_-]/) { done[slug, i] = 1; print slug "\t" name[i]; break }
+          if (last !~ /[A-Za-z0-9_.-]/ && rest !~ /^[A-Za-z0-9_-]/) { done[slug, i, part] = 1; print slug "\t" name[i] "\t" part; break }
           last = substr(name[i], length(name[i]), 1)
         }
       } }' - "${list[@]}" 2>/dev/null
@@ -670,14 +937,17 @@ attach_if_temp() {
   row="$(agent_row)"; PLAN="${row%%$'\t'*}"; STEPS="${row#*$'\t'}"
   case "$PLAN" in temp-*) ;; *) return 0 ;; esac
   said="$(agent_notes | head -n 6 | tr '\n' ' ')"
-  # 낱말은 계획 글의 앞부분에서만, 파일 이름은 전체에서 찾는다 — 어느 파일을 고쳤는지는 뒤쪽의 변경 이력에 적힌다
+  # 낱말은 계획 글의 본문 앞부분에서만, 파일 이름은 전체에서 찾되 변경 이력에만 나온 것은 따로 넘긴다(셋째 칸)
   named="$(plans_naming "$files")"
   cands=""
   for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
     slug="${f%/PLAN.md}"; slug="${slug##*/}"
-    text="$(head -c 6000 "$f" 2>/dev/null | LC_ALL=C tr '\n\t' '  ')"
-    [[ $'\n'"$named" != *$'\n'"$slug$T"* ]] || text="$text $(LC_ALL=C awk -F'\t' -v s="$slug" '$1 == s { printf "%s ", $2 }' <<<"$named")"
+    text="$(head -c 6000 "$f" 2>/dev/null | LC_ALL=C awk '/^## 변경 이력/ { exit } { print }' | LC_ALL=C tr '\n\t' '  ')"
+    if [[ $'\n'"$named" == *$'\n'"$slug$T"* ]]; then
+      text="$text $(LC_ALL=C awk -F'\t' -v s="$slug" '$1 == s && $3 == "body" { printf "%s ", $2 }' <<<"$named")"
+      text="$text$T$(LC_ALL=C awk -F'\t' -v s="$slug" '$1 == s && $3 == "past" { printf "%s ", $2 }' <<<"$named")"
+    fi
     cands="$cands$slug$T$text"$'\n'
   done
   # 할 일이 남지 않은 계획은 뺀다 — 단계를 읽는 일은 느리므로 점수가 높은 계획부터 보고, 할 일이 남은 계획의 점수가 정해지면 그 아래는 읽지 않는다
@@ -746,11 +1016,13 @@ case "$CMD" in
   snap)
     [[ -n "$AGENT" ]] || exit 0
     # 아직 끝을 보지 못한 일이 있거나(앞의 수정이 대조를 통과하지 않음) 도는 중에 받은 말이면 바탕을 다시 찍지 않는다 — 다시 찍으면 앞의 수정이 기록 없이 끝난다
-    IFS='|' read -r _ _ _ _ _ _ since open <<< "$(ask_state)"
+    IFS='|' read -r _ _ _ _ _ _ since open _ <<< "$(ask_state)"
     keep=""; if [[ "${open:-0}" == 1 || ( "$LIVE" == yes && "${since:-0}" != 0 ) ]]; then keep=1; fi
-    if [[ -n "$keep" && -f "$SNAPDIR/$AGENT" && ! -L "$SNAPDIR" && ! -L "$SNAPDIR/$AGENT" ]]; then mark_seen; rec_append more; exit 0; fi
+    if [[ -n "$keep" && ( -f "$SNAPDIR/$AGENT" || -f "$SNAPDIR/$AGENT.tool" ) && ! -L "$SNAPDIR" && ! -L "$SNAPDIR/$AGENT" ]]; then mark_seen; rec_append more; exit 0; fi
     take_base
     [[ -d "$SNAPDIR" && ! -L "$SNAPDIR" && ! -L "$SNAPDIR/$AGENT" ]] || exit 0
+    # 2주 넘게 안 쓴 이어 읽기 파일(끝난 에이전트의 것 · 끊긴 읽기의 임시 파일)은 치운다
+    [[ ! -d "$SNAPDIR/.tools" || -L "$SNAPDIR/.tools" ]] || find "$SNAPDIR/.tools" -type f -mtime +14 -exec rm -f {} + 2>/dev/null
     # git 이 없어 바탕도 없으면(쓰기 기록으로 대조) 이어지는 일로만 적는다
     if [[ -n "$keep" && ! -f "$SNAPDIR/$AGENT" ]]; then rec_append more; else rec_append run; fi
     ;;
@@ -791,15 +1063,17 @@ case "$CMD" in
     fi
     row="$(agent_row)"; PLAN="${row%%$'\t'*}"; STEPS="${row#*$'\t'}"
     gather_own_plan
-    IFS='|' read -r backs asks nonce adig verdict_in udig since open <<< "$(ask_state)"
+    IFS='|' read -r backs asks nonce adig verdict_in udig since open pdig <<< "$(ask_state)"
+    RED="$(red_state)"; OWED=""; RSINCE="${since:-0}"; snap=""
     # 바뀐 파일을 알아내는 길: 시작 때 찍은 모습과 비교(셸로 바뀐 것 · 커밋한 것 · 다른 작업 폴더의 것까지), 모습이 없으면 쓰기 도구 기록, 둘 다 없으면 알 수 없음
     CHANGED_MODE=""; changed=""
     if [[ -f "$SNAPDIR/$AGENT" && ! -L "$SNAPDIR/$AGENT" ]] && snap="$(git_snapshot)"; then
       CHANGED_MODE=git; repo_layout || true
       changed="$(gather_changes "$snap" "${since:-0}")"
-    elif [[ -f "$JOURNAL/.lead-files" && ! -L "$JOURNAL/.lead-files" ]]; then
-      CHANGED_MODE=tool
-      changed="$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$1 == a && $2 != "" && !($2 in s) { s[$2] = 1; print $2 "\ttool" }' "$JOURNAL/.lead-files")"
+    else
+      repo_layout || true
+      changed="$(tool_changes "${since:-0}")"
+      if [[ -n "$changed" || ( -f "$JOURNAL/.lead-files" && ! -L "$JOURNAL/.lead-files" ) ]]; then CHANGED_MODE=tool; fi
     fi
     changed="$(LC_ALL=C awk -F'\t' '$1 != "" && $1 !~ /^scv\// && $1 !~ /\/scv\//' <<<"$changed")"
     if [[ -z "$CHANGED_MODE" ]]; then step_ask && exit 0; rec_append unknown "바뀐 파일을 알 수 없음"; [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "$PLAN" "-" "unknown" "" "바뀐 파일을 알 수 없음")" >> "$LEDGER" 2>/dev/null || true; notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일을 알 수 없어 확인 못 함(git 도 쓰기 기록도 없음)."; exit 0; fi
@@ -819,17 +1093,28 @@ case "$CMD" in
       done <<< "$(LC_ALL=C awk -F'\t' 'NR == FNR { if ($2 == "none") n[$1] = 1; next } ($1 in n) && $2 != "K" && !s[$1]++ { print $1 "\t" $3 "\t" $4 }' <(printf '%s\n' "$cls") <(printf '%s\n' "$changed"))"
     fi
     orphan_sweep
+    # 앞에서 안 맞은 채 끝난 파일이 있으면 그것까지 함께 견준다 — 새 일만 맞았다고 앞의 빨강을 끄지 않는다
+    owed_merge
     # 이 에이전트의 것이 없으면 끝을 본 것이다 — 뒤에 말로 깨우면 그때의 모습이 새 바탕이다
-    if [[ -z "$files" ]]; then [[ "${open:-0}" != 1 ]] || rec_append clean; step_ask; exit 0; fi
+    if [[ -z "$files" ]]; then
+      [[ "${open:-0}" != 1 ]] || rec_append clean
+      if [[ "$RED" == unknown ]]; then red_off "다시 견줘 보니 기록할 것이 남지 않음"; elif [[ -n "$OWED" ]]; then red_off "안 맞던 파일이 되돌려져 맞출 것이 없음"; fi
+      step_ask; exit 0
+    fi
     attach_if_temp "$files"
-    # 이 일을 이미 한 번 끝까지 시도했고(안 맞음) 그 뒤 바뀐 것이 없으면 다시 막지 않는다 — 이어서 시키면 새 일이다.
     digest="$(content_digest "$files" "$changed")"
-    [[ -n "$udig" && "$udig" == "$digest" ]] && { step_ask; exit 0; }
-    rf="$(recorded_files "$since")"
+    # 이 일을 이미 한 번 끝까지 시도했고(안 맞음) 그 뒤 바뀐 것도 새로 적은 기록도 없으면 다시 막지 않는다 — 이어서 시키면 새 일이다.
+    if [[ -n "$udig" && "$udig" == "$digest" && "$(recorded_files "$((since + 1))")" != *$'\n'* ]]; then step_ask; exit 0; fi
+    # 이미 통과한 내용 그대로면 다시 묻지 않는다
+    if [[ -n "$pdig" && "$pdig" == "$digest" && "$RED" != red ]]; then
+      take_base; [[ "${open:-0}" != 1 ]] || rec_append clean
+      red_off "이미 통과한 내용 그대로임"; step_ask; exit 0
+    fi
+    rf="$(recorded_files "$RSINCE")"
     LANDED="${rf%%$'\n'*}"
     named=""; [[ "$rf" == *$'\n'* ]] && named="${rf#*$'\n'}"
-    # 전체 경로로 적었거나 다른 작업 폴더의 경로로 적었어도 같은 파일이면 맞는 것으로 본다
-    [[ "$CHANGED_MODE" != git ]] || named="$(scv_pr_canon "$named" "$ROOTS")"
+    # 전체 경로로 적었거나 다른 작업 폴더의 경로로 적었어도 같은 파일이면 맞는 것으로 본다. 프로젝트 밖 파일은 이 저장소로 알 수 없어 뺀다
+    named="$(scv_pr_inside "$(scv_pr_canon "${named//$T/ }" "$ROOTS")")"   # 이름 속 탭은 빈칸으로 본다(git_snapshot 과 같게)
     named="$(scv_pr_unglob "$named" "$allfiles")"
     # 지금 계획에도 기록이 있으면 그대로 두고, 스스로 만든 계획에서 자동 계획으로는 되돌아가지 않는다
     land=""
@@ -841,7 +1126,12 @@ case "$CMD" in
     fi
     # 빠짐은 이 에이전트의 파일만으로, 남음은 바뀐 파일 전체로 본다 — 남의 파일을 적었다고 막지 않는다
     miss="$(scv_pr_diff "$files" "$named" | grep '^빠짐' || true)"
-    extra="$(scv_pr_diff "$allfiles" "$(judged_names "$named" "$allfiles" "$since")" | grep '^남음' || true)"
+    # 쓰기 도구 기록으로만 견줄 때는 셸로 고친 파일이 안 보이므로, 적은 파일이 정말 안 바뀌었는지 말할 수 없다 — 남음을 따지지 않는다
+    extra=""
+    if [[ "$CHANGED_MODE" == git ]]; then
+      extra="$(scv_pr_diff "$allfiles" "$(judged_names "$named" "$allfiles" "$since")" | grep '^남음' || true)"
+      [[ -z "$extra" ]] || extra="$(scv_pr_diff "$allfiles"$'\n'"$(told_before)" "$(judged_names "$named" "$allfiles" "$since")" | grep '^남음' || true)"
+    fi
     [[ "$adig" == "$digest" ]] || verdict_in=""
     nfiles="$(printf '%s\n' "$files" | grep -c .)"
     v="$(scv_pr_verdict "$nfiles" "$([[ -n "$miss" ]] && echo 1 || echo 0)" "$([[ -n "$extra" ]] && echo 1 || echo 0)" "$verdict_in" "${backs:-0}" "$CAP" "${asks:-0}" "$ASKCAP")"
@@ -852,9 +1142,17 @@ case "$CMD" in
     case "$v" in
       pass)
         rec_append pass "$digest"
-        if [[ "$CHANGED_MODE" == tool ]]; then notice_add "[SCV 기록] 에이전트 $AGENT: 쓰기 도구로 바뀐 파일만 대조했다(git 없음 — 셸로 바뀐 파일은 가리지 못함)."; fi
+        if [[ "$CHANGED_MODE" == tool ]]; then
+          why="git 없음"; ! git rev-parse --is-inside-work-tree >/dev/null 2>&1 || why="견줄 시작 모습이 없거나 바뀐 파일이 너무 많음"
+          notice_add "[SCV 기록] 에이전트 $AGENT: 쓰기 도구로 바뀐 파일만 대조했다($why — 셸로 바뀐 파일은 가리지 못함)."
+        fi
         take_base
-        step_ask
+        # 앞의 빨강이 무엇이었는지 남아 있지 않으면 이번 통과는 그것을 견준 것이 아니다 — 맞춰짐으로 적지 않는다
+        if [[ "$RED" == red && -z "$OWED" ]]; then notice_add "[SCV 기록] 에이전트 $AGENT: 이번 일은 맞지만, 앞의 '안 맞음'은 어느 파일이었는지 남아 있지 않아 견주지 못했다 — 그 표시는 그대로 둔다."
+          # 이번에 맞춘 파일은 목록에서 비운다 — 남겨 두면 끝날 때마다 같은 파일의 확인을 또 요청한다
+          [[ -L "$SNAPDIR" || -L "$SNAPDIR/$AGENT.owed" ]] || printf 'blind\n' > "$SNAPDIR/$AGENT.owed" 2>/dev/null || true
+        else red_off "기록과 코드가 맞춰짐"; fi
+        shape_ask || step_ask
         ;;
       back-record)
         rec_append back record
@@ -878,8 +1176,9 @@ case "$CMD" in
         add_history "$PLAN" "$(printf '**%s 안 맞음** — %s\n에이전트: %s\n파일: %s' "$(today)" "$why" "$AGENT" "$(printf '%s' "$files" | tr '\n' ',' | sed 's/,$//; s/,/, /g')")"
         [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "$PLAN" "$step" "" "" "$why")" >> "$LEDGER" 2>/dev/null || true
         notice_add "[SCV 안 맞음] 에이전트 $AGENT 의 코드와 계획 기록이 안 맞는 채로 끝났다 — $why. 계획 $PLAN 에 '안 맞음' 줄을 남겼다."
-        # 놓아 준 수정은 다시 묻지 않는다 — 지금 모습이 새 바탕이다
-        [[ "$CHANGED_MODE" != git ]] || take_base
+        # 놓아 준 수정은 새 말이 올 때까지 다시 묻지 않는다 — 지금 모습이 새 바탕이고, 맞춰야 할 파일은 따로 적어 둔다
+        owed_save
+        take_base
         ;;
     esac
     ;;
@@ -887,6 +1186,10 @@ case "$CMD" in
     to="${FILE:-}"
     [[ -n "$AGENT" && -n "$to" && -f "$PROMOTE/$to/PLAN.md" && ! -L "$PROMOTE/$to/PLAN.md" ]] || { echo "사용: record.sh reattach --agent <A> <계획 이름>" >&2; exit 0; }
     row="$(agent_row)"; move_receipts "${row%%$'\t'*}" "$to"
+    ;;
+  shape)
+    [[ -n "$AGENT" ]] || { echo "사용: record.sh shape --agent <A> <계획> …" >&2; exit 0; }
+    shape_plan "$FILE" || true
     ;;
   renew)
     [[ -n "$SESSION" ]] || exit 0

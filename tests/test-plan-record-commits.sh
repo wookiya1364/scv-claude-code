@@ -186,14 +186,15 @@ setup e4; one; run_cmd "$(chk)" "$R" "src/a.js" >/dev/null; say
 o="$(chk)"; has "말을 받기 전에 적은 기록을 센다" "읽을 파일: src/a.js" "$o"
 rec stop-check --agent V9 --last "확인: 맞음 $(nonce "$o")" >/dev/null; say
 eq "말을 받기 전에 받은 확인을 센다" "" "$(chk)"
-# 통과한 것 · 놓아 준 것은 다시 묻지 않는다
+# 통과한 것은 다시 묻지 않는다. 안 맞은 채 놓아 준 것은 새 말이 오면 다시 묻는다 — 맞춰야 빨강이 꺼진다
 setup e5; one; finish src/a.js >/dev/null; wake
 eq "통과한 수정은 말을 받은 뒤 다시 묻지 않는다" "" "$(chk)"
 two; say; eq "통과한 뒤에 고친 것만 묻는다" "빠짐: src/b.js" "$(miss)"
-setup e6; one; for _ in 1 2 3 4; do chk >/dev/null; done; wake
-eq "한도를 넘겨 놓아 준 수정은 말을 받은 뒤 다시 묻지 않는다" "" "$(chk)"
+setup e6; one; for _ in 1 2 3 4; do chk >/dev/null; done
+eq "한도를 넘겨 놓아 준 수정은 새 말이 없으면 다시 묻지 않는다" "" "$(chk)"
+wake; eq "한도를 넘겨 놓아 준 수정은 말을 받은 뒤 다시 묻는다" "빠짐: src/a.js" "$(miss)"
 setup e7; one; for _ in 1 2 3; do chk >/dev/null; done; say; two
-eq "놓아 준 뒤에는 새로 고친 것만 묻는다" "빠짐: src/b.js" "$(miss)"
+eq "놓아 준 뒤 새로 고치면 둘 다 묻는다" "빠짐: src/b.js, src/a.js" "$(miss)"
 setup e8; one; finish src/a.js >/dev/null; two; say
 eq "통과한 뒤 스스로 이어서 고치던 중에 말을 받아도 묻는다" "빠짐: src/b.js" "$(miss)"
 setup e9; one; chk >/dev/null; say

@@ -24,6 +24,58 @@ scv_lower() {
   printf '%s' "$out"
 }
 
+# git 은 탭 · 따옴표 · 역슬래시 · 줄바꿈이 든 파일 이름을 "a\tb" 처럼 따옴표로 바꿔 적는다(core.quotepath=off 면 한글은 그대로).
+_SCV_AWK_GIT_NAMES='BEGIN { m["a"] = "\007"; m["b"] = "\b"; m["t"] = tab; m["v"] = "\013"; m["f"] = "\f"; m["r"] = "\r"; m["\""] = "\""; m["\\"] = "\\" }
+    function plain(s,   out, i, c) {
+      out = ""
+      while ((i = index(s, "\\")) != 0) {
+        out = out substr(s, 1, i - 1); c = substr(s, i + 1, 1)
+        if (c ~ /[0-7]/) { out = out sprintf("%c", substr(s, i + 1, 1) * 64 + substr(s, i + 2, 1) * 8 + substr(s, i + 3, 1)); s = substr(s, i + 4) }
+        else if (c in m) { out = out m[c]; s = substr(s, i + 2) }
+        else return ""
+      }
+      return out s
+    }
+    { at = 0; if (substr($0, 1, 1) == ":") at = index($0, "\t")
+      name = substr($0, at + 1)
+      if (length(name) != 1 && name ~ /^".*"$/ && (p = plain(substr(name, 2, length(name) - 2))) != "") print substr($0, 1, at) p; else print }'
+
+# @deterministic
+# 역할: git 이 따옴표로 바꿔 적은 파일 이름 줄들을 진짜 이름으로 되돌린다 — 이름 속 탭은 둘째 값으로 바꾼다(안 주면 탭 그대로). 커밋 기록의 줄(: 로 시작)은 첫 탭 뒤가 이름이다. 줄바꿈이 든 이름은 한 줄로 적을 수 없어 그대로 둔다
+# 종류: 변환
+# 예: $'a.js\n"t\\tb.js"' → $'a.js\nt\tb.js'
+# 예: '"t\tb.js"' " " → "t b.js"
+# 예: '"q\"u\\x.js"' → 'q"u\x.js'
+# 예: $':100644 100644 aa bb M\t"q\\"u.js"' → $':100644 100644 aa bb M\tq"u.js'
+# 예: '"a\nb"' → '"a\nb"'
+# 예: "" → ""
+scv_git_names() {
+  # 따옴표로 바뀐 이름은 드물다 — 없으면 그대로 낸다
+  case "${1:-}" in *\"*) ;; *) printf '%s' "${1:-}"; return 0 ;; esac
+  printf '%s\n' "$1" | SCV_TAB="${2:-$'\t'}" LC_ALL=C awk 'BEGIN { tab = ENVIRON["SCV_TAB"] }
+    '"$_SCV_AWK_GIT_NAMES" | LC_ALL=C awk 'NR != 1 { printf "\n" } { printf "%s", $0 }'
+}
+
+# @pure
+# 역할: 글을 바이트 수 한도에서 자르되 글자 중간에서는 자르지 않는다 — 걸친 글자는 통째로 뺀다. 깨진 글자가 든 줄은 맥의 sed 가 읽지 못한다
+# 종류: 변환
+# 예: "가나다" 7 → "가나"
+# 예: "가나다" 6 → "가나"
+# 예: "a가" 3 → "a"
+# 예: "abc" 2 → "ab"
+# 예: "가" 10 → "가"
+# 예: "" 5 → ""
+scv_cut_bytes() {
+  local LC_ALL=C s="${1:-}" n="${2:-0}" next
+  next="${s:n:1}"; s="${s:0:n}"
+  case "$next" in
+    [$'\x80'-$'\xbf'])   # 자른 자리 뒤가 글자의 이어지는 바이트다 — 그 글자의 첫 바이트까지 뺀다
+      while [[ "$s" == *[$'\x80'-$'\xbf'] ]]; do s="${s%?}"; done
+      s="${s%?}" ;;
+  esac
+  printf '%s' "$s"
+}
+
 # @pure
 # 역할: 한 줄이 다시 쓴 요청 인용 줄(> **다시 쓴 요청**: · > **Rewritten request**: · > **書き直した依頼**:)인지 1|0 으로 정한다
 # 종류: 판정/answer

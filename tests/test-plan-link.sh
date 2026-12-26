@@ -311,5 +311,29 @@ if grep -q 'plan-link.sh resume' "$w" && grep -q 'plan-link.sh pause' "$w" && gr
   ok "protocols — work (pause · append · resume · split · join), 세션에 한 번 싣는 계획 안내, PROMOTE.md (paused_by · return_to · 변경 이력)"
 else bad "protocols do not call plan-link.sh / document the fields"; fi
 
+# 긴 한글 요청 — 자른 자리가 글자 중간이면 맥의 sed 가 "illegal byte sequence" 를 찍고 요청 번호 · 턴 폴더를 놓친다(0.139.0)
+TC="$CORE/scripts/turn-check.sh"
+locs="$(locale -a 2>/dev/null || true)"
+utf=C; for l in ko_KR.UTF-8 en_US.UTF-8 C.UTF-8 C.utf8; do
+  case $'\n'"$locs"$'\n' in *$'\n'"$l"$'\n'*) utf="$l"; break ;; esac
+done
+reset; mk long in_progress "긴 요청" "" "" "하나"
+cut_ok=1
+# 앞 글자: 어느 바이트에서 잘려도 · 글자 수: 300(900바이트)은 읽을 때(400)만, 1500(4,500바이트)은 저장할 때(4,000)도 잘린다
+for k in "300 " "300 a" "300 ab" "1500 " "1500 a" "1500 ab"; do
+  lead="${k#* }"; at="$WORK/long${k/ /-}"; mkdir -p "$at"
+  req="$lead"; for i in $(seq "${k% *}"); do req="${req}가"; done
+  got="$( cd "$at" && export SCV_JOURNAL_DIR="$at/j" LC_ALL="$utf" LANG="$utf" && mkdir -p "$SCV_JOURNAL_DIR"
+    printf '%s' "$req" | bash "$TC" start --session s1 2>/dev/null
+    id="$(cat "$SCV_JOURNAL_DIR/.turn-plan/id")"
+    { bash "$PL" progress long --step 1 --note "메모 $id" >/dev/null; bash "$PL" settle scan >/dev/null; } 2>&1
+    grep -cF "(요청 $id)" "$PROMOTE_DIR/long/PLAN.md"
+    # 끝 글자가 온전한가: 한글은 3바이트라 앞에 붙인 글자를 뺀 바이트 수가 3으로 나뉘어야 한다
+    n="$(bash "$TC" info | LC_ALL=C sed -n 's/^TURN_REQ: //p' | tr -d '\n' | wc -c | tr -d ' ')"; m="$(wc -c < "$SCV_JOURNAL_DIR/.turn-plan/req" | tr -d ' ')"
+    echo "$(( (n - ${#lead}) % 3 )) $(( (m - ${#lead}) % 3 )) $(( n > 390 )) $(( m > 890 ))" )" || true
+  [[ "$got" == "1"$'\n'"0 0 1 1" ]] || { cut_ok=0; echo "  [$k] $got" >&2; }
+done
+if [[ $cut_ok == 1 ]]; then ok "긴 한글 요청 — 글자 중간에서 자르지 않고, 기록에 요청 번호가 붙고, 오류를 찍지 않는다"; else bad "긴 한글 요청이 글자 중간에서 잘린다"; fi
+
 if [[ $fail -ne 0 ]]; then echo "test-plan-link: FAIL" >&2; exit 1; fi
 echo "test-plan-link: all passed"

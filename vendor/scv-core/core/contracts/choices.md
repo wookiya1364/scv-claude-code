@@ -90,9 +90,8 @@ the end. Everything between is the agent's. This is the default — a settings f
   what is left out, the steps, how the result will be checked — goes to the person before the plan's first file is
   written, also when the requirements were confirmed earlier: with the open requirement questions when both are ready,
   alone otherwise. After that yes the work runs to the end question.
-- **A mid-work question is refused once.** A choice-tool call made after the request has changed a file is
-  refused by the guard with this rule; the same question sent again passes, so the end question and an
-  irreversible act are never blocked (`contracts/guard.md`, Rule Q).
+- **A question is never refused.** This section is guidance: a choice-tool call always reaches the person, also in
+  the middle of the work. Why: `contracts/guard.md`.
 - **A question from the person gets an answer, not a question.** "What is this value?" · "what are you
   doing now?" is answered in text and the turn ends — never with the choice tool.
 - **The smallest way is always among the options, and it is the recommendation** unless it fails the

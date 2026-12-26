@@ -62,9 +62,11 @@ tc() { (cd "$R" && bash "$TC" "$@"); }
 start() { printf '고쳐 줘' | tc start --session s1; }
 photo() { tc touch --session s1 --kind shell; cat "$S"/pend.*; }   # 셸 명령 앞의 사진
 want() {  # 지문책을 모르는 기대값 — 파일마다 하나씩 새로 읽는다
-  (cd "$R" && { "$REAL_GIT" diff --name-only HEAD; "$REAL_GIT" ls-files -o --exclude-standard; } | LC_ALL=C sort -u | while IFS= read -r f; do
-     if [[ -f "$f" ]]; then printf '%s\t%s\n' "$f" "$("$REAL_GIT" hash-object -- "$f" 2>/dev/null)"; else printf '%s\tgone\n' "$f"; fi
-   done) | LC_ALL=C sort
+  # f 는 진짜 이름(-z), q 는 사진에 적히는 이름이다 — git 이 따옴표로 바꾸는 이름(탭 · 따옴표)만 둘이 다르다
+  (cd "$R" && { "$REAL_GIT" diff --name-only -z HEAD; "$REAL_GIT" ls-files -o -z --exclude-standard; } | while IFS= read -r -d '' f; do
+     q="$f"; case "$f" in *$'\t'*|*\"*) q="$(printf '%s' "$f" | sed -e 's/"/\\"/g' -e $'s/\t/\\\\t/g')"; q="\"$q\"" ;; esac
+     if [[ -f "$f" ]]; then printf '%s\t%s\n' "$q" "$("$REAL_GIT" hash-object -- "$f" 2>/dev/null)"; else printf '%s\tgone\n' "$q"; fi
+   done) | LC_ALL=C sort -u
 }
 same() {  # <이름> — 사진이 새로 읽은 것과 같은가
   local got exp; got="$(photo)"; exp="$(want)"
@@ -212,10 +214,11 @@ eq "T7 그때 허가는 그대로다" 0 "$(uses)"
 denied "$(hook gate-bash "$(call Bash e2 A "$BOTH")")" && bad "T7 같은 명령의 두 번째가 막혔다" || ok "T7 같은 명령의 두 번째는 지나간다"
 eq "T7 지나갈 때 허가를 쓴다" 1 "$(uses)"
 
-# ---------- T8. 물음 앞의 검사는 앞 명령이 바꾼 파일까지 센다 ----------
+# ---------- T8. 물음은 막지 않고, 그 앞에서 앞 명령이 바꾼 파일을 센다 ----------
 new_repo ask; cd "$R" || exit 1
 start; hook gate-bash "$(call Bash q1 "" "$(sh_in 'make build')")" >/dev/null; printf 'q\n' >> src/a.txt
-denied "$(hook gate-any "$(call PickTool q2 "" '{"questions":[]}')")" && ok "T8 셸 명령이 파일을 바꾼 뒤의 물음은 한 번 막힌다" || bad "T8 앞 명령의 변경을 세지 못했다"
+denied "$(hook gate-any "$(call PickTool q2 "" '{"questions":[]}')")" && bad "T8 물음을 막았다" || ok "T8 셸 명령이 파일을 바꾼 뒤의 물음도 막지 않는다"
+eq "T8 물음 앞에서 앞 명령이 바꾼 파일을 센다" "$R/src/a.txt" "$(cat "$S/mine" 2>/dev/null)"
 
 echo; echo "통과 $pass · 실패 $failc"
 [[ "$failc" == 0 ]]

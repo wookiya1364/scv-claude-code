@@ -349,7 +349,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" page --flow <temporary FLOW.json> -
 The script draws the same data the same way every time; always let the script draw the picture. After the approval,
 Step 5 writes the data into the plan folder as `FLOW.json`, runs `flow.sh page "scv/promote/<folder>"` (it
 writes `evidence/flow.html`), and writes the setting's value into PLAN.md frontmatter as `review_visual: flow`
-or `review_visual: replay`. A plan that carries that mark and has no flow picture cannot write code: the guard
+or `review_visual: replay` — read the setting now, never assume `replay`. A plan that carries that mark and has no flow picture cannot write code: the guard
 refuses the write and names this command. With the setting `off`, none of this is done and no mark is written.
 
 **A new plan is written through this action (0.122.0+).** The guard refuses, once, a new PLAN.md that carries
@@ -409,7 +409,7 @@ refs: []
 # variant_hints: ["<approach of v1>", "<approach of v2>", "<approach of v3>"]
 # Written by this action when the project setting SCV_REVIEW_VISUAL is flow or replay (Step 4.5): the plan has a flow
 # picture before it is built (flow · replay) and a replay page after (replay). Never added to a plan written without one.
-# review_visual: replay
+# review_visual: <the setting's value now: flow | replay>
 ---
 
 # <TITLE>
