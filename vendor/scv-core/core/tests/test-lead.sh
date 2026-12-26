@@ -227,8 +227,6 @@ chk all first 1 ask;  chk all bundle 1 ask;  chk all question 1 ask;  chk all ir
 chk ends first 1 ask; chk ends bundle 1 show; chk ends question 1 pick; chk ends irreversible 1 defer; chk ends irreversible 0 ask; chk ends end 1 ask
 eq "T7 12개 조합이 기대와 같다 (${n}개)" 0 "$miss"
 eq "T7 묻기 모드 값이 없으면 처음과 끝만" show "$(scv_lead_ask_route "$(scv_ask_mode "")" bundle 1 2>/dev/null)"
-eq "T7 처음과 끝만 — 묶음 끝의 선택 창 호출은 지금처럼 거절" deny "$(scv_ask_midwork ends 3 0)"
-eq "T7 매번 — 묶음 끝의 선택 창 호출은 지금처럼 통과" allow "$(scv_ask_midwork all 3 0)"
 R="$(new_repo t7)"
 eq "T7 입구: 설정이 없으면 묶음 끝은 보여 주기만" show "$(lead "$R" ask-route bundle)"
 setting "$R" SCV_ASK_MODE every

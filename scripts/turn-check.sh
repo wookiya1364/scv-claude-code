@@ -37,6 +37,8 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 source "$SCRIPT_DIR/lib/turn-check.sh"
 # shellcheck source=lib/plan-link.sh
 source "$SCRIPT_DIR/lib/plan-link.sh"
+# shellcheck source=lib/text.sh
+source "$SCRIPT_DIR/lib/text.sh"
 # shellcheck source=lib/settings.sh
 source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
 # shellcheck source=lib/dash-dropped.sh
@@ -86,6 +88,25 @@ stamp_lines() {
   else LC_ALL=C xargs -0 stat -L -c $'%n\t%.9Y:%.9Z:%s:%i:%f' -- 2>/dev/null; fi
 }
 
+# @effect stamp_quoted
+# 이유: 이름 줄들 가운데 git 이 따옴표로 바꿔 적은 것(탭 · 따옴표가 든 이름)만 진짜 이름으로 파일의 모습을 읽어 "적힌 이름<TAB>모습" 줄로 낸다 — 읽는 사이 파일이 없어져 수가 어긋나면 내지 않는다(그 파일들은 새로 읽는다)
+stamp_quoted() {
+  local list q name seen; local -a raw=()
+  list="$(LC_ALL=C grep '^"' <<<"$1")" || return 0
+  seen=""
+  while IFS= read -r q <&3 && IFS= read -r name <&4; do
+    [[ -e "$name" ]] && { raw+=("$name"); seen+="$q"$'\n'; }
+  done 3<<<"$list" 4<<<"$(scv_git_names "$list")"
+  [[ ${#raw[@]} -gt 0 ]] || return 0
+  list="$(printf '%s\0' "${raw[@]}" | stamp_lines | LC_ALL=C sed $'s/^.*\t//')"
+  [[ "$(grep -c '' <<<"$list")" == "${#raw[@]}" ]] || return 0
+  paste <(printf '%s' "$seen") <(printf '%s\n' "$list")
+}
+
+# @effect git_names
+# 이유: git 에게 파일 이름들을 묻는다 — 한글 이름을 숫자로 바꿔 적지 않게 하고, 못 읽으면 빈 글. 탭 · 따옴표가 든 이름은 git 이 따옴표로 적은 꼴 그대로 둔다(한 줄 · 탭 없음이 지켜진다). 견준 뒤 scv_git_names 로 되돌린다
+git_names() { git -c core.quotepath=off "$@" 2>/dev/null; }
+
 # @effect book_dir
 # 이유: 지문책을 두는 폴더(저널의 턴 폴더 안 — git 이 보지 않는다)를 만들고 "지금" 을 알 기준 파일을 새로 써서 그 자리를 낸다. 링크이거나 쓸 수 없으면 빈 글: 지문책 없이 모두 읽는다
 book_dir() {
@@ -97,15 +118,18 @@ book_dir() {
 }
 
 # @effect read_prints
-# 이유: 목록 파일의 경로들을 지금 폴더에서 읽어 "경로<TAB>지문" 줄을 낸다 — 보통 파일이 아니면 gone, 읽을 수 없으면 빈 지문. git 은 읽지 못한 파일 하나에서 멈추므로 그 파일만 빈 지문으로 두고 나머지를 이어서 읽는다
+# 이유: 목록 파일의 경로들을 지금 폴더에서 읽어 "경로<TAB>지문" 줄을 낸다 — 보통 파일이 아니면 gone, 읽을 수 없으면 빈 지문. git 은 읽지 못한 파일 하나에서 멈추므로 그 파일만 빈 지문으로 두고 나머지를 이어서 읽는다. git 의 이 명령은 경로를 저장소 맨 위에서 찾으므로, 아래 폴더면(둘째 값: 맨 위에서 본 이 폴더의 자리) 그 자리를 앞에 붙인다
 read_prints() {
-  local list="$1" p tries=0
+  local list="$1" at="${2:-}" top="." p name tries=0
+  if [[ -n "$at" ]]; then top="$(git rev-parse --show-toplevel 2>/dev/null)"; [[ -n "$top" ]] || top="."; fi
   while IFS= read -r p; do
-    if [[ ! -f "$p" ]]; then printf '%s\tgone\n' "$p"; elif [[ ! -r "$p" ]]; then printf '%s\t\n' "$p"; else printf '%s\n' "$p" >&3; fi
+    name="$p"; [[ "$p" != '"'* ]] || name="$(scv_git_names "$p")"
+    if [[ ! -f "$name" ]]; then printf '%s\tgone\n' "$p"; elif [[ ! -r "$name" ]]; then printf '%s\t\n' "$p"; else printf '%s\n' "$p" >&3; fi
   done < "$list" 3> "$list.ok"
   while [[ -s "$list.ok" ]]; do
     : > "$list.got"
-    (( tries++ < 20 )) && git hash-object --stdin-paths < "$list.ok" > "$list.got" 2>/dev/null
+    (( tries++ < 20 )) && SCV_AT="$at" LC_ALL=C awk 'BEGIN { at = in_q = ENVIRON["SCV_AT"]; gsub(/[\\"]/, "\\\\&", in_q) } /^"/ { print "\"" in_q substr($0, 2); next } { print at $0 }' "$list.ok" \
+      | git -C "$top" hash-object --stdin-paths > "$list.got" 2>/dev/null
     LC_ALL=C awk -v rest="$list.rest" -v all="$(( tries > 20 ))" '
       part == 1 { got[++n] = $0; next }
       FNR <= n { print $0 "\t" got[FNR]; next }
@@ -119,10 +143,12 @@ read_prints() {
 # @effect snap_git
 # 이유: git 저장소의 커밋하지 않은 파일마다 "경로<TAB>지문" 줄을 낸다(보통 파일이 아니면 gone). 지난번과 모습이 같은 파일은 지문책의 지문을 쓰고 나머지만 읽어 지문책에 적는다 — 가르는 일은 scv_tc_snap_plan. 읽은 묶음마다 적어, 훅이 한도에 끊겨도 다음에는 남은 것만 읽는다
 snap_git() {
-  local root="$1" files conf books book="" w="$RUN" part parts=0 keep=0
+  local root="$1" files conf books book="" w="$RUN" part parts=0 keep=0 at
   cd "$root" 2>/dev/null || return 0
-  files="$( { git diff --name-only HEAD 2>/dev/null; git ls-files -o --exclude-standard 2>/dev/null; } | LC_ALL=C sort -u)"
+  # 이름은 모두 이 폴더에서 본 것으로 받는다 — diff 는 그냥 두면 저장소 맨 위에서 본 이름을 낸다
+  files="$( { git_names diff --name-only --relative HEAD; git_names ls-files -o --exclude-standard; } | LC_ALL=C sort -u)"
   [[ -n "$files" ]] || return 0
+  at="$(git rev-parse --show-prefix 2>/dev/null)"
   conf="$(git config --get-regexp '^(core\.(autocrlf|eol|safecrlf)|filter\.)' 2>/dev/null)"
   [[ -z "$conf" ]] || conf="$(printf '%s' "$conf" | cksum)"
   conf="prints 1 $conf"
@@ -131,14 +157,15 @@ snap_git() {
   [[ -z "$book" || -f "$book" ]] || find "$books" -type f \( -name '.part.*' -mmin +10 -o -mtime +14 \) -exec rm -f {} + 2>/dev/null
   { printf '%s\n' "$conf"; [[ -n "$book" && -f "$book" && ! -L "$book" ]] && cat "$book"
     printf '\n\036\n%s\n' "${books:+$books/now}"   # 앞의 빈 줄: 끝이 잘린 지문책이 가르는 줄에 붙지 않게
-    printf '%s\n' ${books:+"$books/now"} "$files" | tr '\n' '\0' | stamp_lines
-    printf '\036\n'; printf '%s\n' "$files" | git check-attr --stdin -a 2>/dev/null
+    printf '%s\n' ${books:+"$books/now"} "$files" | LC_ALL=C grep -v '^"' | tr '\n' '\0' | stamp_lines
+    stamp_quoted "$files"
+    printf '\036\n'; printf '%s\n' "$files" | git_names check-attr --stdin -a
     printf '\036\n%s\n' "$files"; } | scv_tc_snap_plan > "$w/plan"
   : > "$w/new"
   IFS=$'\t' read -r _ parts keep < "$w/plan"
   for (( part = 1; part <= ${parts:-0}; part++ )); do
     LC_ALL=C awk -F'\t' -v g="$part" '($1 == "+" || $1 == "-") && $4 == g { print $2 }' "$w/plan" > "$w/ask"
-    read_prints "$w/ask" >> "$w/new"
+    read_prints "$w/ask" "$at" >> "$w/new"
     [[ -n "$book" && "${keep:-0}" != 0 ]] || continue
     { printf '%s\n' "$conf"; { cat "$w/new"; printf '\036\n'; cat "$w/plan"; } | scv_tc_snap_merge book; } 2>/dev/null > "$books/.part.$$" \
       && mv -f "$books/.part.$$" "$book" 2>/dev/null || rm -f "$books/.part.$$" 2>/dev/null
@@ -461,13 +488,13 @@ first_of_call() {
 # 이유: 셸 명령이 HEAD 를 옮겼을 때 달라진 파일 가운데 이 자리에서 만든 커밋이 바꾼 것만 git 에서 읽어 낸다 — pull · merge · checkout 으로 받아 온 남의 커밋은 이 세션의 변경이 아니다. git 의 옮긴 기록(reflog)이 없으면 가릴 수 없으므로 달라진 파일을 모두 낸다
 moved_files() {
   local root="$1" h0="$2" h1="$3" all log own
-  all="$(git -C "$root" diff --name-only "$h0" "$h1" 2>/dev/null)"
+  all="$(git_names -C "$root" diff --name-only --relative "$h0" "$h1")"
   [[ -n "$all" ]] || return 0
   log="$(git -C "$root" log -g -n 1000 --format='%H%x09%gs' HEAD 2>/dev/null)"
   if [[ "${log%%$'\t'*}" != "$h1" ]]; then printf '%s' "$all"; return 0; fi
   own="$(scv_tc_made_here "$log" "$(git -C "$root" rev-list "$h0..$h1" 2>/dev/null)")"
   [[ -n "$own" ]] || return 0
-  LC_ALL=C awk 'NR == FNR { a[$0] = 1; next } $0 != "" && ($0 in a) && !s[$0]++' <(printf '%s\n' "$all") <(printf '%s\n' "$own" | git -C "$root" log --no-walk --stdin --cc --name-only --format= 2>/dev/null)
+  LC_ALL=C awk 'NR == FNR { a[$0] = 1; next } $0 != "" && ($0 in a) && !s[$0]++' <(printf '%s\n' "$all") <(printf '%s\n' "$own" | git_names -C "$root" log --no-walk --stdin --cc --name-only --relative --format=)
 }
 
 # @effect settle
@@ -484,7 +511,7 @@ settle() {
       d=""; [[ "$a" == "$b" ]] || d="$(scv_tc_diff "$a" "$b")"
       h0="$(cat "$S/phead.$k" 2>/dev/null)"
       [[ -n "$h0" && "$h0" != "$h1" ]] && d="$d"$'\n'"$(moved_files "$root" "$h0" "$h1")"
-      d="$(scv_tc_abs_paths "$root" "$d")"
+      d="$(scv_tc_abs_paths "$root" "$(scv_git_names "$d")")"
       add_mine "$d"
     fi
     rm -f "$S/pend.$k" "$S/phead.$k"
@@ -568,13 +595,18 @@ state_dir() {
 }
 
 # @effect root_of
-# 이유: 경로가 든 git 저장소 맨 위를 찾는다(파일 시스템을 읽음)
+# 이유: 경로가 든 git 저장소 맨 위를 찾는다(파일 시스템을 읽음). 프로젝트가 큰 저장소의 아래 폴더이고 경로가 프로젝트 안이면 프로젝트를 낸다 — 시작할 때 이미 찍은 폴더라, 큰 저장소를 통째로 또 찍지 않는다
 root_of() {
-  local p="$1" d
+  local p="$1" d top
   [[ "$p" == /* ]] || p="$PROJECT/$p"
   d="$p"; [[ -d "$d" ]] || d="$(dirname "$d")"
   while [[ -n "$d" && ! -d "$d" ]]; do d="$(dirname "$d")"; done
-  git -C "$d" rev-parse --show-toplevel 2>/dev/null || true
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  if [[ "$PROJECT" == "$top"/* ]]; then
+    d="$(cd "$d" 2>/dev/null && pwd -P)"
+    [[ "$d/" != "$PROJECT"/* ]] || top="$PROJECT"
+  fi
+  printf '%s\n' "$top"
 }
 
 # @effect write_place
@@ -652,7 +684,8 @@ case "$CMD" in
     state_dir "$DIR" || exit 0
     # 원문은 저장 전에 비밀 가리개(journal-append.sh --redact-only)를 거친다 — 계획 줄에도 이 글이 붙는다.
     # 첨부 파일의 경로도 지운다(0.92.2+) — 파일을 붙여 보낸 요청은 원문에 내 컴퓨터의 경로가 들어 있다.
-    REQ="$(head -c 4000 2>/dev/null | bash "$SCRIPT_DIR/journal-append.sh" --redact-only 2>/dev/null || true)"
+    REQ="$(head -c 4004 2>/dev/null || true)"
+    REQ="$(scv_cut_bytes "$REQ" 4000 | bash "$SCRIPT_DIR/journal-append.sh" --redact-only 2>/dev/null || true)"
     REQ="$(scv_tc_strip_attach "$REQ")"
     # 앞 턴이 아직 끝나지 않았으면(턴 끝이 통과를 낸 적이 없고 세션을 새로 열거나 다시 연 것도 아니면) 이 말은 그 턴의
     # 도중에 온 것이다 — 번호 · 사진 · 영수증 · 내가 쓴 파일 · 계획 기준선 · 막힌 횟수를 그대로 두고 요청 글만 잇는다.
@@ -670,7 +703,7 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/wrote" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ask-denied" "$S/end-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/wrote" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
     [[ ! -d "$S/calls" ]] || rm -rf "$S/calls" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
@@ -842,58 +875,11 @@ case "$CMD" in
     exit 0
     ;;
 
-  end-gate)
-    # 선택 도구 앞(0.120.0+): 표시가 replay 인 진행 중 계획에 만든 뒤의 재생 화면이 없거나 기록보다 낡았으면, 이 세션이 파일을
-    # 바꾼 뒤의 질문을 한 턴에 한 번 거절할 이유를 낸다 — 끝 확인은 재생 화면을 보며 받는다. 보관은 work.sh 가 언제나 막는다.
-    state_dir "$DIR" || exit 0
-    [[ -f "$S/id" ]] || exit 0
-    [[ -n "${SCV_CHOICE_TOOL:-}" && "$TOOL" == "$SCV_CHOICE_TOOL" ]] || exit 0
-    source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || exit 0
-    FMODE="$(scv_review_mode "$(setting SCV_REVIEW_VISUAL "")")"
-    [[ "$FMODE" != off ]] || exit 0
-    EW="$(mine_now | sed "s#^${PROJECT%/}/##" 2>/dev/null || true)"
-    EW="$(scv_tc_filter "$EW" "$(cat "$S/host-exempt" 2>/dev/null)")"
-    [[ -n "$EW" ]] || exit 0
-    ED=0; [[ -e "$S/end-denied" ]] && ED=1
-    for FP in $(active_plans); do
-      FMARK="$(scv_plan_fm_get "$(head -c 16384 "$PROMOTE/$FP/PLAN.md" 2>/dev/null)" review_visual)"
-      [[ "$FMARK" == replay ]] || continue
-      FST="$(bash "$SCRIPT_DIR/flow.sh" state "$PROMOTE/$FP" 2>/dev/null | sed -n 's/^REPLAY: //p')"
-      [[ -n "$FST" ]] || continue
-      if [[ "$(scv_flow_end_gate "$FMODE" "$FMARK" "$FST" ask "$ED")" == deny ]]; then
-        : > "$S/end-denied" 2>/dev/null || exit 0
-        printf '[SCV 재생 화면 먼저] 계획 %s 의 재생 화면이 %s — 끝 확인은 재생 화면을 보며 받는다. 시험과 실행을 bash %s run %s --node <칸들> -- <명령> 으로 돌려 기록한 뒤 bash %s replay %s 로 재생 화면(evidence/replay.html)을 만들고, 질문 카드에 실어 다시 물어라. 이 질문이 끝 확인이 아니면(되돌릴 수 없는 일의 확인 등) 같은 질문을 다시 보내라 — 이 거절은 한 턴에 한 번뿐이다.\n' \
-          "$FP" "$([[ "$FST" == stale ]] && printf '기록보다 낡았다' || printf '없다')" "$SCRIPT_DIR/flow.sh" "$FP" "$SCRIPT_DIR/flow.sh" "$FP"
-        exit 0
-      fi
-    done
-    exit 0
-    ;;
-
   step)
     enabled || exit 0
     state_dir "$DIR" || exit 0
     [[ -f "$S/id" ]] || exit 0
     [[ -n "${SCV_STEP_TOOL:-}" && "$TOOL" == "$SCV_STEP_TOOL" ]] && printf '%s\n' "$TOOL" >> "$S/steps"
-    exit 0
-    ;;
-
-  ask)
-    # 선택 도구 호출 앞에서 가드가 부른다(0.107.0+, 계획 20261129-wookiya1364-one-shot-loop): 처음과 끝만 묻는 방식에서 이번 요청이 이미
-    # 파일을 바꿨으면 일하는 중의 질문이다 — 한 번 거절할 이유를 낸다. 판정은 순수 함수(lib/choices.sh), 여기는 읽기와 표시 하나.
-    # 이번 요청이 바꾼 파일 = 이 세션이 쓴 파일(mine) 가운데 일로 세는 것(기록 폴더 · 호스트 설정 경로는 뺀다).
-    state_dir "$DIR" || exit 0
-    [[ -f "$S/id" ]] || exit 0
-    [[ -n "${SCV_CHOICE_TOOL:-}" && "$TOOL" == "$SCV_CHOICE_TOOL" ]] || exit 0
-    source "$SCRIPT_DIR/lib/choices.sh" 2>/dev/null || exit 0
-    AW="$(mine_now | sed "s#^${PROJECT%/}/##" 2>/dev/null || true)"
-    AW="$(scv_tc_filter "$AW" "$(cat "$S/host-exempt" 2>/dev/null)")"
-    AN=0; [[ -n "$AW" ]] && AN="$(printf '%s\n' "$AW" | grep -c . || true)"
-    AD=0; [[ -e "$S/ask-denied" ]] && AD=1
-    if [[ "$(scv_ask_midwork "$(scv_ask_mode "$(setting SCV_ASK_MODE "")")" "${AN:-0}" "$AD")" == "deny" ]]; then
-      : > "$S/ask-denied" 2>/dev/null || exit 0
-      scv_ask_midwork_reason "$TOOL"
-    fi
     exit 0
     ;;
 
@@ -910,7 +896,7 @@ case "$CMD" in
     D="$(cat "$JDIR/.turn-latest" 2>/dev/null || true)"
     [[ -n "$D" && -f "$D/.turn-plan/id" ]] || exit 0
     printf 'TURN_ID: %s\n' "$(cat "$D/.turn-plan/id")"
-    printf 'TURN_REQ: %s\n' "$(tr '\n\r\t' '   ' < "$D/.turn-plan/req" | head -c 400)"
+    printf 'TURN_REQ: %s\n' "$(scv_cut_bytes "$(LC_ALL=C tr '\n\r\t' '   ' < "$D/.turn-plan/req" | head -c 404)" 400)"
     printf 'TURN_DIR: %s\n' "$D"
     exit 0
     ;;
@@ -958,14 +944,17 @@ case "$CMD" in
       snap_now "$root"; end_snap="$(<"$SNAP")"
       d=""; [[ "$start_snap" == "$end_snap" ]] || d="$(scv_tc_diff "$start_snap" "$end_snap")"
       h0="$(cat "$S/head.$k" 2>/dev/null)"; h1="$HEAD_NOW"
-      [[ -n "$h0" && "$h0" != "$h1" ]] && d="$d"$'\n'"$(git -C "$root" diff --name-only "$h0" "$h1" 2>/dev/null)"
+      [[ -n "$h0" && "$h0" != "$h1" ]] && d="$d"$'\n'"$(git_names -C "$root" diff --name-only --relative "$h0" "$h1")"
+      d="$(scv_git_names "$d")"
+      # 프로젝트가 이 저장소의 아래 폴더면 그 안의 파일은 프로젝트의 사진이 센다 — 두 번 세지 않는다
+      [[ "$PROJECT" != "${root%/}"/* ]] || d="$(SCV_IN="${PROJECT#"${root%/}"/}/" LC_ALL=C awk 'index($0, ENVIRON["SCV_IN"]) != 1' <<<"$d")"
       # 호스트 설정 경로와, 다른 저장소로 연결된 기록 폴더 안의 것을 뺀다.
       xg="$(cat "$S/host-exempt" 2>/dev/null)"; rg="$(scv_tc_record_globs "$root" "$RREC")"
       [[ -n "$rg" ]] && xg="${xg:+$xg:}$rg"
       d="$(scv_tc_filter "$d" "$xg")"
       # 이 세션이 쓴 파일만 — 다른 세션이 같은 폴더에서 고친 파일은 뺀다.
       d="$(scv_tc_mine_only "$(scv_tc_abs_paths "$root" "$d")" "$MINE")"
-      d="$(printf '%s' "$d" | sed "s#^${root%/}/##")"
+      d="$(printf '%s' "$d" | LC_ALL=C sed "s#^${root%/}/##")"
       [[ -n "$d" ]] || continue
       pre=""; [[ "$root" == "$PROJECT" ]] || pre="$(basename "$root"):"
       while IFS= read -r f; do [[ -n "$f" ]] && CHANGED="$CHANGED$pre$f"$'\n'; done <<< "$d"

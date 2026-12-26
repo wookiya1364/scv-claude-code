@@ -66,6 +66,7 @@ core/tests/test-plan-link.sh	2
 core/tests/test-plan-path-links.sh	1
 core/tests/test-plan-record-commits.sh	40
 core/tests/test-plan-record-flow.sh	12
+core/tests/test-plan-record-true-red.sh	20
 core/tests/test-plan-record.sh	2
 core/tests/test-pr-base.sh	3
 core/tests/test-pr-notify.sh	2

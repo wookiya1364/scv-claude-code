@@ -519,6 +519,7 @@ scv_lead_real_rows() {
 # 예: "화면 조작 막음" → "block"
 # 예: "새 계획" → "made"
 # 예: "다시 맡김" → "resume"
+# 예: "맞춰짐" → "matched"
 # 예: whatever → ""
 scv_lead_kind() {
   case "${1:-}" in
@@ -537,6 +538,7 @@ scv_lead_kind() {
     made|"새 계획") printf 'made' ;;
     resume|"다시 맡김") printf 'resume' ;;
     unmatched|"안 맞음") printf 'unmatched' ;;
+    matched|"맞춰짐") printf 'matched' ;;
     use|adopt) printf '%s' "$1" ;;
   esac
   return 0

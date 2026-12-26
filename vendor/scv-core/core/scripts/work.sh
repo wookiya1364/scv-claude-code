@@ -210,8 +210,8 @@ if [[ "$MODE" == "archive" ]]; then
     echo "ERROR: not archived — fill every field of $TARGET_DIR/WRAPUP.md, then run the archive again" >&2
     exit 1
   fi
-  # 0.120.0+ 검토 자료(계획 20261206-wookiya1364-review-flow-replay-gallery): 표시가 replay 인 계획은 만든 뒤의 재생 화면이
-  # 있어야 보관된다 — 없거나 기록보다 낡았으면 아무것도 옮기지 않는다. 설정 off · 표시 없는 계획 · jq 없음은 지나간다.
+  # 0.120.0+ 검토 자료(계획 20261206-wookiya1364-review-flow-replay-gallery): 지금 설정과 계획의 표시가 모두 replay 면 만든 뒤의
+  # 재생 화면이 있어야 보관된다 — 없거나 기록보다 낡았으면 아무것도 옮기지 않는다. 설정 flow · off, 표시 없는 계획, jq 없음은 지나간다.
   if [[ -f "$SCRIPT_DIR/flow.sh" && -f "$SCRIPT_DIR/lib/flow.sh" ]] && command -v jq >/dev/null 2>&1; then
     declare -F scv_flow_end_gate >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/flow.sh" 2>/dev/null || true
     declare -F settings_get >/dev/null 2>&1 || source "$SCRIPT_DIR/lib/settings.sh" 2>/dev/null || true
@@ -220,7 +220,7 @@ if [[ "$MODE" == "archive" ]]; then
     RV_MARK="$(printf '%s\n' "$RV_STATE" | sed -n 's/^MARK: //p')"
     RV_REPLAY="$(printf '%s\n' "$RV_STATE" | sed -n 's/^REPLAY: //p')"
     if declare -F scv_flow_end_gate >/dev/null 2>&1 && [[ -n "$RV_REPLAY" ]] \
-       && [[ "$(scv_flow_end_gate "$(scv_review_mode "$RV_SET")" "$RV_MARK" "$RV_REPLAY" archive 0)" == deny ]]; then
+       && [[ "$(scv_flow_end_gate "$(scv_review_mode "$RV_SET")" "$RV_MARK" "$RV_REPLAY")" == deny ]]; then
       echo "ERROR: not archived — 재생 화면이 $([[ "$RV_REPLAY" == stale ]] && printf '기록보다 낡았다' || printf '없다'): 시험과 실행을 flow.sh run 으로 돌려 기록하고 flow.sh replay $NAME 로 만든 뒤 다시 보관한다" >&2
       exit 1
     fi

@@ -102,9 +102,10 @@ plan_title() {
 # 이유: 이번 턴 상태(요청 번호 · 원문 · 턴 폴더)를 turn-check.sh 로 읽는다
 turn_info() {
   local out; out="$(bash "$SCRIPT_DIR/turn-check.sh" info 2>/dev/null || true)"
-  TURN_ID="$(printf '%s\n' "$out" | sed -n 's/^TURN_ID: //p' | head -n 1)"
-  TURN_REQ="$(printf '%s\n' "$out" | sed -n 's/^TURN_REQ: //p' | head -n 1)"
-  TURN_DIR="$(printf '%s\n' "$out" | sed -n 's/^TURN_DIR: //p' | head -n 1)"
+  # 바이트로 읽는다 — 요청 글에 깨진 글자가 하나라도 있으면 맥의 sed 는 그 뒤 줄까지 못 읽는다("illegal byte sequence")
+  TURN_ID="$(printf '%s\n' "$out" | LC_ALL=C sed -n 's/^TURN_ID: //p' | head -n 1)"
+  TURN_REQ="$(printf '%s\n' "$out" | LC_ALL=C sed -n 's/^TURN_REQ: //p' | head -n 1)"
+  TURN_DIR="$(printf '%s\n' "$out" | LC_ALL=C sed -n 's/^TURN_DIR: //p' | head -n 1)"
   TAG="$(scv_tc_req_tag "$TURN_ID" "$TURN_REQ")"
 }
 
