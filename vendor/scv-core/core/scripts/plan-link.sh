@@ -17,6 +17,8 @@
 #     progress 는 --agent <ID> --files "a, b" 도 받는다 — 고친 파일을 기록 줄에 적어 끝 훅이 대조한다(scripts/record.sh)
 #                                                                  (0.87.4+ 상태 기본은 doing — 단계가 끝났을 때만 done)
 #                                                                  (0.87.0+ 계획 안 일의 진행 한 줄 — 대시보드가 이 줄로 단계를 센다)
+#     맡은 에이전트가 아직 도는 계획은 모든 단계가 끝이어도 닫지 않는다(SETTLE_LATER) — 그 에이전트의 끝 줄이 적힌 뒤 settle scan 이 닫는다
+#     끝과 확인 기다림만 남으면 완료로 보내고 아직 안 본 단계를 look 칸에 적는다(만들기 끝 · 사람 확인 전)
 #   append · progress 는 0.87.0+ 부터 적으려는 글이 계획의 Non-Goals 와 겹치면 종료 코드 3 (사용자에게 물은 뒤 --accept-conflict)
 #   겹침 = 그 Non-Goals 항목 낱말의 절반 이상이 적으려는 글에 있음(0.88.2+ — 낱말 하나만 같은 글은 통과)
 #   plan-link.sh exempt --kind release|sync|small --why "<이유>"   (0.87.0+ 계획 없이 해도 되는 정한 예외. small 은 0.107.0+ —
@@ -137,6 +139,19 @@ open_again() {
   if [[ "$1" == "$PROMOTE_DIR/"* ]] && settle_on; then scv_plan_reopen "$2"; else printf '%s' "$2"; fi
 }
 
+# @effect plan_busy
+# 이유: 지휘 장부 파일과 지금 시각을 읽어, 이 계획을 맡은 에이전트가 아직 도는지 본다 — 도는 동안에는 확인에서 다시 고치고 기록을 더 적을 수 있어 닫지 않는다
+plan_busy() {
+  local ledger now="${SCV_NOW:-}"
+  ledger="${SCV_JOURNAL_DIR:-$(dirname "$PROMOTE_DIR")/journal}/.lead-ledger"
+  [[ -s "$ledger" && ! -L "$ledger" ]] || return 1
+  [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)"
+  # 손으로 적은 띄움 줄과 훅이 적은 띄움 줄이 한 에이전트에 이름 둘을 남기면 끝 줄은 먼저 적힌 이름에만 붙는다 — 한 이름으로 읽는다
+  # shellcheck source=lib/lead.sh
+  declare -F scv_lead_one_name >/dev/null 2>&1 || SCV_LEAD_LIGHT=1 source "$SCRIPT_DIR/lib/lead.sh" 2>/dev/null || return 1
+  [[ "$(scv_plan_busy "$1" "$2" "$(scv_lead_one_name "$(<"$ledger")")" "$now")" == yes ]]
+}
+
 # @effect auto_verdict
 # 이유: 지휘 장부 파일과 지금 시각을 읽어, 단계가 없는 자동 계획의 일이 끝났는지 낸다(닫기 · 도는 중 · 남음 까닭 · 모름 까닭). 끝 갈래가 적히지 않은 옛 끝 줄은 에이전트의 마지막 말로 한 번 더 본다
 auto_verdict() {
@@ -175,24 +190,50 @@ settle_auto() {
 }
 
 # @effect settle_plan
-# 이유: 계획 파일 하나를 정리한다 — 단계를 시작했는데 planned 면 in_progress 로, 단계가 모두 끝이면 완료(done)로 바꾼다(보관은 하지 않는다). 단계가 없는 자동 계획은 셋째 값(scan · dry)이 있을 때만 장부로 본다 — 단계 기록을 적은 바로 뒤에는 적은 에이전트가 아직 돈다. 결과 줄을 표준 출력에 쓴다: SETTLED · WAITING_REVIEW · WORK_LEFT · NOT_SETTLED(단계는 모두 끝났는데 상태 때문에 못 넘긴 까닭 — 이미 닫힌 계획은 말하지 않는다)
+# 이유: 계획 파일 하나를 정리한다 — 단계를 시작했는데 planned 면 in_progress 로, 단계가 모두 끝이면 완료(done)로, 확인 기다림만 남았으면 완료 · 확인 전(look 칸)으로 바꾼다(보관은 하지 않는다). 맡은 에이전트가 아직 돌면 닫지 않는다. 단계가 없는 자동 계획은 셋째 값(scan · dry)이 있을 때만 장부로 본다 — 단계 기록을 적은 바로 뒤에는 적은 에이전트가 아직 돈다. 결과 줄을 표준 출력에 쓴다: SETTLED · SETTLE_LATER · LOOK(완료됐고 볼 것이 남음) · WAITING_REVIEW · WORK_LEFT · NOT_SETTLED(단계는 모두 끝났는데 상태 때문에 못 넘긴 까닭 — 이미 닫힌 계획은 말하지 않는다)
 settle_plan() {
-  local file="$1" slug="$2" mode="${3:-}" text next verdict gate
+  local file="$1" slug="$2" mode="${3:-}" text next verdict gate say="" look
   text="$(read_plan "$file"; printf x)"; text="${text%x}"
+  look="$(scv_plan_look_steps "$text")"
+  if [[ -n "$look" ]]; then
+    # 이미 "만들기 끝 · 사람 확인 전"인 계획: 본 단계가 끝으로 적혔으면 볼 단계를 줄이고, 다 봤으면 칸을 지운다
+    verdict="$(scv_plan_settle_verdict "$text")"
+    case "$verdict" in
+      닫기) next="$(scv_plan_fm_drop "$text" look; printf x)"; say="SETTLED: $slug (볼 것이 남지 않음 — 보관은 하지 않음)" ;;
+      "확인 전 "*) next="$(scv_plan_fm_set "$text" look "${verdict#확인 전 }"; printf x)"; say="LOOK: $slug (만들기 끝 · 사람 확인 전 — 볼 단계 ${verdict#확인 전 })" ;;
+      *) next="${text}x"; say="LOOK: $slug (만들기 끝 · 사람 확인 전 — 볼 단계 $look)" ;;
+    esac
+    if [[ "$mode" != dry && "${next%x}" != "$text" ]]; then
+      # 그 사이 다른 기록이 적혔으면 쓰지 않는다(아래와 같다)
+      [[ "$(read_plan "$file"; printf x)" == "${text}x" ]] || return 0
+      write_plan "$file" "$text" "${next%x}"
+    fi
+    echo "$say"; return 0
+  fi
   gate="$(scv_plan_settle_gate "$text")"
   if [[ "$gate" != pass ]]; then
     [[ "$gate" == "이미 닫힌"* || "$mode" == dry || "$(scv_plan_settle_verdict "$text")" != 닫기 ]] || echo "NOT_SETTLED: $slug — $gate (단계는 모두 끝났다)"
     return 0
   fi
-  # 저절로 만든 계획의 draft 는 닫을 때까지 그대로 둔다 — 끝 대조(record.sh)가 draft 를 사람이 손대지 않은 계획의 표시로 쓴다
+  # 저절로 만든 계획의 draft 는 여기서 바꾸지 않는다 — 에이전트가 단계를 적으면 record.sh shape 가 in_progress 로 바꾼다
   if [[ -n "$mode" && "$(scv_plan_auto_bare "$text")" == draft ]]; then settle_auto "$file" "$slug" "$mode" "$text"; return 0; fi
   next="$(scv_plan_status_up "$text"; printf x)"; next="${next%x}"
   verdict="$(scv_plan_settle_verdict "$next")"
   case "$verdict" in
-    닫기) next="$(scv_plan_mark_settled "$next" "$DAY"; printf x)"; next="${next%x}"; echo "SETTLED: $slug (모든 단계가 끝나 완료로 넘김 — 보관은 하지 않음)" ;;
-    묻기*) echo "WAITING_REVIEW: $slug (확인 기다림 단계 ${verdict#묻기 } — 일하는 중에는 묻지 않고 모아서 묻는다)" ;;
+    닫기|"확인 전 "*) if plan_busy "$next" "$slug"; then verdict="나중"; fi ;;
   esac
-  [[ "$mode" == dry ]] || write_plan "$file" "$text" "$next"
+  case "$verdict" in
+    나중) say="SETTLE_LATER: $slug (맡은 에이전트가 아직 돌고 있다 — 그 에이전트가 끝나면 저절로 닫힌다)" ;;
+    닫기) next="$(scv_plan_mark_settled "$next" "$DAY"; printf x)"; next="${next%x}"; say="SETTLED: $slug (모든 단계가 끝나 완료로 넘김 — 보관은 하지 않음)" ;;
+    "확인 전 "*) next="$(scv_plan_mark_look "$next" "${verdict#확인 전 }" "$DAY"; printf x)"; next="${next%x}"; say="LOOK: $slug (만들기 끝 · 사람 확인 전 — 볼 단계 ${verdict#확인 전 })" ;;
+    묻기*) say="WAITING_REVIEW: $slug (확인 기다림 단계 ${verdict#묻기 } — 일하는 중에는 묻지 않고 모아서 묻는다)" ;;
+  esac
+  if [[ "$mode" != dry && "$next" != "$text" ]]; then
+    # 그 사이 다른 기록이 적혔으면 쓰지 않는다 — 지운 기록보다 늦게 닫힌 계획이 낫고, 다음 훑기가 닫는다
+    [[ "$(read_plan "$file"; printf x)" == "${text}x" ]] || return 0
+    write_plan "$file" "$text" "$next"
+  fi
+  [[ -z "$say" ]] || echo "$say"
 }
 
 # @effect git_can_split
@@ -236,7 +277,7 @@ DAY="${SCV_TODAY:-$(date +%Y-%m-%d)}"
 NOW="${SCV_NOW:-$DAY $(date +%H:%M)}"
 TURN_ID=""; TURN_REQ=""; TURN_DIR=""; TAG=""
 # 끝 훅이 부르는 길(settle auto)은 턴에 아무것도 적지 않는다 — 시간이 정해진 훅이라 읽지도 않는다
-[[ "$CMD ${1:-}" == "settle auto" ]] || turn_info
+case "$CMD ${1:-}" in "settle auto"|"settle scan"|"settle note") ;; *) turn_info ;; esac
 
 case "$CMD" in
   append)
@@ -418,7 +459,8 @@ case "$CMD" in
     [[ -z "$PAGENT" ]] || PENTRY="$PENTRY"$'\n'"기록 시각: ${SCV_NOW:-$(date +%s 2>/dev/null)}"
     [[ -z "$PFILES" ]] || PENTRY="$PENTRY"$'\n'"파일: $PFILES"
     NA="$(scv_plan_history_add "$TA" "$PENTRY"; printf x)"; NA="${NA%x}"
-    [[ "$PSTATE" == done ]] || { NA="$(open_again "$FA" "$NA"; printf x)"; NA="${NA%x}"; }
+    # 이미 완료 · 확인 전인 계획에 볼 것을 또 적는 것은 할 일이 생긴 것이 아니다 — 볼 단계만 다시 적는다(settle_plan)
+    [[ "$PSTATE" == done || ( "$PSTATE" == review && -n "$(scv_plan_look_steps "$NA")" ) ]] || { NA="$(open_again "$FA" "$NA"; printf x)"; NA="${NA%x}"; }
     write_plan "$FA" "$TA" "$NA"
     leave_receipt progress
     echo "PROGRESS: $A (${STEPN}단계 $PSTATE: $NOTE)"
@@ -427,7 +469,8 @@ case "$CMD" in
     ;;
 
   settle)
-    # settle scan — 계획 폴더를 훑어 단계가 모두 끝난 계획을 완료로 넘기고, 확인 기다림만 남은 계획을 줄로 낸다(ASK: 이름 · 단계 · 그림)
+    # settle scan — 계획 폴더를 훑어 단계가 모두 끝난 계획과 확인 기다림만 남은 계획을 완료로 넘기고, 사람이 볼 계획을 줄로 낸다(ASK: 이름 · 단계 · 그림).
+    #   에이전트가 끝난 뒤(lead.sh)와 세션을 연 뒤(on-session-start.sh) 훅의 뒤에서도 돈다 — 아무도 기다리지 않는다
     # settle note — 세션을 열 때 싣는 글(아무것도 쓰지 않는다): 닫을 계획과 모아서 물을 계획이 있을 때만 낸다
     # settle accept <계획> — 사람이 맞다고 한 계획: 확인 기다림 단계를 끝으로 적고 완료로 넘긴다
     # settle auto <계획> [handed] — 훅이 부른다(아무 말도 하지 않는다): 단계가 없는 자동 계획 하나의 상태를 맡은 에이전트의 상태에 맞춘다 —
@@ -447,7 +490,8 @@ case "$CMD" in
         write_plan "$FA" "$TA" "$NA"
         leave_receipt settle
         GATE="$(scv_plan_settle_gate "$NA")"
-        if [[ "$GATE" != pass ]]; then echo "NOT_SETTLED: $A — $GATE"
+        if [[ -n "$(scv_plan_look_steps "$NA")" ]]; then settle_plan "$FA" "$A"
+        elif [[ "$GATE" != pass ]]; then echo "NOT_SETTLED: $A — $GATE"
         elif [[ "$(scv_plan_settle_verdict "$NA")" == 닫기 ]]; then settle_plan "$FA" "$A"
         elif [[ -n "$(scv_plan_auto_bare "$NA")" ]]; then
           # 저절로 생겨 단계가 없는 계획은 사람의 말이 끝의 근거다 — 맡은 에이전트가 돌고 있을 때만 닫지 않는다
@@ -482,6 +526,8 @@ case "$CMD" in
           [[ -f "$FA" ]] || continue
           A="$(basename "$(dirname "$FA")")"
           # note 는 아무것도 쓰지 않는다(세션을 여는 훅이 부른다 — 그 훅은 읽기만 한다): 닫을 계획과 물을 계획을 알리기만 한다
+          # 이미 닫혔고 볼 것도 없는 계획은 읽지 않고 지나간다 — 계획이 쌓여도 느려지지 않게
+          case "$(LC_ALL=C awk 'NR > 1 && /^---/ { exit } /^status:/ { s = $2 } /^look:/ { l = $2 } END { print s "|" l }' "$FA" 2>/dev/null)" in done\||obsolete\|*|superseded\|*|archived\|*) continue ;; esac
           if [[ "$MODE" == note ]]; then OUT="$(settle_plan "$FA" "$A" dry)"; else OUT="$(settle_plan "$FA" "$A" scan)"; fi
           case "$OUT" in
             SETTLED:*) DONE_LIST="$DONE_LIST${DONE_LIST:+, }$A"; [[ "$MODE" == scan ]] && echo "$OUT" ;;
@@ -489,8 +535,8 @@ case "$CMD" in
             WORK_LEFT:*)
               WHY="${OUT#*"$A ("}"; LEFTS="$LEFTS  - $A ($WHY"$'\n'
               [[ "$MODE" == scan ]] && printf 'ASK: %s\t단계 없음\t%s\n' "$A" "${WHY%)}" ;;
-            WAITING_REVIEW:*)
-              STEPS="${OUT#*확인 기다림 단계 }"; STEPS="${STEPS%% *}"
+            WAITING_REVIEW:*|LOOK:*)
+              STEPS="${OUT#*단계 }"; STEPS="${STEPS%%[!0-9,]*}"
               PICS="$(ls "$(dirname "$FA")/evidence" 2>/dev/null | head -n 2 | tr '\n' ' ')"
               ASKS="$ASKS$A	$STEPS	${PICS% }"$'\n'
               COUNT=$((COUNT + 1))
@@ -500,7 +546,7 @@ case "$CMD" in
         if [[ "$MODE" == note ]]; then
           [[ -n "$ASKS" || -n "$LEFTS" || -n "$DONE_LIST" ]] || exit 0
           printf '[SCV 계획 마무리]\n'
-          [[ -z "$DONE_LIST" ]] || printf '· 일이 모두 끝난 계획은 사람에게 묻지 않고 완료로 넘긴다: %s — bash core/scripts/plan-link.sh settle scan 한 번이면 된다(보관은 하지 않는다)\n' "$DONE_LIST"
+          [[ -z "$DONE_LIST" ]] || printf '· 일이 모두 끝난 계획은 사람에게 묻지 않고 완료로 넘긴다: %s — 세션이 열린 뒤 뒤에서 저절로 된다(보관은 하지 않는다)\n' "$DONE_LIST"
           if [[ -n "$LEFTS" ]]; then
             printf '· 맡은 에이전트가 할 일을 남기고 끝난 계획(저절로 생겨 단계가 없음) — 남은 일은 그 에이전트에게 이어 맡긴다. 더 할 일이 없어 보이면 하던 일을 마친 자리에서 선택 창으로 묻고, 맞다고 하면 bash core/scripts/plan-link.sh settle accept <계획 이름>\n'
             N="$(printf '%s' "$LEFTS" | grep -c .)"
@@ -508,7 +554,7 @@ case "$CMD" in
             [[ "$N" -le 4 ]] || printf '  - 그 밖에 %s개 — settle scan 이 모두 보인다\n' "$((N - 4))"
           fi
           if [[ -n "$ASKS" ]]; then
-            printf '· 확인 기다림만 남은 계획 %s개 — 일하는 중간에는 묻지 않는다. 하던 일을 마친 자리에서 선택 창(이 호스트의 고르기 도구) 한 번에 질문 4개까지 모아 묻는다(질문 하나 = 계획 하나, 계획 이름 · 확인받을 단계(확인 기다림이거나, 뒤 단계가 끝났는데 끝 기록이 빠진 단계) · 결과 그림 이름). 선택: 맞다(완료) · 고칠 것 있음(고칠 단계를 묻는다).\n' "$COUNT"
+            printf '· 확인 기다림만 남은 계획 %s개(만들기가 끝난 것은 이미 완료로 가 있다 — 사람 확인 전) — 일하는 중간에는 묻지 않는다. 하던 일을 마친 자리에서 선택 창(이 호스트의 고르기 도구) 한 번에 질문 4개까지 모아 묻는다(질문 하나 = 계획 하나, 계획 이름 · 확인받을 단계(확인 기다림이거나, 뒤 단계가 끝났는데 끝 기록이 빠진 단계) · 결과 그림 이름). 선택: 맞다(완료) · 고칠 것 있음(고칠 단계를 묻는다).\n' "$COUNT"
             printf '%s' "$ASKS" | head -n 4 | while IFS=$'\t' read -r N S P; do printf '  - %s (단계 %s · 그림 %s)\n' "$N" "$S" "${P:-없음}"; done
             [[ "$COUNT" -le 4 ]] || printf '  - 그 밖에 %s개는 이 창의 답을 받은 뒤 다음 창에서 묻는다\n' "$((COUNT - 4))"
             printf '· 맞다 → bash core/scripts/plan-link.sh settle accept <계획 이름>  /  고칠 것 → bash core/scripts/plan-link.sh progress <계획 이름> --step <번호> --state doing --note "<고칠 것>" (그 단계만 다시 한다)\n'

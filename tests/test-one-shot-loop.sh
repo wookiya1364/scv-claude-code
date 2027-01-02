@@ -126,6 +126,23 @@ s2="$(small_run "$P" 'for i in 1 2 3 4 5; do printf "x\n" > src/n$i.txt; done')"
 s3="$(small_run "$P" 'for i in $(seq 1 200); do printf "l%s\n" $i; done >> src/a.txt')"
 printf '{"SCV_LANG":"korean","SCV_SMALL_LINES":"300"}\n' > "$P/scv/scv_settings.json"; ( cd "$P" && git add scv/scv_settings.json && git commit -qm s ) >/dev/null 2>&1
 s4="$(small_run "$P" 'for i in $(seq 1 200); do printf "l%s\n" $i; done >> src/a.txt')"
+# 작은 일로 적은 뒤 한도를 넘어 계획에 다시 적은 턴: 안내가 시킨 기록을 하면 풀린다. 예외 줄이 계획 이력에 적힌 것만으로는 풀리지 않는다
+small_then() {  # <프로젝트 이름> <계획 기록 명령(셸) | 빈 값> → 턴 끝 판정
+  local p; p="$(mkproj "$1")"; mkdir -p "$p/scv/promote/20261129-a-b"
+  printf '%s\n' '---' 'title: a' 'status: in_progress' '---' '# a' '' '## Steps' '' '1. [ ] 첫 단계' '2. [ ] 둘째 단계' > "$p/scv/promote/20261129-a-b/PLAN.md"
+  ( cd "$p" && git add -A && git commit -qm plan ) >/dev/null 2>&1
+  printf '값 바꿔' | tc "$p" start --session s1
+  tc "$p" touch --session s1 --kind shell
+  ( cd "$p" && for i in 1 2 3 4 5; do printf 'x\n' > src/n$i.txt; done
+    printf 'bash %s exempt --kind small --why x' "$PL" | SCV_HOST_PROFILE="$PROF" bash "$TC" receipt --session s1; bash "$PL" exempt --kind small --why x
+    [[ -z "$2" ]] || { printf 'bash %s %s' "$PL" "$2" | SCV_HOST_PROFILE="$PROF" bash "$TC" receipt --session s1; eval "bash \"$PL\" $2"; } ) >/dev/null 2>&1
+  tc "$p" end --session s1
+}
+n1="$(small_then sm1 "")"; n2="$(small_then sm2 "progress 20261129-a-b --step 2 --state doing --note '다시 적음'")"
+n3="$(small_then sm3 "append 20261129-a-b --after 2 --step '새 단계' --why '한도 넘음'")"
+if [[ "$n1" == *"TURN_PLAN: block"*"[SCV 작은 일]"* && "$n2" == "TURN_PLAN: pass" && "$n3" == "TURN_PLAN: pass" ]]; then ok "작은 일로 적은 뒤 계획에 다시 적으면 풀리고, 예외 줄뿐이면 그대로 막힌다"
+else bad "작은 일 뒤 계획 기록 [$n1] [$n2] [$n3]"; fi
+
 bad_kind="$(cd "$P" && bash "$PL" exempt --kind misc --why x 2>&1; echo "rc=$?")"
 if [[ "$got" == "fits,too-big,too-big,too-big," && "$s1" == *"TURN_PLAN: pass"* && "$log1" == *"예외** — small: 값 하나 바꿈"* \
       && "$s2" == *"TURN_PLAN: block"*"SCV 작은 일"*"파일 5개"* && "$s3" == *"TURN_PLAN: block"*"SCV 작은 일"*"200줄"* && "$s4" == *"TURN_PLAN: pass"* \

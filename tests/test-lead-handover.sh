@@ -128,6 +128,24 @@ eq "T6 멈춘 뒤의 읽기는 더 세지 않는다" "$N" "$(grep -c . "$MK")"
 any "$R" s1 Agent '{"prompt":"x"}' >/dev/null; any "$R" s1 Edit '{"file_path":"src/a.css","old_string":"a","new_string":"b"}' >/dev/null
 eq "T6 멈춘 뒤에 맡긴 것과 쓴 것은 적는다 — 턴 끝이 본다" "handed wrote" "$(grep -xE 'handed|wrote' "$MK" | tr '\n' ' ' | sed 's/ $//')"
 
+# ---------- T6b. 한 번에 보낸 부름들은 그중 하나만 멈춘다(계획 20270102-auto-a345e4) ----------
+# 표시를 적은 뒤 모두가 읽을 때까지 기다리게 해, 동시에 도는 훅을 언제나 같은 차례로 만든다 — grep 앞에서 둘 다의 번호가 적히길 기다린다.
+R="$(new_repo t6b)"; mkdir -p "$WORK/gate-bin"
+cat > "$WORK/gate-bin/grep" <<'E'
+#!/usr/bin/env bash
+if [[ "$*" == "-m 1 ^claim "* ]]; then
+  for _ in $(seq 100); do [[ "$("$REAL_GREP" -c '^claim ' "${!#}")" -ge "$WAIT_CLAIMS" ]] && break; sleep 0.1; done
+fi
+exec "$REAL_GREP" "$@"
+E
+chmod +x "$WORK/gate-bin/grep"; REAL_GREP="$(command -v grep)"; export REAL_GREP
+for round in 1 2; do
+  hook "$R" s1 "고쳐줘 $round" >/dev/null; any "$R" s1 Read "$READ" >/dev/null; any "$R" s1 Read "$READ" >/dev/null
+  # 기준(3)에 닿은 부름 셋을 함께 보낸다 — 표시가 모두 적힌 뒤라 셋 다 멈출 차례라고 본다
+  for i in 1 2 3; do (cd "$R" && PATH="$WORK/gate-bin:$PATH" WAIT_CLAIMS=3 bash "$LEAD" mark --session s1 --tool Read --keys file_path --command "" > "$WORK/both.$i" 2>/dev/null) & done; wait
+  eq "T6b $round 번째 말: 동시에 온 셋 가운데 하나만 멈춘다" 1 "$(cat "$WORK"/both.? | grep -c '번째 쓰려 한다')"
+done
+
 # ---------- T7. 멈춤 기준을 설정으로 ----------
 R="$(new_repo t7a '{"SCV_LEAD_STOP_AT":"5"}')"; hook "$R" s1 "고쳐줘" >/dev/null
 eq "T7 5 로 두면 다섯 번째에서" 5 "$(count "$R" s1 Read "$READ" 7)"

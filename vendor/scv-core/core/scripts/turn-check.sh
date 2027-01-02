@@ -264,7 +264,7 @@ active_plans() {
 }
 
 # 계획 파일마다(이름은 그 폴더) 글 길이 · 일의 길이 · 상태를 센다. 일의 길이에서는 일하지 않아도 스크립트가 적는 것을 뺀다: 선택 답,
-# 다른 일의 예외 · 기록 없음 줄, 저절로 붙는 완료 줄, 상태 줄, 이력 제목, 빈 줄. 저절로 만든 계획(origin: auto)은 글을 훅이 쓰므로 단계 줄과
+# 다른 일의 예외 · 기록 없음 줄, 저절로 붙는 완료 줄, 상태 줄, 안 본 단계(look) 줄, 이력 제목, 빈 줄. 저절로 만든 계획(origin: auto)은 글을 훅이 쓰므로 단계 줄과
 # 진행 같은 기록만 세고 앞에 a 를 붙인다. 길이는 바이트다. 턴마다 돌아서 awk 한 번으로 모든 파일을 읽는다(계획 32개에 CPU 0.04초).
 _TC_SIZES_AWK='
   function begin(s) {
@@ -275,6 +275,7 @@ _TC_SIZES_AWK='
   { n = length($0) + 1; total += n }
   $0 == "---" { head++ }
   head == 1 && /^status: / { state = substr($0, 9); next }
+  head == 1 && /^look: / { next }
   head == 1 && $0 == "origin: auto" { auto = 1 }
   /^- \*\*[0-9]/ {
     block = "work"
@@ -429,7 +430,8 @@ detour_missing() {
   [[ -f "$S/plan-sizes" ]] || return 0
   open="$(for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
-    case "$(scv_plan_fm_get "$(cat "$f")" status)" in (in_progress|testing|planned|paused) basename "$(dirname "$f")" ;; esac
+    # planned 는 뺀다 — 시작하지 않은 계획은 멈출 일이 없다. "그 계획 다음에 만든다"고 차례만 적은 것이다(0.140.0)
+    case "$(scv_plan_fm_get "$(cat "$f")" status)" in (in_progress|testing|paused) basename "$(dirname "$f")" ;; esac
   done)"
   for f in "$PROMOTE"/*/PLAN.md; do
     [[ -f "$f" ]] || continue
@@ -512,11 +514,75 @@ settle() {
       h0="$(cat "$S/phead.$k" 2>/dev/null)"
       [[ -n "$h0" && "$h0" != "$h1" ]] && d="$d"$'\n'"$(moved_files "$root" "$h0" "$h1")"
       d="$(scv_tc_abs_paths "$root" "$(scv_git_names "$d")")"
-      add_mine "$d"
+      # 본 세션의 셸 명령이 도는 중일 수 없으면(지난 턴 끝 뒤로 셸을 안 썼고 뒤로 보낸 것도 없음), 에이전트의 셸 명령 앞뒤로 바뀐 것은
+      # 본 세션이 한 일이 아니다. 도는 중일 수 있으면 지금처럼 본 세션 몫으로 둔다.
+      if [[ -s "$S/pend-agent" && ! -e "$S/lead-shell" && ! -e "$S/lead-shell-bg" ]] && agent_watched "$root"; then
+        held_add "$(<"$S/pend-agent")" "$d" s
+      else add_mine "$d"; fi
     fi
     rm -f "$S/pend.$k" "$S/phead.$k"
   done < "$S/pend-roots"
-  rm -f "$S/pend-roots"
+  rm -f "$S/pend-roots" "$S/pend-agent"
+}
+
+# @effect held_add
+# 이유: 에이전트가 고친 파일을 "에이전트<탭>경로<탭>길(w 쓰기 도구 · s 셸)<탭>턴 번호" 줄로 적는다 — 본 세션 몫으로 세지 않되, 그 에이전트가 기록 대조 없이 끝나면 본 세션이 챙긴다
+held_add() {
+  local f row id; id="$(cat "$S/id" 2>/dev/null)"
+  [[ ! -L "$S/held" ]] || return 0
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    row="$1"$'\t'"$f"$'\t'"$3"$'\t'"$id"
+    grep -qxF -- "$row" "$S/held" 2>/dev/null || printf '%s\n' "$row" >> "$S/held" 2>/dev/null || true
+  done <<< "$2"
+}
+
+# @effect held_drop
+# 이유: 에이전트가 고친 파일 목록에서 주어진 상태(seen · owe)의 에이전트 줄을 뺀다 — 대조를 받았거나 본 세션이 챙긴 것은 다시 묻지 않는다
+held_drop() {
+  local left
+  [[ -s "$S/held" && ! -L "$S/held" ]] || return 0
+  left="$(LC_ALL=C awk -F'\t' -v drop="$2" '$0 == "\036" { part = 1; next } !part { st[$1] = $2; next } $2 != "" && (($1 in st) ? st[$1] : "owe") != drop' <<<"$1"$'\n\036\n'"$(<"$S/held")")"
+  printf '%s' "${left:+$left$'\n'}" > "$S/held" 2>/dev/null || true
+}
+
+# @effect agent_watched
+# 이유: 저장소가 이 프로젝트이거나 같은 저장소의 다른 작업 폴더인지 git 에서 읽어 본다 — 에이전트의 끝 대조(record.sh)는 그 안의 파일만 기록을 요구하므로, 다른 저장소의 파일은 지금처럼 본 세션 몫으로 센다
+agent_watched() {
+  local a b
+  [[ "$1" != "$PROJECT" ]] || return 0
+  a="$(cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)" || return 1
+  b="$(cd "$PROJECT" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)" || return 1
+  [[ -n "$a" && "$a" == "$b" && "$a" == */.git ]]
+}
+
+# @effect agent_listed
+# 이유: 지휘 장부에 이 에이전트를 맡긴 줄이 있고 기록 대조가 켜져 있는지 본다 — 그럴 때만 에이전트가 끝날 때 기록을 요구받는다
+agent_listed() {
+  [[ -n "$1" && "${SCV_RECORD_CHECK:-on}" != off && -s "$JDIR/.lead-ledger" && ! -L "$JDIR/.lead-ledger" ]] || return 1
+  LC_ALL=C awk -F'\t' -v a="$1" '$1 == "launch" && $4 == a { f = 1; exit } END { exit !f }' "$JDIR/.lead-ledger" 2>/dev/null
+}
+
+# @effect agents_now
+# 이유: 지휘 장부와 기록 장부를 읽어 맡긴 에이전트마다의 상태(run · seen · owe)를 낸다 — 기록 대조를 꺼 두었거나 장부가 없으면 빈 값(모두 본 세션 몫)
+agents_now() {
+  local l="$JDIR/.lead-ledger" r="$JDIR/.record-ledger" t=""
+  [[ "${SCV_RECORD_CHECK:-on}" != off && -s "$l" && ! -L "$l" && ! -L "$r" ]] || return 0
+  [[ ! -s "$r" ]] || t="$(LC_ALL=C grep -E $'^(pass|clean|unknown|unmatched)\t' "$r" 2>/dev/null)"
+  scv_tc_agents_state "$(LC_ALL=C grep -E $'^(launch|resume|end|close)\t' "$l" 2>/dev/null)" "$t"
+}
+
+# @effect owed_files
+# 이유: 기록 대조 없이 끝난 에이전트의 파일 가운데 아직 커밋되지 않았고 진행 중 계획 어디에도 적히지 않은 것을 낸다(프로젝트 기준 경로)
+owed_files() {
+  local f rel
+  while IFS= read -r f; do
+    [[ "$f" == "$PROJECT"/* ]] || continue
+    rel="${f#"$PROJECT"/}"
+    [[ -n "$(git -C "$PROJECT" status --porcelain -- "$rel" 2>/dev/null)" ]] || continue
+    grep -qF -- "$rel" <<<"$(LC_ALL=C grep -hE '^  - 파일: ' "$PROMOTE"/*/PLAN.md 2>/dev/null)" && continue
+    printf '%s\n' "$rel"
+  done <<< "${1:-}"
 }
 
 # 목록에 아직 없는 줄만 내보낸다 — \036 한 글자 줄 앞은 지금 목록, 뒤는 새 줄들.
@@ -539,10 +605,12 @@ other_claims() {
   [[ -f "$S/id" ]] || return 0
   me="$(cd "$S" 2>/dev/null && pwd -P)" || return 0
   for d in "$JDIR"/.help-turns/*/.turn-plan "$JDIR/.turn-plan"; do
-    f="$d/wrote"
-    [[ "$f" -nt "$S/id" && ! -L "$d" ]] || continue
+    f="$d/wrote"; g="$d/held"
+    [[ ( "$f" -nt "$S/id" || "$g" -nt "$S/id" ) && ! -L "$d" ]] || continue
     [[ "$(cd "$d" 2>/dev/null && pwd -P)" != "$me" ]] || continue
-    OC_WROTE+="$(cat "$f" 2>/dev/null)"$'\n'
+    [[ ! "$f" -nt "$S/id" ]] || OC_WROTE+="$(cat "$f" 2>/dev/null)"$'\n'
+    # 다른 세션의 에이전트가 쓰기 도구로 쓴 파일 — 전에는 그 세션의 wrote 에 들어 있었다
+    [[ ! "$g" -nt "$S/id" ]] || OC_WROTE+="$(LC_ALL=C awk -F'\t' '$3 == "w" { print $2 }' "$g" 2>/dev/null)"$'\n'
   done
   [[ -s "$S/roots" ]] || return 0
   while IFS= read -r root; do
@@ -562,6 +630,8 @@ other_claims() {
 mine_now() {
   [[ -s "$S/mine" ]] || return 0
   other_claims
+  # 이 세션이 맡긴 에이전트가 이 턴에 고친 파일도 뺀다 — 기록은 그 에이전트가 끝날 때 요구받는다(record.sh stop-check)
+  OC_WROTE+="${HELD_COVERED:-}"
   if [[ -z "${OC_WROTE//$'\n'/}" && -z "${OC_HOME//$'\n'/}" ]]; then cat "$S/mine" 2>/dev/null; return 0; fi
   scv_tc_foreign_drop "$(cat "$S/mine" 2>/dev/null)" "$(cat "$S/wrote" 2>/dev/null)" "$OC_WROTE" "$OC_HOME" "$PROJECT"
   printf '\n'
@@ -635,6 +705,33 @@ shell_place_verdict() {
   scv_tc_shell_scratch_pass "${real:-}" "$PROJECT" "${ingit:-yes}"
 }
 
+# @effect shell_bad_write
+# 이유: 막을 참인 셸 명령을 차례대로 따라가며(shell-writes.py — 명령 안의 변수 · cd · 여기 문서) 실제로 쓰는 코드 파일마다 자리를 파일 시스템과 git 에서 확인해, 프로젝트 · 깃 저장소 안이거나 자리를 모르는 첫 파일을 낸다 — 모두 그 밖이면 빈 글, 명령을 끝까지 읽지 못했으면 실패(1)
+shell_bad_write() {
+  local rows kind p real ingit rel n=0 seen=$'\n'
+  command -v python3 >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/shell-writes.py" ]] || return 1
+  rows="$(printf '%s' "$1" | python3 -I "$SCRIPT_DIR/shell-writes.py" "$PROJECT" "$PWD" 2>/dev/null)"
+  [[ "${rows##*$'\n'}" == END ]] || return 1
+  while IFS=$'\t' read -r kind p; do
+    [[ "$kind" == A || "$kind" == '?' ]] || continue
+    if [[ "$kind" == '?' ]]; then printf '%s' "$p"; return 0; fi
+    [[ "$seen" != *$'\n'"${p%/*}"$'\n'* ]] || continue
+    # scv 기록 · node_modules 는 쓰기 도구로 고치라고 하지 않는다(scv 안의 폴더는 다른 저장소로 이어진 링크일 수 있어 글로 먼저 본다)
+    rel=""; case "$p" in "$PROJECT"/*) rel="${p#"$PROJECT"/}" ;; "$PWD"/*) rel="${p#"$PWD"/}" ;; esac
+    [[ -z "$rel" || -n "$(scv_tc_project_rel "$rel" "$PROJECT")" ]] || continue
+    n=$((n + 1)); (( n <= 20 )) || { printf '%s' "$p"; return 0; }
+    IFS=$'\t' read -r real ingit <<< "$(write_place "$p")"
+    if [[ -n "$real" && ( "$real" == "$PROJECT" || "$real" == "$PROJECT"/* ) ]]; then
+      if [[ -z "$rel" ]]; then rel="$real/${p##*/}"; rel="$(scv_tc_project_rel "${rel#"$PROJECT"/}" "$PROJECT")"; fi
+      if [[ -n "$rel" ]]; then printf '%s' "$rel"; return 0; fi
+      continue
+    fi
+    if [[ "$(scv_tc_shell_scratch_pass "${real:-}" "$PROJECT" "${ingit:-yes}")" != pass ]]; then printf '%s' "$p"; return 0; fi
+    seen+="${p%/*}"$'\n'
+  done <<< "$rows"
+  return 0
+}
+
 # @effect rec_choice_keep
 # 이유: 선택 답 한 개(질문 · 답)를 이 턴의 턴 폴더에 한 줄("질문\x1f답")로 남긴다 — 턴 끝 훅이 대화 기록의 턴 블록에 싣고 지운다(turn-record.sh)
 # 계획에 적는 선택 답(choices)은 턴이 끝나기 전에 계획으로 옮겨지고 지워져, 대화 기록이 읽을 것이 남지 않는다 — 그래서 따로 남긴다.
@@ -656,7 +753,7 @@ trap '[[ -z "$RUN" ]] || rm -rf "$RUN"' EXIT
 [[ $# -ge 1 ]] || usage
 NAMED=""; NTH=""   # choice — 묻는 쪽이 적어 둔 계획 이름과 이 질문의 차례
 CMD="$1"; shift
-DIR=""; SID=""; Q=""; A=""; TOOL=""; CALL=""; KIND="write"; TRANSCRIPT=""; PATHS=()
+DIR=""; SID=""; Q=""; A=""; TOOL=""; CALL=""; KIND="write"; TRANSCRIPT=""; PATHS=(); AGENT=""; BG=""; HELD_COVERED=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dir) DIR="${2:-}"; shift 2 ;;
@@ -668,6 +765,8 @@ while [[ $# -gt 0 ]]; do
     --tool) TOOL="${2:-}"; shift 2 ;;
     --call) CALL="${2:-}"; shift 2 ;;
     --kind) KIND="${2:-write}"; shift 2 ;;
+    --agent) AGENT="${2:-}"; shift 2 ;;
+    --background) BG="${2:-}"; shift 2 ;;
     --transcript) TRANSCRIPT="${2:-}"; shift 2 ;;
     *) PATHS+=("$1"); shift ;;
   esac
@@ -703,7 +802,8 @@ case "$CMD" in
     fi
     # 앞 턴이 들고 있던 선택 답은 그 턴의 것이다 — 번호 · 요청 글을 지우기 전에 내려놓는다(다음 턴의 계획에 섞이지 않게).
     [[ -s "$S/choices" ]] && choice_flush drop
-    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/wrote" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" 2>/dev/null
+    rm -f "$S"/snap.* "$S"/head.* "$S"/pend.* "$S"/phead.* "$S/pend-roots" "$S/mine" "$S/wrote" "$S/roots" "$S/receipts" "$S/blocks" "$S/exempt" "$S/steps" "$S/write-denied" "$S/shell-denied" "$S/ended" "$S/stopping" "$S/choices" "$S/plan-sizes" "$S/pend-agent" "$S/lead-shell" "$S/lead-shell-bg" 2>/dev/null
+    [[ ! -s "$S/held" ]] || held_drop "$(agents_now)" seen   # 아직 돌거나 대조 없이 끝난 에이전트의 것은 다음 턴에도 지켜본다
     [[ ! -d "$S/calls" ]] || rm -rf "$S/calls" 2>/dev/null
     printf '%s' "$REQ" > "$S/req"
     od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' > "$S/id"
@@ -728,6 +828,8 @@ case "$CMD" in
     [[ -n "${SCV_STEP_TOOL:-}" && "$TOOL" == "$SCV_STEP_TOOL" ]] && printf '%s\n' "$TOOL" >> "$S/steps"
     # 앞 셸 명령이 바꾼 파일부터 정산한다 — 읽기 도구여도 정산은 한다(셸 명령이 끝난 뒤의 첫 도구).
     settle
+    # 이 세션이 맡긴 에이전트의 도구면 그 에이전트의 것으로 적는다 — 기록은 그 에이전트가 끝날 때 요구받는다. 맡긴 줄이 없으면 본 세션 몫이다.
+    agent_listed "$AGENT" || AGENT=""
     case "$KIND" in
       write)
         # 쓰기 도구: 적힌 파일만 '내 파일'. 저장소는 쓰기 전에 시작 사진을 찍는다.
@@ -735,6 +837,7 @@ case "$CMD" in
           a="$(real_path "$p")"; r="$(root_of "$a")"
           [[ -z "$r" && "$a" == "$PROJECT"/* ]] && r="$PROJECT"
           [[ -n "$r" ]] && take_snap "$r"
+          if [[ -n "$AGENT" && -n "$r" ]] && agent_watched "$r"; then held_add "$AGENT" "$a" w; continue; fi
           add_mine "$a"
           # 쓰기 도구로 쓴 파일은 따로도 적는다(0.123.0+) — 확실한 내 파일이고, 다른 세션은 이 목록을 보고 제 변경에서 뺀다.
           grep -qxF -- "$a" "$S/wrote" 2>/dev/null || printf '%s\n' "$a" >> "$S/wrote" 2>/dev/null || true
@@ -742,6 +845,9 @@ case "$CMD" in
       shell)
         # 셸 명령: 이 프로젝트 · 이미 찍은 저장소(작업 공간 포함) · cd · -C 대상 저장소를 대기 사진으로 찍는다
         # — 명령 글에 경로가 안 보여도 작업 공간 저장소의 변경을 잡는다.
+        if [[ -n "$AGENT" ]]; then printf '%s' "$AGENT" > "$S/pend-agent" 2>/dev/null
+        elif [[ "$BG" == true ]]; then : > "$S/lead-shell-bg"
+        else : > "$S/lead-shell"; fi
         R="$PROJECT"$'\n'
         while IFS= read -r r; do [[ -n "$r" && $'\n'"$R" != *$'\n'"$r"$'\n'* ]] && R="$R$r"$'\n'; done < "$S/roots"
         for p in ${PATHS[@]+"${PATHS[@]}"}; do
@@ -775,10 +881,16 @@ case "$CMD" in
     STGT="$(scv_tc_shell_write_target "$SCMD" "$PROJECT")"
     [[ -z "$STGT" && "$PWD" != "$PROJECT" ]] && STGT="$(scv_tc_shell_write_target "$SCMD" "$PWD")"
     [[ -n "$STGT" ]] || exit 0
-    # 폴더를 옮긴 뒤(cd) 프로젝트 밖 · 깃 저장소 밖에 쓰는 파일은 막지 않는다(0.123.0+, 계획 20261206-wookiya1364-shell-gate-write-position 7단계).
-    # 폴더를 알 수 없으면(빈 글) 지금처럼 막는다. 임시 폴더 안의 깃 작업 폴더와 다른 저장소는 실제 코드이므로 막는다.
-    # 한 명령이 쓰는 코드 파일을 모두 본다 — 하나라도 지나갈 수 없으면 그 파일로 막는다(파일이 20개를 넘으면 보지 않고 막는다).
-    if [[ "$(shell_place_verdict "$SCMD" "$STGT")" == pass ]]; then
+    SKEY="$(printf '%s' "$SCMD" | cksum | tr -cd '0-9 ' | tr ' ' '-')"
+    grep -qxF -- "$SKEY" "$S/shell-denied" 2>/dev/null && exit 0
+    # 위의 물음은 글만 보는 싼 물음이다. 막을 참일 때만 명령을 차례대로 따라가 실제로 쓰는 자리를 본다(shell-writes.py) — 프로젝트 밖 ·
+    # 깃 저장소 밖에만 쓰는 명령은 지나간다. 임시 폴더 안의 깃 작업 폴더와 다른 저장소는 실제 코드이므로 막고, 모르는 자리도 막는다.
+    if SBAD="$(shell_bad_write "$SCMD")"; then
+      [[ -n "$SBAD" ]] || exit 0
+      STGT="$SBAD"
+    # 파이썬이 없거나 끝까지 읽지 못한 명령: 맨 앞에 적힌 cd 만 따라가는 옛 물음. 한 명령이 쓰는 코드 파일을 모두 본다 — 하나라도
+    # 지나갈 수 없으면 그 파일로 막는다(파일이 20개를 넘으면 보지 않고 막는다).
+    elif [[ "$(shell_place_verdict "$SCMD" "$STGT")" == pass ]]; then
       SN=0; SBAD=""; SALL="$(scv_tc_shell_write_target "$SCMD" "$PROJECT" all)"
       [[ "$PWD" == "$PROJECT" ]] || SALL+=$'\n'"$(scv_tc_shell_write_target "$SCMD" "$PWD" all)"
       while IFS= read -r ST; do
@@ -789,8 +901,6 @@ case "$CMD" in
       [[ -n "$SBAD" ]] || exit 0
       STGT="$SBAD"
     fi
-    SKEY="$(printf '%s' "$SCMD" | cksum | tr -cd '0-9 ' | tr ' ' '-')"
-    grep -qxF -- "$SKEY" "$S/shell-denied" 2>/dev/null && exit 0
     printf '%s\n' "$SKEY" >> "$S/shell-denied" 2>/dev/null || true
     printf '[SCV 쓰기 도구로] 셸 명령으로 코드 파일 %s 을(를) 고치려 한다 — 쓰기 도구(Edit · Write)로 고쳐라. 바뀐 줄이 화면에 보이고, SCV 검사가 고칠 파일을 미리 안다. 생성 스크립트처럼 셸이어야 하는 일이면 같은 명령을 그대로 한 번 더 보내라(두 번째는 지나간다).\n' "$STGT"
     exit 0
@@ -932,7 +1042,15 @@ case "$CMD" in
     OVER=0
     settle
     # 다른 세션이 고친 파일은 뺀다(0.123.0+, 계획 20261207-wookiya1364-other-session-changes-not-mine) — 다른 세션의 목록이 없으면 파일 그대로다.
-    MINE="$(mine_now | LC_ALL=C sort -u 2>/dev/null)"   # 옛 버전이 쌓은 중복도 여기서 한 번 걷힌다
+    rm -f "$S/lead-shell" 2>/dev/null   # 턴의 끝이다 — 본 세션이 앞에서 돌린 셸 명령은 모두 끝났다
+    # 맡긴 에이전트가 이 턴에 고친 파일은 뺀다. 기록 대조 없이 끝난 에이전트의 것은 본 세션이 챙긴다(앞 턴의 것도).
+    AGS=""; OWE=""
+    if [[ -s "$S/held" && ! -L "$S/held" ]]; then
+      AGS="$(agents_now)"; HELD="$(<"$S/held")"
+      HELD_COVERED="$(scv_tc_held_files "$AGS" "$(LC_ALL=C awk -F'\t' -v id="$ID" '$4 == id' <<<"$HELD")" covered)"$'\n'
+      OWE="$(scv_tc_held_files "$AGS" "$HELD" owe)"
+    fi
+    MINE="$({ mine_now; printf '%s\n' "$OWE"; } | LC_ALL=C sort -u 2>/dev/null)"   # 옛 버전이 쌓은 중복도 여기서 한 번 걷힌다
     RREC="$(record_roots)"
     CHANGED=""
     while IFS= read -r root; do
@@ -967,6 +1085,7 @@ case "$CMD" in
       echo "TURN_PLAN: pass"
       exit 0
     fi
+    [[ -z "$OWE" ]] || CHANGED="$CHANGED$(scv_tc_filter "$(owed_files "$OWE")" "$(cat "$S/host-exempt" 2>/dev/null)")"$'\n'
     CHANGED="$(printf '%s' "$CHANGED" | LC_ALL=C sort -u | sed '/^$/d')"
     printf '%s\n' "$CHANGED" > "$S/changed" 2>/dev/null || true   # 재는 검사(pure-bench.sh turn-end)가 읽는다
     NCH=0; [[ -n "$CHANGED" ]] && NCH="$(printf '%s\n' "$CHANGED" | wc -l | tr -d ' ')"
@@ -982,7 +1101,7 @@ case "$CMD" in
     [[ "$EX" == yes ]] && NEED=no   # 릴리스 · 동기화 예외를 남긴 턴은 계획의 단계를 다룬 턴이 아니다
     [[ "$NEED" != yes ]] || wrote_here || NEED=no   # 0.135.0+ 뒤에서 도는 에이전트가 고친 것이다 — 단계는 그 에이전트가 알린다
     if [[ "$NEED" == yes ]]; then
-      NSTA="$(scv_tc_struct_count "$(scv_tc_new_lines "$(cat "$S/plans" 2>/dev/null)" "$(for f in "$PROMOTE"/*/PLAN.md; do [[ -f "$f" ]] && cat "$f" && printf '\n'; done | { t="$(cat)"; scv_tc_plan_lines "$t"; })")")"
+      NSTA="$(scv_tc_struct_count "$(scv_tc_new_lines "$(cat "$S/plans" 2>/dev/null)" "$(while IFS= read -r f; do f="$PROMOTE/$f/PLAN.md"; [[ -f "$f" ]] && cat "$f" && printf '\n'; done <<< "$ACT" | { t="$(cat)"; scv_tc_plan_lines "$t"; })")")"
       (( ${NSTA:-0} > 0 )) || NEED=no
     fi
     NSTEP="$(grep -c . "$S/steps" 2>/dev/null || true)"; NSTEP="${NSTEP:-0}"
@@ -1006,7 +1125,8 @@ case "$CMD" in
     SMALLOVER=""
     if [[ "$V" == pass && "$EX" == yes ]] && grep -q '예외\*\* — small:' "$S/exempt" 2>/dev/null; then
       NLN="$(changed_lines "$CHANGED")"; MF="$(setting SCV_SMALL_FILES 3)"; ML="$(setting SCV_SMALL_LINES 40)"
-      if [[ "$(scv_small_fits "$NCH" "$NLN" "$MF" "$ML")" != fits ]]; then
+      # 한도를 넘은 것을 알고 계획에 다시 적었으면(안내가 시킨 일) 작은 일이 아니라 계획의 일이다 — 막지 않는다.
+      if [[ "$(scv_small_fits "$NCH" "$NLN" "$MF" "$ML")" != fits && "$(scv_tc_small_replanned "$NEWL" "$ID")" != yes ]]; then
         SMALLOVER="파일 ${NCH}개 · ${NLN}줄, 한도 파일 ${MF}개 · ${ML}줄"
         if (( BL >= 2 )); then V="pass-unrecorded"; else V="block small"; fi
       fi
@@ -1038,7 +1158,7 @@ case "$CMD" in
       exit 0
     fi
     # 통과를 내면 이 턴은 끝난 것이다 — 다음에 오는 사람의 말은 새 턴으로 시작한다. 막힘이면 턴이 이어진다.
-    case "$V" in pass|pass-unrecorded) : > "$S/ended" 2>/dev/null || true; [[ -s "$S/choices" ]] && choice_flush drop ;; esac
+    case "$V" in pass|pass-unrecorded) [[ -z "$OWE" ]] || held_drop "$AGS" owe; : > "$S/ended" 2>/dev/null || true; [[ -s "$S/choices" ]] && choice_flush drop ;; esac
     case "$V" in
       pass) echo "TURN_PLAN: pass" ;;
       pass-unrecorded)

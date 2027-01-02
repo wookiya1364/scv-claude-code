@@ -49,10 +49,10 @@ if [[ "$(st a)" == done ]] && has "$out" "SETTLED: a" && [[ -f "$PROMOTE_DIR/a/P
   ok "S2b 단계가 모두 끝이면 완료로 넘어가고 보관은 하지 않는다(이력에 한 줄)"
 else bad "S2b $(st a) / $out"; fi
 
-# S3 — 확인 기다림만 남음: 닫지 않고 모아서 묻는다
+# S3 — 확인 기다림만 남음: 만들기 끝 · 사람 확인 전으로 완료하고, 볼 단계를 적어 모아서 묻는다(2027-01-02, 앞서는 열린 채 남겼다)
 reset; mk b in_progress 3
 pr b 1 done "끝" >/dev/null; pr b 2 review "그림 보냄" >/dev/null; out="$(pr b 3 review "그림 보냄")"
-if [[ "$(st b)" == in_progress ]] && has "$out" "WAITING_REVIEW: b" && has "$out" "단계 2,3"; then ok "S3 확인 기다림만 남으면 닫지 않고 모아서 묻는다고 알린다"; else bad "S3 $(st b) / $out"; fi
+if [[ "$(st b)" == done ]] && grep -qx 'look: 2,3' "$PROMOTE_DIR/b/PLAN.md" && has "$out" "LOOK: b" && has "$out" "사람 확인 전 — 볼 단계 2,3"; then ok "S3 확인 기다림만 남으면 사람 확인 전으로 완료하고 볼 단계를 적는다"; else bad "S3 $(st b) / $out"; fi
 
 # S4 — 시작만 있는 단계가 있으면 닫지 않는다(끝 신호가 빠진 것인지 알 수 없다)
 reset; mk c in_progress 2
@@ -86,7 +86,7 @@ mk q in_progress 1; printf '\n## 변경 이력\n\n- **2026-12-20 진행** — 1�
 note="$(bash "$PL" settle note)"
 n_lines="$(printf '%s\n' "$note" | grep -c '^  - p')"
 if has "$note" "확인 기다림만 남은 계획 6개" && [[ "$n_lines" == 4 ]] && has "$note" "그 밖에 2개" && has "$note" "shot-p1.png" && has "$note" "고르기 도구" && has "$note" "질문 4개까지"; then ok "S7 모아서 묻는 글: 6개 중 4개만 적고 나머지는 다음 창, 그림 이름이 붙는다"; else bad "S7 $note"; fi
-[[ "$(st p1)" == in_progress && "$(st q)" == in_progress ]] && has "$note" "settle scan" && ok "S7b note 는 아무것도 쓰지 않는다(닫을 계획 q 도 그대로, scan 으로 닫으라고 알린다)" || bad "S7b $(st q)"
+[[ "$(st p1)" == done && "$(st q)" == in_progress ]] && has "$note" "완료로 넘긴다: q" && ok "S7b note 는 아무것도 쓰지 않는다(닫을 계획 q 도 그대로, 뒤에서 닫힌다고 알린다)" || bad "S7b $(st q)"
 
 # S8 — 끄면 아무것도 바꾸지 않는다
 reset; mk r planned 1
@@ -121,11 +121,11 @@ hist() { # <이름> <단계 수> — 단계마다 끝 줄을 손으로 적는다
 reset; mkauto v 2
 [[ "$(st v)" == draft ]] && ok "S11 저절로 만든 계획은 draft 다(장면 확인)" || bad "S11 $(st v)"
 pr v 1 done "끝" >/dev/null; out="$(pr v 2 review "그림 보냄")"
-[[ "$(st v)" == draft ]] && has "$out" "WAITING_REVIEW: v" && ok "S11a 확인 기다림만 남으면 저절로 만든 계획도 모아서 묻는다" || bad "S11a $(st v) / $out"
+[[ "$(st v)" == done ]] && has "$out" "LOOK: v" && ok "S11a 확인 기다림만 남으면 저절로 만든 계획도 사람 확인 전으로 완료한다" || bad "S11a $(st v) / $out"
 out="$(bash "$PL" settle accept v)"
-[[ "$(st v)" == done ]] && has "$out" "SETTLED: v" && grep -q '완료\*\* — 모든 단계가 끝나' "$PROMOTE_DIR/v/PLAN.md" && ok "S11b 사람이 맞다고 하면 완료가 된다" || bad "S11b $(st v) / $out"
+[[ "$(st v)" == done ]] && has "$out" "SETTLED: v" && ! grep -q '^look:' "$PROMOTE_DIR/v/PLAN.md" && ok "S11b 사람이 맞다고 하면 볼 단계가 사라진다" || bad "S11b $(st v) / $out"
 mkauto w 2; hist w 2; note="$(bash "$PL" settle note)"
-[[ "$(st w)" == draft ]] && has "$note" "w — bash" && ok "S11c 세션을 여는 글이 닫을 계획으로 알린다(쓰지는 않는다)" || bad "S11c $(st w) / $note"
+[[ "$(st w)" == draft ]] && has "$note" "완료로 넘긴다: w" && ok "S11c 세션을 여는 글이 닫을 계획으로 알린다(쓰지는 않는다)" || bad "S11c $(st w) / $note"
 out="$(bash "$PL" settle scan)"
 [[ "$(st w)" == done ]] && has "$out" "SETTLED: w" && ok "S11d 훑을 때도 완료가 된다" || bad "S11d $(st w) / $out"
 mkauto x 2; pr x 1 done "끝" >/dev/null
@@ -168,7 +168,7 @@ a="$(SCV_PLAN_SETTLE=off bash "$PL" settle accept z)"; b="$(SCV_PLAN_SETTLE=off 
 
 # S15 — 단계가 없는 자동 계획: 에이전트의 일이 끝났으면 계획도 끝나고, 일이 남았으면 남는다(2026-12-25)
 reset; bare a1 A1; over A1 "고쳤습니다."
-note="$(settle note)"; [[ "$(st a1)" == draft ]] && has "$note" "a1 — bash" && ok "S15 세션을 여는 글이 닫을 계획으로 알린다(쓰지는 않는다)" || bad "S15 $(st a1) / $note"
+note="$(settle note)"; [[ "$(st a1)" == draft ]] && has "$note" "완료로 넘긴다: a1" && ok "S15 세션을 여는 글이 닫을 계획으로 알린다(쓰지는 않는다)" || bad "S15 $(st a1) / $note"
 out="$(settle scan)"
 [[ "$(st a1)" == done ]] && has "$out" "SETTLED: a1" && grep -q '완료\*\* — 맡은 에이전트의 일이 모두 끝나' "$PROMOTE_DIR/a1/PLAN.md" && ok "S15a 맡은 에이전트가 끝났으면 완료가 된다(까닭이 이력에 남는다)" || bad "S15a $(st a1) / $out"
 [[ -z "$(settle scan)" && "$(grep -c '완료\*\*' "$PROMOTE_DIR/a1/PLAN.md")" == 1 ]] && ok "S15b 다시 훑어도 바뀌는 것이 없다" || bad "S15b"
@@ -226,7 +226,7 @@ mk e0 in_progress 0; bash "$PL" append e0 --after 3 --step "첫 단계" --why "�
 # S18 — 닫힌 계획에 할 일이 다시 적히면 다시 열린다: 단계는 적히는데 상태가 done 그대로라 창에서 보이지 않던 것(2026-12-25)
 reset; bare u1 A1; over A1 "고쳤습니다."; settle scan >/dev/null; was="$(st u1)"
 out="$(bash "$PL" append u1 --after 0 --step "그림을 붙인다" --why "남은 일")"
-[[ "$was $(st u1)" == "done draft" ]] && has "$out" "다시 열었다" && ok "S18 저절로 닫힌 계획에 단계를 더하면 draft 로 다시 열린다" || bad "S18 $was $(st u1) / $out"
+[[ "$was $(st u1)" == "done in_progress" ]] && has "$out" "다시 열었다" && ok "S18 저절로 닫힌 계획에 단계를 더하면 다시 열린다(단계가 생겼으니 draft 가 아니다)" || bad "S18 $was $(st u1) / $out"
 pr u1 1 done "붙임" >/dev/null; [[ "$(st u1)" == done ]] && ok "S18b 더한 단계가 끝나면 다시 닫힌다" || bad "S18b $(st u1)"
 mk u2 planned 1; pr u2 1 done "끝" >/dev/null; was="$(st u2)"
 pr u2 1 done "덧붙인 기록" >/dev/null; a="$(st u2)"; pr u2 1 doing "다시" >/dev/null; b="$(st u2)"; pr u2 1 done "끝" >/dev/null; c="$(st u2)"

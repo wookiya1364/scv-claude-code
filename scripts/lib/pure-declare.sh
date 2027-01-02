@@ -43,6 +43,8 @@ scv_pd_lang() {
 # 예: sh "foo_bar() {" → "foo_bar"
 # 예: js "export async function loadMap(id) {" → "loadMap"
 # 예: js "const pick = (a, b) => a" → "pick"
+# 예: js "const each = (cb: (n: number) => void) => {" → "each"
+# 예: js "const weak = (state.list.find((e) => e.hp) ?? null)" → ""
 # 예: py "    def _helper(self, x):" → "_helper"
 # 예: go "func (s *S) Run() error {" → "Run"
 # 예: rs "    pub fn grade_affixes(g: u8) -> u8 {" → "grade_affixes"
@@ -54,12 +56,14 @@ scv_pd_line_function() {
   local lt=$'\x3c' gt=$'\x3e'
   local re_js1='^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?(async[[:space:]]+)?function\*?[[:space:]]*([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*[('"$lt"']'
   local re_js2='^[[:space:]]*(export[[:space:]]+)?(const|let|var)[[:space:]]+([A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*(:[^=]*)?=[[:space:]]*(async[[:space:]]*)?(function|(\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)[[:space:]]*(:[^=]*)?=['"$gt"'])'
+  # 여는 괄호 바로 뒤가 "이름(" 이면 받는 값의 목록이 아니라 부른 결과다 — const weak = (list.find((e) => …
+  local re_js_call='^[[:space:]]*(export[[:space:]]+)?(const|let|var)[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*(:[^=]*)?=[[:space:]]*\([[:space:]]*[A-Za-z_$][A-Za-z0-9_$.?]*\('
   local re_py='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\('
   local re_go='^func[[:space:]]+(\([^)]*\)[[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*[(\[]'
   local re_rs='^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?((const|async|unsafe)[[:space:]]+)*fn[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)'
   case "$lang" in
     sh) if [[ "$l" =~ $re_sh ]]; then printf '%s' "${BASH_REMATCH[2]}"; elif [[ "$l" =~ $re_sh2 ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi ;;
-    js) if [[ "$l" =~ $re_js1 ]]; then printf '%s' "${BASH_REMATCH[4]}"; elif [[ "$l" =~ $re_js2 ]]; then printf '%s' "${BASH_REMATCH[3]}"; fi ;;
+    js) if [[ "$l" =~ $re_js1 ]]; then printf '%s' "${BASH_REMATCH[4]}"; elif [[ ! "$l" =~ $re_js_call && "$l" =~ $re_js2 ]]; then printf '%s' "${BASH_REMATCH[3]}"; fi ;;
     py) [[ "$l" =~ $re_py ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
     go) [[ "$l" =~ $re_go ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
     rs) [[ "$l" =~ $re_rs ]] && printf '%s' "${BASH_REMATCH[5]}" ;;

@@ -82,6 +82,20 @@ scv_pr_inside() {
 }
 
 # @deterministic
+# 역할: "남음" 이라고 알려 준 이름 가운데 뒤의 기록이 바로잡은 것을 낸다 — 알려 준 글("남음: a, b")의 이름에서, 그 뒤에 새로 적은 이름들에 없는 것. 뒤에 새로 적은 것이 없으면 바로잡은 것도 없다
+# 종류: 고르기/plan-record
+# 예: "남음: a.js, b.js" $'b.js\nc.js' → "a.js"
+# 예: "남음: a.js" "" → ""
+# 예: "-" "b.js" → ""
+scv_pr_corrected() {
+  [[ "${1:-}" == "남음: "* && -n "${2:-}" ]] || return 0
+  printf '%s\n\036\n%s\n' "$2" "${1#남음: }" | LC_ALL=C awk '
+    $0 == "\036" { part = 1; next }
+    part == 0 { again[$0] = 1; next }
+    { n = split($0, p, ", "); for (i = 1; i != n + 1; i++) if (p[i] != "" && !(p[i] in again)) print p[i] }'
+}
+
+# @deterministic
 # 역할: 파일 경로를 프로젝트 기준 이름으로 바꾼다 — 폴더 목록(프로젝트와, 같은 저장소의 다른 작업 폴더에서 프로젝트에 해당하는 자리) 가운데 가장 길게 맞는 것을 앞에서 뗀다. 어느 폴더에서 고쳤든 같은 파일은 같은 이름이 된다. 맞는 폴더가 없으면 그대로 두고, 줄 수와 차례는 바꾸지 않는다. "=" 로 시작하는 폴더 줄은 프로젝트의 다른 표기(링크를 거친 경로)다
 # 종류: 변환/plan-record
 # 예: $'/w/p/src/a.txt\n/w/wt/src/b.txt\nsrc/c.txt' $'/w/p\n/w/wt' → $'src/a.txt\nsrc/b.txt\nsrc/c.txt'
@@ -277,8 +291,8 @@ scv_pr_reason() {
     back-record)
       printf '%s\n' "[SCV 기록 · 되돌림 $n/$cap] 코드를 고쳤는데 계획 기록과 고친 파일이 맞지 않는다."
       [[ -z "$missing" ]] || printf '%s\n' "$missing"
-      [[ -z "$extra" ]] || printf '%s\n' "$extra"
-      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다. 다만 그 단계를 다 했으면 doing 대신 done, 사람의 확인만 남았으면 review 로 적는다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 이 일이 그 단계의 일이 아니면 맞는 단계 번호나 맞는 계획 이름으로 바꿔 적는다. 기록한 뒤 다시 끝낸다."
+      [[ -z "$extra" ]] || printf '%s\n' "$extra" "남음은 적었는데 바뀌지 않은 파일이다 — 되돌렸거나 잘못 적었으면 그 이름을 빼고 한 줄을 새로 적는다(옛 줄은 그대로 둔다)."
+      printf '%s' "기록 명령(고친 파일을 모두, 위에 나온 이름 그대로 적는다. 폴더를 통째로 적을 때는 이름 끝에 / 를 붙인다. 다른 작업 폴더에서 일했어도 이 명령 그대로 돌린다. 다만 그 단계를 다 했으면 doing 대신 done, 사람의 확인만 남았으면 review 로 적는다): $run — 하지 않은 일과 고치지 않은 파일은 적지 않는다. 이 일이 그 단계의 일이 아니면 맞는 단계 번호나 맞는 계획 이름으로 바꿔 적는다. 기록한 뒤 다시 끝낸다."
       ;;
     verify)
       printf '%s\n' "[SCV 확인 요청 $m/$askcap] 기록과 고친 파일은 맞다. 이제 다른 에이전트의 확인이 필요하다 — 고친 에이전트 스스로의 맞음은 인정되지 않는다."
@@ -330,6 +344,130 @@ scv_pr_step_text() {
   printf '%s\n' "[SCV 단계의 끝] 계획 $plan 의 ${steps// / · }단계에 끝이 적혀 있지 않다. 마친 일이 계속 안 끝난 일로 보이므로, 단계마다 사실대로 적고 다시 끝낸다."
   for n in $steps; do printf '%s\n' "(cd \"$home\" && bash \"$cmd\" progress $plan --step $n --state review --note \"한 일 한 줄\" --agent $agent)"; done
   printf '%s' "--state 는 사실대로 고른다: done(다 했고 결과를 확인함) · review(다 했고 사람의 확인만 남음) · blocked(막혀서 못 함). 하지 않은 일을 끝으로 적지 않는다. 아직 할 일이 남았거나 뒤에서 도는 일을 기다리면 적지 말고 그대로 다시 끝낸다."
+}
+
+# @deterministic
+# 역할: 에이전트가 부른 도구의 줄(record.sh 의 tool_chunks)에서 만들거나 고친 것의 이름을 "세기 탭 이름" 줄로 낸다 — 프로젝트 밖의 파일과 올린 화면도 센다. 세기 F 는 분명히 만든 것(쓰기 도구로 고친 파일 · 셸로 제자리에서 고친 파일 · 올린 화면), N 은 임시 폴더에 새로 쓴 글이나 옮긴 것이라 세는 글일 수도 있는 것이다. 읽기만 한 명령 · 계획과 기록(scv/) · 기록 글에 덧붙인 줄은 내지 않는다
+# 종류: 고르기/plan-record
+# 예: $'S\t/w/copy/look.js\t9\tE' → $'F\tlook.js'
+# 예: $'S\t/tmp/x/count.py\t9\tW' → $'N\tcount.py'
+# 예: $'S\t/tmp/x/count.py\t9\tW\nS\t/tmp/x/count.py\t12\tE' → $'F\tcount.py'
+# 예: $'P\tpage.html\t9' → $'F\tpage.html'
+# 예: $'M\tu1\t9\tcd /w/copy\036sed -i \'\' -e \'s/a;b/c/\' page.html && make' → $'F\tpage.html'
+# 예: $'M\tu1\t9\tcd /w\036sed -i \'\' \'s/a/b' → $'F\t셸로 고친 파일'
+# 예: $'M\tu1\t9\tcd /w\036cat > /tmp/x/p.txt <<E' → $'N\tp.txt'
+# 예: $'M\tu1\t9\tcd /w\036cat >> notes.md <<E' → ""
+# 예: $'M\tu1\t9\tcd /w\036cat a.js | tee /dev/null; git status' → ""
+# 예: $'S\t/w/p/scv/promote/p/PLAN.md\t9\tE' → ""
+# 예: "" → ""
+scv_pr_made() {
+  printf '%s\n' "${1:-}" | LC_ALL=C awk -F'\t' '
+    function full(p) { return (p ~ /^[\/~$]/ || dir == "") ? p : dir "/" p }
+    function put(p, st,   k, a) {
+      if (p == "" || p ~ /(^|\/)scv\// || p ~ /^\/dev\//) return
+      k = split(p, a, "/"); p = a[k]; gsub(/["\047]/, "", p)
+      if (p == "") return
+      if (!(p in best)) { order[++n] = p; best[p] = st } else if (st == "F") best[p] = "F"
+    }
+    function temp(p) { return p ~ /^(\/private)?\/(tmp|var\/folders)\// }
+    $1 == "S" { put($2, (temp($2) && $4 == "W") ? "N" : "F"); next }
+    $1 == "P" { put($2 == "" ? "올린 화면" : $2, "F"); next }
+    $1 != "M" { next }
+    { dir = ""; rows = split($4, row, "\036"); c = ""
+      for (i = 1; i != rows + 1; i++) {
+        # 따옴표 안의 글은 명령이 아니다 — 줄이 바뀌어 닫히지 않은 따옴표는 그 줄 끝까지다
+        x = row[i]; gsub(/\047[^\047]*\047/, " \047q\047 ", x); gsub(/"[^" ]* [^"]*"/, " \047q\047 ", x)
+        gsub(/\047q\047/, "\035", x); sub(/\047.*$/, "\035", x); gsub(/\035/, "\047q\047", x); c = c ";" x
+      }
+      m = split(c, seg, /[;&|]+/)
+      for (i = 1; i != m + 1; i++) {
+        x = seg[i]; if (x !~ /\074\074/) gsub(/ [0-9]?[\076]+ *[^ \074\076]*/, "", x); sub(/^[ ({]+/, "", x)
+        while (x ~ /^(do|then|else|nice|sudo|env|command|time) /) sub(/^[a-z]+ +/, "", x)
+        k = split(x, w, / +/); while (k != 0 && w[k] ~ /^[ )}]*$/) k--
+        if (w[1] == "cd") { dir = w[2]; gsub(/"/, "", dir); continue }
+        if (w[1] == "sed" && x ~ / (-i|-[a-zA-Z]+i|--in-place)/ || w[1] == "perl" && x ~ / -[0-9a-zA-Z]*i(\.[a-z]+)?( |$)/) {
+          put((w[k] ~ /^(-|\047)/ || w[k] !~ /[.\/]/) ? "셸로 고친 파일" : full(w[k]), "F"); continue }
+        if ((w[1] == "cp" || w[1] == "mv") && k != 2) { t = full(w[k]); put(t, (t ~ /^\// && !temp(t)) ? "F" : "N"); continue }
+        if ((w[1] == "cat" || w[1] == "tee") && x ~ /\074\074/ && match(x, /(tee( -a)?|[\076]+) *[^ \074\076]+/)) {
+          t = substr(x, RSTART, RLENGTH); more = (t ~ /^(\076\076|tee -a)/); sub(/^(tee( -a)?|[\076]+) */, "", t)
+          if (more && t ~ /\.(md|txt|log|tsv|csv|jsonl)$/) continue
+          t = full(t); put(t, (t ~ /^\// && !temp(t)) ? "F" : "N") }
+      } }
+    END { for (i = 1; i != n + 1; i++) printf "%s%s\t%s", (i == 1 ? "" : "\n"), best[order[i]], order[i] }' 2>/dev/null
+}
+
+# @deterministic
+# 역할: 작은 일로 적은 줄(plan-link.sh exempt)이 이번 일에서 만든 것을 덮는지 본다 — 만든 것이 하나뿐일 때만 "yes". 까닭이 글(설계 글 · 문서)에 적었다는 것인데 만든 것이 글이 아니면 "no"(몇 시간 일하고 "설계 글에 적음"만 작은 일로 적는 일이 많았다). 받는 값은 만든 것(scv_pr_made) · 도구 입력 줄
+# 종류: 판정/plan-record
+# 예: $'F\ta.js' 'plan-link.sh exempt --kind small --why "오타 고침"' → "yes"
+# 예: $'F\ta.js' 'plan-link.sh exempt --kind small --why "설계 글에 적음"' → "no"
+# 예: $'F\ta.md' 'plan-link.sh exempt --kind small --why "설계 글에 적음"' → "yes"
+# 예: $'F\ta.js\nF\tb.js' 'plan-link.sh exempt --kind small --why "오타 고침"' → "no"
+# 예: $'F\ta.js' 'ls' → "no"
+# 예: "" "" → "no"
+scv_pr_small_covers() {
+  local made="${1:-}" why
+  why="$(LC_ALL=C grep -oE 'plan-link\.sh["'\'']? +exempt [^|;]*' <<< "${2:-}" || true)"
+  if [[ -z "$why" || "$made" == *$'\n'* ]]; then printf 'no'; return 0; fi
+  case "$made" in ""|*.md|*.txt) printf 'yes'; return 0 ;; esac
+  case "$why" in *"글에 "*|*"글만"*|*"문서에 "*|*".md"*) printf 'no' ;; *) printf 'yes' ;; esac
+}
+
+# @deterministic
+# 역할: 계획 글(여럿을 이어도 된다)에 그 에이전트가 그 시각부터 적은 진행 줄이 있는지 본다 — 있으면 "yes", 없으면 "no". 접수 줄과 스크립트가 적은 줄은 세지 않는다. 받는 값은 글 · 에이전트 · 시각(초)
+# 종류: 판정/plan-record
+# 예: $'- **d 진행** — 2단계 끝: x\n  - 에이전트: A1\n  - 기록 시각: 30' A1 20 → "yes"
+# 예: $'- **d 진행** — 2단계 끝: x\n  - 에이전트: A1\n  - 기록 시각: 30' A1 31 → "no"
+# 예: $'- **d 진행** — 2단계 끝: x\n  - 에이전트: B2\n  - 기록 시각: 30' A1 20 → "no"
+# 예: $'- **d 접수** — 말\n  - 에이전트: A1' A1 0 → "no"
+# 예: "" A1 0 → "no"
+scv_pr_recorded() {
+  printf '%s\n' "${1:-}" | LC_ALL=C awk -v a="  - 에이전트: ${2:-}" -v since="$((${3:-0}))" '
+    /^- \*\*/ { on = ($0 ~ /^- \*\*[^*]* 진행\*\*/); mine = 0; next }
+    on && $0 == a { mine = 1; next }
+    mine && /^  - 기록 시각: [0-9]+$/ { if (($NF + 0 >= since + 0)) hit = 1 }
+    END { printf "%s", hit ? "yes" : "no" }' 2>/dev/null
+}
+
+# @pure
+# 역할: 끝나려는 에이전트에게 이번 일의 기록을 물을지 정한다 — 만든 것이 있고 · 이번 일의 기록이 없고 · 마지막 말이 마친 말이고 · 이번 일에서 아직 묻지 않았으면 "ask", 만든 것은 있는데 아직 하는 중이라고 말하면 "held"(정말 끝날 때 묻게 적어 둔다), 그 밖은 빈 글. 받는 값은 만든 것 · 기록이 있는지(yes|no) · 말의 갈래(하는 중이면 빈 값이 아닌 글) · 물은 수
+# 종류: 판정/plan-record
+# 예: $'F\tlook.js' no "" 0 → "ask"
+# 예: $'F\tlook.js' no "said:wait" 0 → "held"
+# 예: $'F\tlook.js' yes "" 0 → ""
+# 예: $'F\tlook.js' no "" 1 → ""
+# 예: "" no "" 0 → ""
+scv_pr_end_ask() {
+  [[ -n "${1:-}" && "${2:-no}" != yes && "${4:-0}" == 0 ]] || return 0
+  if [[ -n "${3:-}" ]]; then printf 'held'; else printf 'ask'; fi
+}
+
+# @pure
+# 역할: 이번 일의 기록이 없는 에이전트에게 돌려줄 글을 만든다 — 만든 것의 이름(셋까지), 아직 안 끝난 단계(다섯까지), 적는 명령, 사실대로 고를 네 답, 적을 것이 없으면 그대로 끝내라는 말을 넣는다. 만든 것이 없으면 빈 글. 받는 값은 에이전트 · 계획 · 열린 단계 줄("번호 탭 글") · 만든 것("세기 탭 이름" 줄) · 기록 명령의 자리 · 프로젝트 폴더 · 단계를 더할 수 있는지(yes)
+# 종류: 조립/plan-record
+# 예: A1 p "" "" "/x/plan-link.sh" "/w" yes → ""
+scv_pr_end_text() {
+  local agent="${1:-}" plan="${2:-}" steps="${3:-}" made="${4:-}" cmd="${5:-}" home="${6:-}" names="" line n=0 run
+  [[ -n "$agent" && -n "$plan" && -n "$made" ]] || return 0
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    n=$((n + 1)); [[ "$n" -gt 3 ]] || names="$names${names:+ · }${line#*$'\t'}"
+  done <<< "$made"
+  [[ "$n" -le 3 ]] || names="$names · 그 밖에 $((n - 3))개"
+  run="(cd \"$home\" && bash \"$cmd\""
+  printf '%s\n' "[SCV 일의 끝] 이번 일에서 만들거나 고친 것($names)이 계획 $plan 에 적혀 있지 않다. 맞는 단계에 사실대로 한 줄을 적고 다시 끝낸다."
+  printf '%s\n' "$run progress $plan --step 번호 --state review --note \"한 일 한 줄\" --agent $agent)"
+  if [[ -n "$steps" ]]; then
+    n=0; printf '%s\n' "아직 안 끝난 단계:"
+    while IFS= read -r line; do
+      n=$((n + 1)); [[ "$n" -le 5 ]] || { printf '%s\n' "- 그 밖에도 있다 — 계획 글을 본다"; break; }
+      line="${line//$'\t'/. }"; printf '%s\n' "- ${line:0:80}"
+    done <<< "$steps"
+  fi
+  # 마지막 단계가 끝난 계획에는 단계를 더하지 못한다(plan-link.sh append 가 사람의 답을 바란다) — 가장 가까운 단계에 한 일을 덧붙인다
+  if [[ "${7:-}" == yes ]]; then printf '%s\n' "맞는 단계가 없으면 먼저 더한다: $run append $plan --after 999 --step \"한 일\" --why \"까닭\")"
+  else printf '%s\n' "마지막 단계가 끝난 계획이라 단계를 더할 수 없다 — 맞는 단계가 없으면 가장 가까운 단계의 번호로 이번에 한 일을 적는다."; fi
+  printf '%s' "--state 는 사실대로 고른다: done(다 했고 결과를 확인함) · doing(할 일이 남음) · blocked(막혀서 못 함) · review(다 했고 사람의 확인만 남음 — --note 에 볼 것을 쓴다). 하지 않은 일을 끝으로 적지 않고, 사람이 볼 것이 남은 단계(확인 기다림)를 done 으로 바꾸지 않는다. 이 계획의 일이 아니거나 적을 것이 없으면 그대로 다시 끝낸다."
 }
 
 # @pure
@@ -523,11 +661,13 @@ scv_pr_timed() {
 }
 
 # @pure
-# 역할: 기록에 묶어 적은 이름(별표가 든 part-* , 끝이 / 인 폴더)을 바뀐 파일 이름들로 푼다 — 별표는 폴더를 넘지 않고, 폴더는 그 아래 모두다. 맞는 파일이 없는 묶음은 뺀다(저장소가 안 보는 파일이거나 다른 저장소의 것이라 바뀌었는지 모른다). 그 밖의 이름은 그대로 두고, 같은 이름은 한 번만 낸다
+# 역할: 기록에 묶어 적은 이름(별표가 든 part-* , 끝이 / 인 폴더)을 바뀐 파일 이름들로 푼다 — 별표는 폴더를 넘지 않고, 폴더는 그 아래 모두다. 끝의 / 를 빠뜨렸어도 그 아래에 바뀐 파일이 있으면 폴더로 본다. 맞는 파일이 없는 묶음은 뺀다(저장소가 안 보는 파일이거나 다른 저장소의 것이라 바뀌었는지 모른다). 그 밖의 이름은 그대로 두고, 같은 이름은 한 번만 낸다
 # 종류: 변환/plan-record
 # 예: $'src/part-*\nb.js' $'src/part-1.js\nsrc/part-2.js\nsrc/x.js' → $'src/part-1.js\nsrc/part-2.js\nb.js'
 # 예: "src/*" "src/d/a.js" → ""
 # 예: "src/" $'src/d/a.js\nsrcs/b.js' → "src/d/a.js"
+# 예: "src/d" $'src/d/a.js\nsrc/d2.js' → "src/d/a.js"
+# 예: "src/d" "lib/a.js" → "src/d"
 # 예: "a.js" "b.js" → "a.js"
 # 예: "" "a.js" → ""
 scv_pr_unglob() {
@@ -545,8 +685,9 @@ scv_pr_unglob() {
     }
     $0 == "\036" { part = 1; next }
     $0 == "" { next }
-    part == 0 { f[++nf] = $0; next }
+    part == 0 { f[++nf] = $0; have[$0] = 1; next }
     $0 ~ /[^\/]\/$/ && index($0, "*") == 0 { for (i = 1; i != nf + 1; i++) if (index(f[i], $0) == 1) put(f[i]); next }
+    index($0, "*") == 0 && !($0 in have) { hit = 0; for (i = 1; i != nf + 1; i++) if (index(f[i], $0 "/") == 1) { put(f[i]); hit = 1 } if (hit) next }
     index($0, "*") == 0 { put($0); next }
     { for (i = 1; i != nf + 1; i++) if (covers($0, f[i])) put(f[i]) }'
 }

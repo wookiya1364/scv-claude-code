@@ -229,20 +229,22 @@ scv_plan_step_last() {
 }
 
 # @pure
-# 역할: 계획을 지금 어떻게 할지 정한다 — 단계가 모두 끝이면 "닫기"(사람에게 묻지 않고 완료로), 끝과 확인 기다림만 있으면 "묻기 번호,번호"(확인만 남음 — 모아서 묻는다), 하나라도 시작 · 막힘 · 없음이거나 단계가 없으면 "그대로"(할 일이 남은 계획은 닫지 않는다)
+# 역할: 계획을 지금 어떻게 할지 정한다 — 단계가 모두 끝이면 "닫기"(사람에게 묻지 않고 완료로), 끝과 확인 기다림만 있으면 "확인 전 번호,번호"(만들기는 끝 — 완료로 보내고 볼 것은 따로 모은다), 끝 기록이 빠진 듯한 단계가 섞이면 "묻기 번호,번호"(모아서 묻는다), 하나라도 시작 · 막힘 · 없음이거나 단계가 없으면 "그대로"(할 일이 남은 계획은 닫지 않는다)
 # 종류: 판정/settle
 # 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 끝: y' → "닫기"
-# 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y\n- **d 진행** — 3단계 확인 기다림: z' → "묻기 2,3"
+# 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 확인 기다림: y\n- **d 진행** — 3단계 확인 기다림: z' → "확인 전 2,3"
 # 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x\n- **d 진행** — 2단계 시작: y' → "그대로"
 # 예: $'## Suggested path\n\n1. a\n2. b\n\n## 변경 이력\n\n- **d 진행** — 1단계 끝: x' → "그대로"
 # 예: $'## Suggested path\n\n1. a\n2. b\n3. c\n\n## 변경 이력\n\n- **d 진행** — 1단계 시작: x\n- **d 진행** — 3단계 끝: z' → "묻기 1,2"
 # 예: "# a" → "그대로"
 scv_plan_settle_verdict() {
-  local rows ask
+  local rows ask open=""
   rows="$(scv_plan_step_last "${1:-}")"
   [[ -n "$rows" ]] || { printf '그대로'; return 0; }
+  # 낱말째 견준다 — 맥 기본 bash 3.2 는 대괄호 속 한글을 바르게 견주지 못한다
+  case "$rows" in *$'\t'시작*|*$'\t'막힘*|*$'\t'없음*) open=yes ;; esac
   ask="$(scv_plan_ask_steps "$1")"
-  if [[ -n "$ask" ]]; then printf '묻기 %s' "$ask"; elif [[ "$rows" == *$'\t'시작* || "$rows" == *$'\t'막힘* || "$rows" == *$'\t'없음* ]]; then printf '그대로'; else printf '닫기'; fi
+  if [[ -n "$ask" && -z "$open" ]]; then printf '확인 전 %s' "$ask"; elif [[ -n "$ask" ]]; then printf '묻기 %s' "$ask"; elif [[ -n "$open" ]]; then printf '그대로'; else printf '닫기'; fi
 }
 
 # @pure
@@ -302,6 +304,56 @@ scv_plan_mark_settled() {
   local text="${1:-}" day="${2:-}" why="${3:-모든 단계가 끝나}" out
   out="$(scv_plan_fm_set "$text" status done; printf x)"; out="${out%x}"
   scv_plan_history_add "$out" "**$day 완료** — $why 완료로 넘김"
+}
+
+# @pure
+# 역할: 만들기가 끝나고 사람의 확인만 남은 계획을 완료로 넘긴다 — status 를 done 으로 바꾸고, 아직 안 본 단계 번호를 look 칸에 적고, 변경 이력에 사람이 확인하기 전임을 밝힌 "완료" 한 줄을 붙인다. 볼 것이 적힌 확인 기다림 줄은 그대로 둔다. 받는 값은 글 · 단계 번호들 · 날짜
+# 종류: 변환/settle
+# 예: $'---\nstatus: in_progress\n---\n# a' "2,3" "2026-12-22" → $'---\nstatus: done\nlook: 2,3\n---\n# a\n\n## 변경 이력\n\n- **2026-12-22 완료** — 만들기 끝 · 사람 확인 전(2,3단계)'
+scv_plan_mark_look() {
+  local text="${1:-}" steps="${2:-}" day="${3:-}"
+  text="$(scv_plan_fm_set "$text" status done; printf x)"; text="${text%x}"
+  text="$(scv_plan_fm_set "$text" look "$steps"; printf x)"; text="${text%x}"
+  scv_plan_history_add "$text" "**$day 완료** — 만들기 끝 · 사람 확인 전(${steps}단계)"
+}
+
+# @pure
+# 역할: 완료된 계획에서 사람이 아직 안 본 단계 번호(look 칸)를 낸다 — 완료가 아니거나 볼 것이 없으면 빈 값
+# 종류: 꺼내기/settle
+# 예: $'---\nstatus: done\nlook: 2,3\n---\n# a' → "2,3"
+# 예: $'---\nstatus: in_progress\nlook: 2,3\n---\n# a' → ""
+# 예: $'---\nstatus: done\n---\n# a' → ""
+scv_plan_look_steps() {
+  [[ "$(scv_plan_fm_get "${1:-}" status)" == done ]] || return 0
+  scv_plan_fm_get "$1" look
+}
+
+# @deterministic
+# 역할: 이 계획의 일을 맡은 에이전트가 아직 도는지 지휘 장부의 줄로 본다 — 돌면 "yes", 없으면 "no". 맡은 에이전트는 장부에서 지금 이 계획을 받은 것과, 계획에 기록을 적었고 아직 다른 계획을 받지 않은 것이다. 뒤에서 도는 일을 기다린다며 끝난 에이전트는 도는 것이고, 하루 넘게 소식이 없거나 사람이 손으로 적은 띄움 줄뿐이면 도는 것으로 보지 않는다. 받는 값: 계획 글 · 계획 이름 · 장부 줄 · 지금 시각(초)
+# 종류: 판정/settle
+# 예: "" P $'launch\t1\ts\tA\tP\t-\t일\t-\tauto' 9 → "yes"
+# 예: "" P $'launch\t1\ts\tA\tP\t-\t일\t-\tauto\nend\t3\ts\tA\tP\t-\tauto\t-\t고침' 9 → "no"
+# 예: "" P $'launch\t1\ts\tA\tP\t-\t일\t-\tauto\nend\t3\ts\tA\tP\t-\tauto\tsaid:wait\t기다림' 9 → "yes"
+# 예: "" P $'launch\t1\ts\tA\tP\t-\t일\t-\tauto' 99999 → "no"
+# 예: "" P $'launch\t1\ts\tA\tP\t-\t일\t-\t-' 9 → "no"
+# 예: "  - 에이전트: A" P $'launch\t1\ts\tA\ttemp-1\t-\t일\t-\tauto' 9 → "yes"
+# 예: "  - 에이전트: A" P $'launch\t1\ts\tA\tP\t-\t일\t-\tauto\nmade\t2\ts\tA\tQ\t-\t-\t-\t-' 9 → "no"
+# 예: "" P "" 9 → "no"
+scv_plan_busy() {
+  printf '%s\n\034\n%s\n' "${1:-}" "${3:-}" | LC_ALL=C awk -F'\t' -v slug="${2:-}" -v now="${4:-0}" '
+    $0 == "\034" { ledger = 1; next }
+    !ledger { if ($0 ~ /^  - 에이전트: [A-Za-z0-9_-]+$/) { sub(/^  - 에이전트: /, ""); wrote[$0] = 1 }; next }
+    $4 == "" || $4 == "-" { next }
+    { news[$4] = $2 }
+    $1 == "launch" || $1 == "made" { at[$4] = $5 }
+    $1 == "launch" { run[$4] = ($9 == "auto" || $9 == "session") }
+    $1 == "resume" { run[$4] = 1 }
+    $1 == "end" { run[$4] = ($8 == "said:wait") }
+    $1 == "close" { run[$4] = 0 }
+    END {
+      for (a in run) if (run[a] && ((now - news[a] <= 86400)) && (at[a] == slug || ((a in wrote) && at[a] ~ /^(-|temp-.*)?$/))) busy = 1
+      printf "%s", busy ? "yes" : "no"
+    }' 2>/dev/null
 }
 
 # @pure
@@ -388,15 +440,18 @@ scv_plan_auto_verdict() {
 }
 
 # @pure
-# 역할: 닫힌 계획에 할 일이 다시 생겼을 때 다시 연다 — 완료(done)를 스크립트가 만든 계획(origin: auto)이면 draft 로, 그 밖이면 in_progress 로 되돌린다. 다른 상태는 글을 그대로 낸다
+# 역할: 닫힌 계획에 할 일이 다시 생겼을 때 다시 연다 — 완료(done)를 단계가 아직 없는 자동 계획(origin: auto)이면 draft 로, 그 밖이면 in_progress 로 되돌리고, 안 본 단계(look) 칸을 지운다. 다른 상태는 글을 그대로 낸다
 # 종류: 변환/settle
 # 예: $'---\nstatus: done\n---\n# a' → $'---\nstatus: in_progress\n---\n# a'
 # 예: $'---\nstatus: done\norigin: auto\n---\n# a' → $'---\nstatus: draft\norigin: auto\n---\n# a'
+# 예: $'---\nstatus: done\norigin: auto\n---\n## Suggested path\n\n1. a' → $'---\nstatus: in_progress\norigin: auto\n---\n## Suggested path\n\n1. a'
+# 예: $'---\nstatus: done\nlook: 2\n---\n# a' → $'---\nstatus: in_progress\n---\n# a'
 # 예: $'---\nstatus: paused\n---\n# a' → $'---\nstatus: paused\n---\n# a'
 scv_plan_reopen() {
   local text="${1:-}" back=in_progress
   if [[ "$(scv_plan_fm_get "$text" status)" != done ]]; then printf '%s' "$text"; return 0; fi
-  [[ "$(scv_plan_fm_get "$text" origin)" != auto ]] || back=draft
+  [[ -z "$(scv_plan_auto_bare "$text")" ]] || back=draft
+  text="$(scv_plan_fm_drop "$text" look; printf x)"; text="${text%x}"
   scv_plan_fm_set "$text" status "$back"
 }
 

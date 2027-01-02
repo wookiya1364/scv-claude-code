@@ -668,6 +668,9 @@ reset; mkp2; step1 $P2 '[x]'; start; bash "$PL" settle scan >/dev/null; CH "질�
 line $P2 '**2026-12-25 완료** — 사람이 확인해 완료로 넘김'; CH "질문 둘" "답 둘"
 [[ "$(nsel $P2)" == 2 ]] && ok "T65 사람이 확인해 닫은 계획에는 적는다" || bad "T65b n=$(nsel $P2)"
 
+reset; mkp2; step1 $P2 '[ ]'; line $P2 '**2026-12-25 진행** — 1단계 확인 기다림: 색'; start; bash "$PL" settle scan >/dev/null; CH "질문 하나" "답 하나"
+[[ "$(sed -n 's/^look: //p' $P2)" == 1 && "$(nsel $P2)" == 0 && "$(held)" == 1 ]] && ok "T65 훑기가 사람 확인 전으로 완료한 계획에도 적지 않는다" || bad "T65c look=$(sed -n 's/^look: //p' $P2) n=$(nsel $P2) held=$(held)"
+
 # T66 — 길이가 같은 고침([ ] → [x]) · 손으로 바꾼 상태는 전처럼 다룬 것이고, 옛 판이 적어 둔 목록(칸 둘)이면 고친 시각으로만 가린다
 reset; mkp2; step1 $P2 '[ ]'; touch -t 202001010000 $P1 $P2; start; touch -t 202001010001 $IDF
 sed 's/^1\. \[ \]/1. [x]/' $P2 > "$WORK/x"; cp "$WORK/x" $P2; CH "질문 하나" "답 하나"; a="$(nsel $P2)$(nsel $P1)"

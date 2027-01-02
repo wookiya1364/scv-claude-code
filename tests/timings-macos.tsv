@@ -61,6 +61,7 @@ core/tests/test-model-prompting.sh	63
 core/tests/test-obsolete-mark.sh	0
 core/tests/test-pipe-arrange.sh	10
 core/tests/test-pipe-grep.sh	5
+core/tests/test-plan-ends-with-work.sh	30
 core/tests/test-plan-link.sh	3
 core/tests/test-plan-path-links.sh	1
 core/tests/test-plan-record-commits.sh	40
@@ -165,3 +166,4 @@ core/tests/test-plan-settle.sh	2
 core/tests/test-dash-dropped.sh	7
 core/tests/test-power.sh	32
 core/tests/test-turn-snapshot.sh	45
+core/tests/test-agent-files-not-mine.sh	8

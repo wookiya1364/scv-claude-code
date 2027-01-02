@@ -38,6 +38,11 @@ denied() { [[ "$1" == *'"permissionDecision":"deny"'* ]]; }
 # T2 — 선언 없는 새 함수(Edit · Write · 새 파일) 거절, 이유에 이름
 R="$(new_repo t2)"
 o1="$(gw "$R" '{"file_path":"src/m.js","old_string":"export function add","new_string":"function helper(x) { return x }\nexport function add"}')"
+# 부른 결과를 담은 값은 함수가 아니다(계획 20270102-auto-a345e4). 받는 값에 함수 꼴 · 모양이 든 함수는 계속 함수다
+js_val=$'    const weak = (state.list.find((e) => e.kind === "k")?.left ?? 0) > 0;\nexport const n: number = (rows.map((r) => r.n) as number[]).length\nlet one = (pick(a => a))\nconst two = (a?.b.some((x) => x))'
+js_fn=$'const a1 = (cb: (n: number) => void) => {\nconst a2 = (o: { f(x: number): void }) => o\nconst a3 = ({ x }, [y]) => x\nconst a4 = (x = 1) => x\nconst a5 = async (r: Row): Promise<void> => {}\nconst a6 = ((x) => x)\nconst a7 = (...all) => all'
+[[ -z "$(scv_pd_functions js "$js_val")" ]] && ok "값은 함수로 보지 않는다" || bad "값을 함수로 봤다: $(scv_pd_functions js "$js_val" | tr '\n' ' ')"
+[[ "$(scv_pd_functions js "$js_fn" | tr '\n' ' ')" == "a1 a2 a3 a4 a5 a6 a7" ]] && ok "함수는 그대로 함수로 본다" || bad "함수를 놓쳤다: $(scv_pd_functions js "$js_fn" | tr '\n' ' ')"
 o2="$(gw "$R" '{"file_path":"src/n.ts","content":"export const pick = (a: number) => a\n"}')"
 o3="$(gw "$R" '{"file_path":"src/s.py","content":"def run():\n    pass\n"}')"
 denied "$o1" && [[ "$o1" == *helper* ]] && denied "$o2" && [[ "$o2" == *pick* ]] && denied "$o3" \

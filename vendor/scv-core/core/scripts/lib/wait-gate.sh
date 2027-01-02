@@ -34,6 +34,24 @@ scv_wait_kind() {
 }
 
 # @pure
+# 역할: 잠자기로 기다린다고 본 호출을 다시 본다 — 본래 뒤에서 도는 도구 · 60초 안에 끊기는 호출 · 앞에서 잠드는 시간이 60초가 안 되는 명령이면 none, 아니면 받은 종류 그대로
+# 종류: 판정/gate
+# 예: sleep Monitor "Monitor" → "none"
+# 예: sleep Shell "Monitor" 58000 → "none"
+# 예: sleep Shell "Monitor" 300000 long → "sleep"
+# 예: sleep Shell "Monitor" "" short → "none"
+# 예: wait Monitor "Monitor" → "wait"
+# <종류> <도구 이름> <본래 뒤에서 도는 도구 이름들(빈칸으로 나눔)> [<도구의 시간 한도 ms> <shell-waits.py 의 답 short|long|빈 값>] → 종류.
+# 막을 참인 것만 다시 본다 — 그래서 새로 막는 호출은 생기지 않는다. 답이 비면(읽지 못함) 그대로 막는다.
+scv_wait_again() {
+  local kind="${1:-none}"
+  if [[ "$kind" != sleep ]]; then printf '%s' "$kind"; return 0; fi
+  if [[ -n "${2:-}" && " ${3:-} " == *" $2 "* ]] || [[ "${5:-}" == short ]]; then printf 'none'; return 0; fi
+  if [[ "${4:-}" =~ ^[0-9]{1,9}$ ]] && (( 10#$4 > 0 && 10#$4 < 60000 )); then printf 'none'; return 0; fi
+  printf 'sleep'
+}
+
+# @pure
 # 역할: 앞에서 오래 기다리는 호출을 거절할 때의 글을 만든다 — 종류가 none 이거나 모르는 값이면 빈 값
 # 종류: 조립/gate
 # 예: wait → "[SCV 뒤에서] 오래 도는 일을 앞에서 기다리는 호출이다(대기 값이 길다) — 사용자가 새 요청을 넣으면 하던 일이 끊긴다. 일은 뒤에서 돌리고(끝나면 알림이 온다), 지금 할 수 있는 다른 일을 하거나 턴을 끝내라. 결과는 알림이 온 뒤에 읽는다. 60초보다 짧은 확인은 된다. 끄기: 설정 SCV_BACKGROUND_FIRST=off."
