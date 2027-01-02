@@ -254,7 +254,11 @@ deny() {
 turn_photo() {
   ( cd "$PROJECT_ROOT" 2>/dev/null || exit 0
     [[ "$_scv_tc_cmd" != *plan-link.sh* ]] || printf '%s' "$_scv_tc_cmd" | bash "$_scv_tc_sh" receipt --session "$SESSION"
-    bash "$_scv_tc_sh" touch --session "$SESSION" --call "$(field '.tool_use_id')" --tool "$_scv_tc_tool" --kind "$_scv_tc_kind" \
+    # 에이전트 안의 부름이면 그 번호를, 셸 명령을 뒤로 보냈으면 그것도 넘긴다 — 본 세션의 턴 끝 검사가 누가 고쳤는지 가린다
+    _a=""; [[ "$PAYLOAD" != *'"agent_id"'* ]] || _a="$(field '.agent_id')"
+    _f="${SCV_BACKGROUND_FIELD:-run_in_background}"; _b=""
+    [[ "$_scv_tc_kind" != shell || "$PAYLOAD" != *"\"$_f\""* || ! "$_f" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || _b="$(field ".tool_input.$_f")"
+    bash "$_scv_tc_sh" touch --session "$SESSION" --call "$(field '.tool_use_id')" --tool "$_scv_tc_tool" --kind "$_scv_tc_kind" --agent "$_a" --background "$_b" \
       ${_scv_tc_paths[@]+"${_scv_tc_paths[@]}"}
   ) >/dev/null 2>&1 || true
 }
@@ -392,7 +396,17 @@ if [[ "$MODE" == "gate-any" ]]; then
      && [[ "${SCV_BACKGROUND_FIRST:-}" != off && -f "$_scv_mp_dir/lib/wait-gate.sh" ]] \
      && ! grep -qE '"SCV_BACKGROUND_FIRST"[[:space:]]*:[[:space:]]*"[Oo][Ff][Ff]"' "$SCV_ROOT/scv_settings.json" 2>/dev/null; then
     _scv_wwhy="$( source "$_scv_mp_dir/lib/wait-gate.sh" 2>/dev/null || exit 0
-      scv_wait_reason "$(scv_wait_kind "$(field ".tool_input.$_scv_wf")" "$(field ".tool_input.$_scv_bf")" "$(field '.tool_input.command')")" )"
+      _c="$(field '.tool_input.command')"
+      _k="$(scv_wait_kind "$(field ".tool_input.$_scv_wf")" "$(field ".tool_input.$_scv_bf")" "$_c")"
+      # That question reads the text only. Before refusing, look again: a tool that always runs in the background
+      # (SCV_BACKGROUND_TOOLS), a call whose own time limit (SCV_TIMEOUT_FIELD) ends it in under 60 seconds, and a
+      # command that surely sleeps less than 60 seconds in the foreground (shell-waits.py) are not long waits.
+      if [[ "$_k" == sleep ]]; then
+        _tf="${SCV_TIMEOUT_FIELD:-timeout}"; [[ "$_tf" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || _tf=timeout
+        _k="$(scv_wait_again "$_k" "$(field '.tool_name')" "${SCV_BACKGROUND_TOOLS-Monitor}" "$(field ".tool_input.$_tf")")"
+        [[ "$_k" != sleep ]] || _k="$(scv_wait_again "$_k" "" "" "" "$(printf '%s' "$_c" | python3 -I "$_scv_mp_dir/shell-waits.py" 60 2>/dev/null)")"
+      fi
+      scv_wait_reason "$_k" )"
     [[ -n "${_scv_wwhy//[[:space:]]/}" ]] && deny "$_scv_wwhy"
   fi
   _scv_skill="$(field '.tool_input.skill')"

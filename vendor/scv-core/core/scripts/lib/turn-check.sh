@@ -270,6 +270,42 @@ scv_tc_foreign_drop() {
   printf '%s\n\036\n%s\n\036\n%s\n\036\n%s\n' "${2:-}" "${3:-}" "${4:-}" "$1" | LC_ALL=C awk -v proj="${5:-}" "$_SCV_TC_AWK_FOREIGN" | awk "$_SCV_TC_AWK_JOIN"
 }
 
+_SCV_TC_AWK_AGENTS='$0 == "\036" { part = 1; next }
+    !part && ($4 == "" || $4 == "-") { next }
+    !part && ($1 == "launch" || $1 == "resume") { if (!($4 in run)) order[++n] = $4; run[$4] = 1; at[$4] = $2 + 0; next }
+    !part && ($1 == "end" || $1 == "close") { if ($4 in run) run[$4] = 0; next }
+    part && ($1 == "pass" || $1 == "clean" || $1 == "unknown" || $1 == "unmatched") { if (($3 in run) && $2 + 0 >= at[$3]) seen[$3] = 1 }
+    END { for (i = 1; i <= n; i++) print order[i] "\t" (run[order[i]] ? "run" : (order[i] in seen) ? "seen" : "owe") }'
+
+# @deterministic
+# 역할: 맡긴 에이전트마다 지금 도는지(run) · 끝났고 기록 대조를 받았는지(seen) · 대조 없이 끝났는지(owe) 가른다
+# 종류: 판정/turn
+# 예: $'launch\t100\ts\tA1\tp\t1' "" → $'A1\trun'
+# 예: $'launch\t100\ts\tA1\tp\t1\nend\t200\ts\tA1\tp' $'pass\t190\tA1\td' → $'A1\tseen'
+# 예: $'launch\t100\ts\tA1\tp\t1\nend\t200\ts\tA1\tp' $'back\t190\tA1\trecord' → $'A1\towe'
+# 예: $'launch\t100\ts\tA1\tp\t1\nend\t200\ts\tA1\tp\nresume\t300\ts\tA1\tp\nend\t400\ts\tA1\tp' $'pass\t190\tA1\td' → $'A1\towe'
+# 예: "" "" → ""
+# <지휘 장부 글> <기록 장부 글> → "에이전트<탭>run|seen|owe" 줄들(장부에 맡긴 줄이 있는 에이전트만). 대조는 그 에이전트가 마지막으로 일을 받은
+# 뒤의 것만 센다. 되돌림(back) · 확인 요청(ask)은 아직 끝난 대조가 아니다 — 그 뒤에 끊긴 에이전트의 파일은 본 세션이 챙긴다.
+scv_tc_agents_state() {
+  printf '%s\n\036\n%s\n' "${1:-}" "${2:-}" | LC_ALL=C awk -F'\t' "$_SCV_TC_AWK_AGENTS" | awk "$_SCV_TC_AWK_JOIN"
+}
+
+_SCV_TC_AWK_HELD='$0 == "\036" { part = 1; next }
+    !part { st[$1] = $2; next }
+    $2 != "" { kind = ($1 in st) ? st[$1] : "owe"; if (kind == want || (want == "covered" && kind != "owe")) print $2 }'
+
+# @deterministic
+# 역할: 에이전트가 고친 파일 가운데 고른 상태(run · seen · owe · covered)의 에이전트 것만 낸다 — covered 는 그 에이전트 쪽에서 기록을 요구받는 것(run 과 seen)
+# 종류: 고르기
+# 예: $'A1\trun\nA2\towe' $'A1\t/p/a\nA2\t/p/b' covered → "/p/a"
+# 예: $'A1\trun\nA2\towe' $'A1\t/p/a\nA2\t/p/b\nA3\t/p/c' owe → $'/p/b\n/p/c'
+# 예: "" "" covered → ""
+# <scv_tc_agents_state 의 줄들> <"에이전트<탭>경로…" 줄들> <고를 상태> → 경로들. 장부에 없는 에이전트는 기록을 요구받지 않으므로 owe 로 본다.
+scv_tc_held_files() {
+  printf '%s\n\036\n%s\n' "${1:-}" "${2:-}" | LC_ALL=C awk -F'\t' -v want="${3:-covered}" "$_SCV_TC_AWK_HELD" | awk "$_SCV_TC_AWK_JOIN"
+}
+
 # @pure
 # 역할: 계획 글에서 새로 생긴 줄들 중 구조 줄(이력 머리: 추가 · 보류 · 연결 · 재개 · 다시 하기 · 진행 · 예외)의 수를 센다
 # 종류: 세기
@@ -298,6 +334,22 @@ scv_tc_req_count() {
     [[ "$l" == *"(요청 $id)"* ]] && n=$((n + 1))
   done <<< "$lines"
   printf '%s' "$n"
+}
+
+# @pure
+# 역할: 작은 일(예외)로 적은 턴이 그 뒤 계획에도 기록했는지 본다 — 이번 턴에 새로 생긴 계획 줄에 예외 아닌 구조 줄과 그 요청 줄이 있으면 yes
+# 종류: 판정/turn
+# 예: $'- **2026-11-09 예외** — small: x\n  - 요청: y (요청 ab)' "ab" → "no"
+# 예: $'- **2026-11-09 예외** — small: x\n- **2026-11-09 진행** — 2단계: z\n  - 요청: y (요청 ab)\n  - 요청: y (요청 ab)' "ab" → "yes"
+# 예: $'- **2026-11-09 진행** — 2단계: z\n  - 요청: y (요청 cd)' "ab" → "no"
+# 예: "" "ab" → "no"
+# <새로 생긴 줄들> <이번 턴 요청 번호> → yes | no.
+# 예외 기록도 진행 중 계획의 이력에 구조 줄 하나와 요청 줄 하나를 남긴다 — 그 몫을 빼고도 남아야 계획에 적은 것이다.
+scv_tc_small_replanned() {
+  local lines="${1:-}" id="${2:-}" l ex=0 st rq re='^- \*\*[0-9]{4}-[0-9]{2}-[0-9]{2} 예외\*\* — '
+  while IFS= read -r l; do [[ "$l" =~ $re ]] && ex=$((ex + 1)); done <<< "$lines"
+  st="$(scv_tc_struct_count "$lines")"; rq="$(scv_tc_req_count "$lines" "$id")"
+  if (( st > ex && rq > ex )); then printf yes; else printf no; fi
 }
 
 # @pure

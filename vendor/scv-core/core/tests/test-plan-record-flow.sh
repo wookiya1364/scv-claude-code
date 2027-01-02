@@ -700,6 +700,14 @@ plink progress p-real --step 2 --state review --note "고침" --agent A1 >/dev/n
 eq "T27 끝을 적었으면 묻지 않는다" "" "$(rec stop-check --session s1 --agent A1 --last "다 고쳤습니다.")"
 R="$(steprepo t27b)"; rec snap --session s1 --agent A1
 eq "T27 못 했다고 말하며 끝나면 묻지 않는다" "" "$(rec stop-check --session s1 --agent A1 --last "도구가 없어 끝내지 못했습니다.")"
+# 아직 돌고 있다 · 할 일이 남았다 · 사람의 답을 기다린다고 적은 보고는 단계의 끝이 아니다(계획 20270102-auto-a345e4)
+n=0; for w in "앞의 둘을 넣었습니다. 나머지는 아직입니다." "끝 보고 아님. 앞의 것은 맞았고, 둘째를 견주는 중입니다." $'까닭을 찾았습니다.\n\n넷째 확인이 뒤에서 돌고 있습니다. 끝나면 넣고 보고를 드립니다.' \
+  $'확인이 끝났습니다.\n- **다음 행동**: 오후 10:19 알림이 오면 그림을 받아 넣습니다.\n\n커밋은 하지 않았습니다.' $'답은 그대로입니다.\n\n**다음 행동:** 시험에 한 줄을 넣어도 될지 알려 주세요.' $'묶음은 사본에서 계속 돌고 있습니다. 2단계는 아직 끝나지 않았습니다.'; do
+  [[ -z "$(rec stop-check --session s1 --agent A1 --last "$w")" ]] || { n=$((n + 1)); echo "  물음: $w" >&2; }
+done
+eq "T27 아직 안 끝났다고 적은 보고에는 묻지 않는다" 0 "$n"
+has "T27 다 마친 보고(서버를 켜 둠)에는 지금처럼 묻는다" "2단계에 끝이" "$(rec stop-check --session s1 --agent A1 --last $'다 고치고 확인했습니다.\n\n시험 서버는 계속 돌고 있습니다.')"
+R="$(steprepo t27c)"; rec snap --session s1 --agent A1
 n=0; for i in 1 2 3 4 5 6 7 8 9 10; do [[ -z "$(rec stop-check --session s1 --agent A1 --last "했습니다.")" ]] || n=$((n + 1)); done
 eq "T27 맡긴 말 하나에 3번까지만 묻는다" 3 "$n"
 tick; printf 'resume\t%s\ts1\tA1\tp-real\t2\tresumed\t-\t색도 바꿔라\n' "$SCV_NOW" >> "$R/scv/journal/.lead-ledger"

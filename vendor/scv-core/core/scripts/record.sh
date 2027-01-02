@@ -370,6 +370,18 @@ told_before() {
   LC_ALL=C awk -F'\t' 'NR == FNR { d[$1] = 1; next } $0 in d' <(printf '%s\n' "$snap") <(printf '%s\n' "$(scv_pr_canon "$old" "$ROOTS")")
 }
 
+# @effect corrected_names
+# 이유: 앞서 "남음" 이라고 되돌려 준 이름 가운데 그 뒤의 기록이 빼고 다시 적은 것을 낸다 — 안내대로 바로잡았는데 옛 기록 줄 때문에 또 막지 않으려고. 뒤에 그 이름을 다시 적었으면 내지 않는다. 기록 장부와 계획 글을 읽는다. 받는 값은 바뀐 파일들
+corrected_names() {
+  local at told rf
+  [[ -f "$RL" && ! -L "$RL" ]] || return 0
+  while IFS="$T" read -r at told; do
+    [[ "$at" =~ ^[0-9]+$ ]] || continue
+    rf="$(recorded_files "$((at + 1))")"; [[ "$rf" == *$'\n'* ]] || continue
+    scv_pr_corrected "$told" "$(scv_pr_unglob "$(scv_pr_canon "${rf#*$'\n'}" "$ROOTS")" "$1")"
+  done <<< "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$1 == "back" && $3 == a && $4 == "record" && $5 != "" && $5 != "-" { print $2 "\t" $5 }' "$RL")"
+}
+
 # @effect mark_seen
 # 이유: 바탕을 그대로 둔 채 말을 받은 때, 그때 이미 바뀌어 있던 파일 이름을 바탕 옆(<에이전트>.more)에 seen 줄로 적는다 — 사람이 그 사이 고쳐 둔 파일이 이 에이전트의 뒤 커밋에 함께 실려도 이 에이전트의 것으로 보지 않으려고. 스스로 고친 파일은 쓰기 기록이 따로 말해 준다
 mark_seen() {
@@ -511,7 +523,7 @@ running_here() {
 }
 
 # @effect tool_rows
-# 이유: 표준 입력의 에이전트 기록 줄(JSON)에서 도구 입력만 꺼내 S(파일 · 쓴 시각) · W(번호 · 시각 · 뒤에서 도는지 · 명령) · K(번호 · 시각) · R(번호 · 시각 · 커밋 번호) 줄로 낸다 — 지금 폴더의 자리를 읽어, 다른 폴더에서 시작한 명령 앞에 cd 를 붙인다. E 줄(이어 읽기의 끝 표시)은 그대로 넘긴다
+# 이유: 표준 입력의 에이전트 기록 줄(JSON)에서 도구 입력만 꺼내 S(파일 · 쓴 시각 · 새로 씀 W 또는 고침 E) · P(올린 화면 · 시각) · W(번호 · 시각 · 뒤에서 도는지 · 명령) · M(번호 · 시각 · 시작한 폴더와, 파일을 고쳤을 수 있는 줄만 \036 로 이은 것 — W 는 줄바꿈이 빈칸이라 어느 파일을 고쳤는지 가를 수 없다) · K(번호 · 시각) · R(번호 · 시각 · 커밋 번호) 줄로 낸다 — 지금 폴더의 자리를 읽어, 다른 폴더에서 시작한 명령 앞에 cd 를 붙인다. E 줄(이어 읽기의 끝 표시)은 그대로 넘긴다
 tool_rows() {
   jq -r --arg here "$PWD" --arg real "$(pwd -P)" '
     if .type == "scv-end" then "E\t\(.pos)\t\(.sig)\t\(.reset)\t\(.more)" else
@@ -521,10 +533,15 @@ tool_rows() {
     | (.message.content | if type == "array" then .[] else empty end)
     | if $k == "assistant" and .type == "tool_use" then
         if (.name | test("^(Edit|Write|MultiEdit|NotebookEdit)$")) then
-          "S\t" + ((.input.file_path // .input.notebook_path // "") | tostring | gsub("[\\n\\r\\t]"; " ")) + "\t\($t)"
+          "S\t" + ((.input.file_path // .input.notebook_path // "") | tostring | gsub("[\\n\\r\\t]"; " ")) + "\t\($t)\t" + (if .name == "Write" then "W" else "E" end)
+        elif (.name | test("__(publish_files|publish_version|edit_version)$")) or (.name == "Artifact" and (.input.file_path // "") != "" and ((.input.action // "publish") | test("^(publish|update|create)$"))) then
+          "P\t" + ((.input.file_path // (.input.files // [] | .[0].path?) // .input.title // "") | tostring | gsub("[\\n\\r\\t]"; " ")) + "\t\($t)"
         elif .name == "Bash" then
           ((.input.command // "") | tostring | gsub("[\\n\\r\\t]"; " ")) as $c
-          | (if $c | test("git( +-[cC] +[^ ]+| +-[^ ]+)* +commit( |$)") then "K\t\(.id // "")\t\($t)" else empty end),
+          | (if $c | test("(sed|perl) +-|tee |cat +>|(cp|mv) ") then
+               "M\t\(.id // "")\t\($t)\tcd \($d)" + ([(.input.command | split("\n"))[] | select(test("(^|[ ;&(])cd |(sed|perl) +-|tee |cat +>|(cp|mv) ")) | .[0:800]] | .[0:60] | map("\u001e" + gsub("[\r\t]"; " ")) | add // "")
+             else empty end),
+            (if $c | test("git( +-[cC] +[^ ]+| +-[^ ]+)* +commit( |$)") then "K\t\(.id // "")\t\($t)" else empty end),
             ("W\t\(.id // "")\t\($t)\t\(if .input.run_in_background == true then 1 else 0 end)\t" + (if $d == "" or $d == $here or $d == $real then "" else "cd \($d) ; " end)
                + ($c | sub("(plan-link|record)\\.sh[\"\u0027]? +(progress|append|receipt|snap|edit-first|stop-check|reattach|notice|shape)( .*)?$"; "")))
         else empty end
@@ -606,7 +623,7 @@ tool_chunks() {
   tool_all "${1:-}" | LC_ALL=C awk -F'\t' -v since="$((${2:-0} - 5))" '
     { old = ($3 + 0 != 0 && $3 + 0 < since + 0) }
     $1 == "S" && old { print "O\t" $2 "\t" $3; next }
-    $1 == "W" && old { next }
+    ($1 == "W" || $1 == "P" || $1 == "M") && old { next }
     { print }'
 }
 
@@ -766,7 +783,7 @@ plan_open() {
 }
 
 # @effect step_ask
-# 이유: 끝나도 되는 에이전트의 계획을 읽어, 맡은 단계의 끝이 적히지 않았으면 적으라는 글을 낸다 — 단계가 "시작"으로 남아 마친 일이 닫히지 않던 것을 막는다. 끝을 대신 적지 않는다. 물은 바로 다음 끝은 막지 않고(할 일이 남았을 수 있다), 맡긴 말 하나에 3번까지 묻는다. 멈췄다 · 못 했다고 말하거나 뒤에서 도는 일을 기다린다고 말하며 끝나면 묻지 않는다. 물었으면 성공(0)
+# 이유: 끝나도 되는 에이전트의 계획을 읽어, 맡은 단계의 끝이 적히지 않았으면 적으라는 글을 낸다 — 단계가 "시작"으로 남아 마친 일이 닫히지 않던 것을 막는다. 끝을 대신 적지 않는다. 물은 바로 다음 끝은 막지 않고(할 일이 남았을 수 있다), 맡긴 말 하나에 3번까지 묻는다. 멈췄다 · 못 했다 · 할 일이 남았다고 말하거나 뒤에서 도는 일 · 사람의 답을 기다린다고 말하며 끝나면 묻지 않는다. 물었으면 성공(0)
 step_ask() {
   local file="$PROMOTE/$PLAN/PLAN.md" text open_steps from count last
   case "$PLAN" in ""|-|temp-*) return 1 ;; esac
@@ -779,14 +796,78 @@ step_ask() {
   [[ -n "$open_steps" ]] || return 1
   from="$(scv_lead_given_at "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$4 == a' "$LEDGER")" "$AGENT")"
   IFS='|' read -r count last <<< "$(LC_ALL=C awk -F'\t' -v a="$AGENT" -v from="${from:-0}" '
-    $3 == a && ($2 + 0 >= from + 0) && ($1 == "step" || $1 == "stepped" || $1 == "shape-ask") { last = $1; if ($1 == "step") n++ } END { print n + 0 "|" last }' "$RL" 2>/dev/null)"
+    $3 == a && ($2 + 0 >= from + 0) && ($1 == "step" || $1 == "stepped" || $1 == "shape-ask" || $1 == "end-ask") { last = $1; if ($1 == "step") n++ } END { print n + 0 "|" last }' "$RL" 2>/dev/null)"
   # 계획을 다듬으라고 막 돌려보낸 뒤에도 이어서 묻지 않는다 — 그 글이 단계의 상태까지 적게 한다
-  if [[ "$last" == "step" || "$last" == "shape-ask" ]]; then rec_append stepped "$open_steps"; return 1; fi
+  if [[ "$last" == "step" || "$last" == "shape-ask" || "$last" == "end-ask" ]]; then rec_append stepped "$open_steps"; STEPPED=1; return 1; fi
   [[ "${count:-0}" -lt 3 ]] || return 1
-  # 뒤에서 도는 일을 기다린다고 말한 끝은 일의 끝이 아니다 — 깨어나 정말 끝날 때 묻는다
-  [[ "$(scv_lead_said_kind "$LAST")" != "said:wait" ]] || return 1
+  # 뒤에서 도는 일이나 사람의 답을 기다린다고, 또는 할 일이 남았다고 말한 끝은 단계의 끝이 아니다 — 깨어나 정말 끝날 때 묻는다
+  [[ -z "$(scv_lead_said_kind "$LAST")" && "$(scv_lead_said_open "$LAST")" != yes ]] || return 1
   rec_append step "$open_steps"
   scv_pr_step_text "$AGENT" "$PLAN" "$open_steps" "$SCRIPT_DIR/plan-link.sh" "$PWD"
+}
+
+# @effect finish_ask
+# 이유: 대조할 프로젝트 파일이 없는 끝에서, 이번 일에 만들거나 고친 것(사본 · 다른 저장소 · 올린 화면도)이 있는데 계획 기록이 하나도 없으면 한 번 묻는다 — 단계 번호를 받지 않은 에이전트에게는 아무것도 묻지 않아, 끝난 일의 셋 가운데 둘이 계획에 적히지 않던 것을 막는다. 임시 계획이면 먼저 맞는 계획으로 올린다(attach_if_temp). 아직 하는 중이라고 말하며 끝나면 묻지 않고 적어 두었다가(held), 정말 끝날 때 묻는다. 에이전트 기록 · 지휘 장부 · 기록 장부 · 계획 글을 읽는다. 물었으면 성공(0)
+finish_ask() {
+  local file from start asked last held made rows kind said text steps
+  STEPPED=""; ! step_ask || return 0
+  # 단계의 상태를 묻고 돌려보낸 바로 뒤의 끝이면 그대로 보낸다 — 한 일로 두 번 잇달아 붙잡지 않는다
+  [[ -z "$STEPPED" && -f "$LEDGER" && ! -L "$LEDGER" && ! -L "$RL" && -n "$PLAN" && "$PLAN" != - && "$PLAN" != */* ]] || return 1
+  file="$PROMOTE/$PLAN/PLAN.md"
+  if [[ "$PLAN" != temp-* ]]; then
+    [[ -f "$file" && ! -L "$file" ]] || return 1
+    text="$(<"$file")"
+    # 이미 완료된 계획에도 일을 더 시키면 기록이 남아야 한다. 저절로 만든 계획을 사람이 확인해 닫았을 때만 묻지 않는다(다시 쓰게 하지 않는다)
+    case "$(scv_plan_fm_get "$text" status)" in obsolete|archived|superseded) return 1 ;; esac
+    [[ "$(scv_plan_fm_get "$text" origin)" != auto || "$text" != *"사람이 확인해 완료로"* ]] || return 1
+  fi
+  said="$(scv_lead_told_result "$(scv_lead_end_note "$LAST")")"
+  [[ -n "$said" ]] || return 1
+  from="$(scv_lead_given_at "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$4 == a' "$LEDGER")" "$AGENT")"; from="${from:-0}"
+  # 이번 일의 시작 = 말을 받은 때. 그 뒤에 이미 끝난 적이 있으면(뒤의 일을 기다린 끝은 빼고) 그 끝부터다
+  start="$(LC_ALL=C awk -F'\t' -v a="$AGENT" -v t="$from" '$1 == "end" && $4 == a && $8 != "said:wait" && ($2 + 0 >= t + 0) { t = $2 } END { print t + 0 }' "$LEDGER")"
+  IFS='|' read -r asked last held <<< "$(LC_ALL=C awk -F'\t' -v a="$AGENT" -v from="$from" '
+    # 미뤄 둔 물음(held)은 말이 다시 가도 남는다 — 넷째 값이 그 일의 시작이다. 한 번 물으면 지워진다
+    $3 == a && $1 == "held" && $5 ~ /^[0-9]+$/ && !(($5) in seen) { seen[$5] = 1; h = h " " $5 }
+    $3 == a && $1 ~ /^(end-ask|step|shape-ask|held-off)$/ { h = ""; split("", seen) }
+    $3 == a && ($2 + 0 >= from + 0) { if ($1 == "end-ask") n++; if ($1 ~ /^(step|stepped|shape-ask|end-ask)$/) last = $1 } END { print n + 0 "|" last "|" h }' "$RL" 2>/dev/null)"
+  [[ "${asked:-0}" == 0 && "$last" != shape-ask ]] || return 1
+  # 미룬 뒤에 그 일을 적었으면 미룬 것을 버린다 — 남겨 두면 옛 기록이 새 일의 기록으로 세어져 새 일을 묻지 않는다
+  text="$(cat "$PROMOTE"/*/PLAN.md 2>/dev/null)"; steps="$held"; held=""
+  for last in $steps; do
+    [[ "$(scv_pr_recorded "$text" "$AGENT" "$last")" == yes ]] || { [[ -n "$held" && "$held" -le "$last" ]] || held="$last"; }
+  done
+  [[ -z "$steps" || -n "$held" ]] || rec_append held-off "$PLAN"
+  [[ -z "$held" || "$held" -ge "$start" ]] || start="$held"
+  if [[ "$(scv_pr_recorded "$text" "$AGENT" "$start")" == yes ]]; then return 1; fi
+  rows="$(tool_chunks "$TRANSCRIPT" "$start")"
+  made="$(scv_pr_made "$rows")"
+  [[ "$(scv_pr_small_covers "$made" "$rows")" != yes ]] || return 1
+  if [[ "$PLAN" == temp-* ]]; then
+    # 임시 폴더에 새로 쓴 글만 있으면 세거나 찾아보는 일일 수 있다 — 조사를 계획으로 만들지 않는다
+    made="$(LC_ALL=C awk '/^F\t/' <<<"$made")"
+    [[ -n "$made" ]] || return 1
+    attach_if_temp "$(cut -f2 <<<"$made")"
+    file="$PROMOTE/$PLAN/PLAN.md"
+    [[ "$PLAN" != temp-* && -f "$file" ]] || return 1
+  fi
+  kind="$(scv_lead_said_kind "$LAST")"
+  [[ -n "$kind" || "$(scv_lead_said_open "$LAST")$(scv_lead_said_mid "$LAST")" == nono ]] || kind="said:mid"
+  case "$(scv_pr_end_ask "$made" no "$kind" "${asked:-0}")" in
+    held) rec_append held "$PLAN" "$start"; return 1 ;;
+    ask) ;;
+    *) return 1 ;;
+  esac
+  rec_append end-ask "$PLAN"
+  text="$(<"$file")"
+  if [[ "$(scv_plan_fm_get "$text" origin)" == auto ]]; then
+    printf '%s\n' "[SCV 일의 끝] 이번 일에서 만들거나 고친 것($(head -n 3 <<<"$made" | cut -f2 | paste -sd ' ' -))이 계획에 적혀 있지 않다. 사실대로 적고 다시 끝낸다."
+    scv_pr_shape_text "$AGENT" "$PLAN" "$SCRIPT_DIR/record.sh" "$PWD"
+  else
+    steps="$(LC_ALL=C awk -F'\t' 'NR == FNR { if ($2 == "끝") d[$1] = 1; next } $1 != "" && !($1 in d) { print $1 "\t" $3 }' <(scv_plan_step_last "$text"; echo) <(scv_plan_steps "$text"; echo))"
+    [[ "$(scv_plan_fm_get "$text" status)" != done || -n "$(scv_plan_look_steps "$text")" ]] || steps=""
+    scv_pr_end_text "$AGENT" "$PLAN" "$steps" "$made" "$SCRIPT_DIR/plan-link.sh" "$PWD" "$([[ "$(scv_plan_append_gate "$text")" == pass ]] && echo yes)"
+  fi
 }
 
 # @effect shape_ask
@@ -797,7 +878,8 @@ shape_ask() {
   [[ -f "$file" && ! -L "$file" && ! -L "$RL" ]] || return 1
   text="$(<"$file")"
   [[ "$(scv_plan_fm_get "$text" origin)" == auto && "$text" != *"사람이 확인해 완료로"* ]] || return 1
-  case "$(scv_plan_fm_get "$text" status)" in draft|done) ;; *) return 1 ;; esac
+  # 단계를 적어 in_progress 가 된 자동 계획도 같다 — 단계 없이 in_progress 면 사람이 상태를 바꾼 것이라 두고 본다
+  case "$(scv_plan_fm_get "$text" status)" in draft|done) ;; in_progress) [[ -n "$(scv_plan_steps "$text")" ]] || return 1 ;; *) return 1 ;; esac
   [[ -n "$(scv_lead_told_result "$(scv_lead_end_note "$LAST")")" && "$(scv_lead_said_kind "$LAST")" != "said:wait" ]] || return 1
   [[ "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$3 == a { if ($1 == "run" || $1 == "more") n = 0; if ($1 ~ /^shape/) n = 1 } END { print n + 0 }' "$RL" 2>/dev/null)" == 0 ]] || return 1
   rec_append shape-ask "$PLAN"
@@ -828,6 +910,8 @@ shape_plan() {
     fi
     todo="$todo$num|$state|$words"$'\n'
   done <<< "$SHAPES"
+  # 제목 · 목표 · 단계가 갖춰졌으면 임시가 아니라 진짜 계획이다
+  if [[ "$(scv_plan_fm_get "$text" status)" == draft && -n "$(scv_plan_steps "$text")" ]]; then new="$(scv_plan_fm_set "$text" status in_progress; printf x)"; text="${new%x}"; fi
   [[ "$(cat "$file"; printf x)" == "${old}x" ]] || { echo "그 사이 계획이 바뀌었다 — 다시 부른다" >&2; return 1; }
   printf '%s' "$text" > "$file" 2>/dev/null || return 1
   last="$(scv_plan_step_last "$text")"
@@ -863,6 +947,22 @@ plans_naming() {
       } }' - "${list[@]}" 2>/dev/null
 }
 
+# @effect plan_heads
+# 이유: 계획 글들을 한 번에 읽어 "계획 탭 본문 앞부분(6000바이트까지, 변경 이력 앞까지, 한 줄로)" 줄로 낸다 — 받은 파일 이름 줄(plans_naming)에 나온 계획은 그 이름을 본문 뒤에, 이력에만 나온 이름은 셋째 칸에 붙인다. 계획마다 프로그램을 몇 개씩 띄우면 계획 160개에 2초가 넘게 걸려, 끝 대조가 제한 시간을 넘겼다
+plan_heads() {
+  local f; local -a list=()
+  for f in "$PROMOTE"/*/PLAN.md; do [[ ! -f "$f" ]] || list+=("$f"); done
+  [[ ${#list[@]} -gt 0 ]] || return 0
+  printf '%s\n' "$1" | LC_ALL=C awk -F'\t' '
+    function put(slug) { if (slug != "") print slug "\t" substr(text, 1, 6000) ((slug in body) || (slug in past) ? " " body[slug] "\t" past[slug] : "") }
+    FNR == 1 { file++; if (file != 1) { put(slug); k = split(FILENAME, p, "/"); slug = p[k - 1]; text = ""; shut = 0 } }
+    file == 1 { if ($3 == "body") body[$1] = body[$1] $2 " "; if ($3 == "past") past[$1] = past[$1] $2 " "; next }
+    shut { next }
+    /^## 변경 이력/ || length(text) >= 6000 { shut = 1; next }
+    { gsub(/\t/, " "); text = text $0 " " }
+    END { put(slug) }' - "${list[@]}" 2>/dev/null
+}
+
 # @effect move_receipts
 # 이유: 이 에이전트의 접수 줄을 한 계획(첫째 값)에서 떼어 다른 계획(둘째 값)으로 옮기고, 장부가 그 계획을 따르게 한다. 파일 이름 줄은 그대로 둔다(기록이 어느 계획에 있든 대조는 모든 계획을 읽는다)
 move_receipts() {
@@ -895,7 +995,7 @@ move_receipts() {
 }
 
 # @effect gather_own_plan
-# 이유: 첫 수정에서 자동 계획이 생긴 뒤 에이전트가 자기 계획을 만들었으면, 기록이 갈라지지 않게 접수 줄을 그 계획으로 옮기고 자동 계획은 옮긴 것으로 닫는다. 사람이 손본 자동 계획(상태가 draft 가 아님)은 닫지 않는다. PLAN 에 지금 계획이 있어야 한다
+# 이유: 첫 수정에서 자동 계획이 생긴 뒤 에이전트가 자기 계획을 만들었으면, 기록이 갈라지지 않게 접수 줄을 그 계획으로 옮기고 자동 계획은 옮긴 것으로 닫는다. 사람이 손본 자동 계획(상태가 draft 도, 이 에이전트가 단계를 적어 in_progress 가 된 것도 아님)은 닫지 않는다. PLAN 에 지금 계획이 있어야 한다
 gather_own_plan() {
   local f slug text
   case "$PLAN" in ""|temp-*|*-auto-"${AGENT:0:6}") return 0 ;; esac
@@ -904,7 +1004,12 @@ gather_own_plan() {
     [[ -f "$f" && ! -L "$f" ]] || continue
     slug="${f%/PLAN.md}"; slug="${slug##*/}"
     text="$(cat "$f"; printf x)"; text="${text%x}"
-    [[ "$(scv_plan_fm_get "$text" origin)" == auto && "$(scv_plan_fm_get "$text" status)" == draft ]] || continue
+    [[ "$(scv_plan_fm_get "$text" origin)" == auto ]] || continue
+    case "$(scv_plan_fm_get "$text" status)" in
+      draft) ;;
+      in_progress) LC_ALL=C awk -F'\t' -v a="$AGENT" -v p="$slug" '$1 == "shape" && $3 == a && $4 == p { hit = 1 } END { exit !hit }' "$RL" 2>/dev/null || continue ;;
+      *) continue ;;
+    esac
     grep -qxF -- "  - 에이전트: $AGENT" "$f" || continue
     move_receipts "$slug" "$PLAN"
     add_history "$slug" "**$(today) 옮김** — 에이전트가 스스로 만든 계획 $PLAN 으로 기록을 모았다"
@@ -939,17 +1044,7 @@ attach_if_temp() {
   said="$(agent_notes | head -n 6 | tr '\n' ' ')"
   # 낱말은 계획 글의 본문 앞부분에서만, 파일 이름은 전체에서 찾되 변경 이력에만 나온 것은 따로 넘긴다(셋째 칸)
   named="$(plans_naming "$files")"
-  cands=""
-  for f in "$PROMOTE"/*/PLAN.md; do
-    [[ -f "$f" ]] || continue
-    slug="${f%/PLAN.md}"; slug="${slug##*/}"
-    text="$(head -c 6000 "$f" 2>/dev/null | LC_ALL=C awk '/^## 변경 이력/ { exit } { print }' | LC_ALL=C tr '\n\t' '  ')"
-    if [[ $'\n'"$named" == *$'\n'"$slug$T"* ]]; then
-      text="$text $(LC_ALL=C awk -F'\t' -v s="$slug" '$1 == s && $3 == "body" { printf "%s ", $2 }' <<<"$named")"
-      text="$text$T$(LC_ALL=C awk -F'\t' -v s="$slug" '$1 == s && $3 == "past" { printf "%s ", $2 }' <<<"$named")"
-    fi
-    cands="$cands$slug$T$text"$'\n'
-  done
+  cands="$(plan_heads "$named")"
   # 할 일이 남지 않은 계획은 뺀다 — 단계를 읽는 일은 느리므로 점수가 높은 계획부터 보고, 할 일이 남은 계획의 점수가 정해지면 그 아래는 읽지 않는다
   text=""; top=""
   while IFS="$T" read -r n slug; do
@@ -978,7 +1073,7 @@ attach_if_temp() {
     add_history "$PLAN" "$(scv_pr_receipt "$day" "$AGENT" "$said")"
     n=$((n + 1))
   done <<< "$(agent_notes)"
-  notice_add "[SCV 기록] 에이전트 $AGENT 가 코드를 고쳐 임시 계획에서 계획 $PLAN 으로 갔다($how · 접수 줄 ${n}개 옮김). 잘못 붙었으면 말해 줘 — 옮긴다."
+  notice_add "[SCV 기록] 에이전트 $AGENT 가 결과물을 만들거나 고쳐 임시 계획에서 계획 $PLAN 으로 갔다($how · 접수 줄 ${n}개 옮김). 잘못 붙었으면 말해 줘 — 옮긴다."
 }
 
 # @effect check_in_time
@@ -999,8 +1094,10 @@ check_in_time() {
   exec 3<&-
   row="$(agent_row)"; [[ -n "$row" ]] || return 0
   rec_append unknown "시간 안에 못 견줌"
+  # 이번 일의 기록을 못 물었다 — 시작 시각과 함께 적어 두고, 이 에이전트가 다음에 끝날 때 그때부터의 일을 묻는다(finish_ask)
+  if [[ -n "$LAST" ]]; then rec_append held "${row%%$'\t'*}" "$(scv_lead_given_at "$(LC_ALL=C awk -F'\t' -v a="$AGENT" '$4 == a' "$LEDGER")" "$AGENT")"; fi
   [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "${row%%$'\t'*}" "-" "unknown" "" "${LIMIT}초 안에 못 견줌")" >> "$LEDGER" 2>/dev/null || true
-  notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일과 계획 기록을 ${LIMIT}초 안에 다 견주지 못해 확인 못 함으로 끝났다. 견줄 바탕은 그대로 두었다 — 그 에이전트에게 말을 보내면 다음에 끝날 때 이번 변경까지 다시 견준다."
+  notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일과 계획 기록을 ${LIMIT}초 안에 다 견주지 못해 확인 못 함으로 끝났다. 견줄 바탕은 그대로 두었다 — 그 에이전트에게 말을 보내면 다음에 끝날 때 이번 변경까지 다시 견주고, 계획 기록도 다시 묻는다. 더 시킬 일이 없으면 한 일이 계획(${row%%$'\t'*})에 적혔는지 보고, 빠졌으면 적는다(plan-link.sh progress)."
 }
 
 if [[ "$CMD" == "stop-check" ]]; then
@@ -1076,7 +1173,7 @@ case "$CMD" in
       if [[ -n "$changed" || ( -f "$JOURNAL/.lead-files" && ! -L "$JOURNAL/.lead-files" ) ]]; then CHANGED_MODE=tool; fi
     fi
     changed="$(LC_ALL=C awk -F'\t' '$1 != "" && $1 !~ /^scv\// && $1 !~ /\/scv\//' <<<"$changed")"
-    if [[ -z "$CHANGED_MODE" ]]; then step_ask && exit 0; rec_append unknown "바뀐 파일을 알 수 없음"; [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "$PLAN" "-" "unknown" "" "바뀐 파일을 알 수 없음")" >> "$LEDGER" 2>/dev/null || true; notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일을 알 수 없어 확인 못 함(git 도 쓰기 기록도 없음)."; exit 0; fi
+    if [[ -z "$CHANGED_MODE" ]]; then finish_ask && exit 0; rec_append unknown "바뀐 파일을 알 수 없음"; [[ -L "$LEDGER" ]] || printf '%s\n' "$(scv_lead_ledger_row unmatched "$(now)" "$SESSION" "$AGENT" "$PLAN" "-" "unknown" "" "바뀐 파일을 알 수 없음")" >> "$LEDGER" 2>/dev/null || true; notice_add "[SCV 기록] 에이전트 $AGENT: 바뀐 파일을 알 수 없어 확인 못 함(git 도 쓰기 기록도 없음)."; exit 0; fi
     allfiles="$(LC_ALL=C awk -F'\t' '$1 != "" && !s[$1]++ { print $1 }' <<<"$changed")"
     # 주인이 분명한 파일만 이 에이전트의 일이다 — 남의 것으로 분명한 파일은 빼고, 주인을 모르는 파일은 아무도 막지 않되 장부에 남겨 마지막 에이전트가 끝날 때 한 번 알린다.
     # 쓰기 기록이 없는 곳(git 없이 쓰기 기록으로 대조하는 경우)은 이미 이 에이전트가 쓴 파일뿐이다.
@@ -1099,7 +1196,7 @@ case "$CMD" in
     if [[ -z "$files" ]]; then
       [[ "${open:-0}" != 1 ]] || rec_append clean
       if [[ "$RED" == unknown ]]; then red_off "다시 견줘 보니 기록할 것이 남지 않음"; elif [[ -n "$OWED" ]]; then red_off "안 맞던 파일이 되돌려져 맞출 것이 없음"; fi
-      step_ask; exit 0
+      finish_ask; exit 0
     fi
     attach_if_temp "$files"
     digest="$(content_digest "$files" "$changed")"
@@ -1130,7 +1227,7 @@ case "$CMD" in
     extra=""
     if [[ "$CHANGED_MODE" == git ]]; then
       extra="$(scv_pr_diff "$allfiles" "$(judged_names "$named" "$allfiles" "$since")" | grep '^남음' || true)"
-      [[ -z "$extra" ]] || extra="$(scv_pr_diff "$allfiles"$'\n'"$(told_before)" "$(judged_names "$named" "$allfiles" "$since")" | grep '^남음' || true)"
+      [[ -z "$extra" ]] || extra="$(scv_pr_diff "$allfiles"$'\n'"$(told_before)"$'\n'"$(corrected_names "$allfiles")" "$(judged_names "$named" "$allfiles" "$since")" | grep '^남음' || true)"
     fi
     [[ "$adig" == "$digest" ]] || verdict_in=""
     nfiles="$(printf '%s\n' "$files" | grep -c .)"
@@ -1155,7 +1252,7 @@ case "$CMD" in
         shape_ask || step_ask
         ;;
       back-record)
-        rec_append back record
+        rec_append back record "$extra"
         scv_pr_reason back-record "$AGENT" "$PLAN" "$step" "$miss" "$extra" "$cmd" "" "${backs:-0}" "$CAP" "" "" "$PWD"
         ;;
       verify)

@@ -177,7 +177,9 @@ printf 'x\n' >> src/a.txt; start
 clear_log; pair "$(call Bash c1 A "$(sh_in 'make build')")"; eq "T5 훅 둘이 함께 돌아도 한 번만 찍는다" 1 "$(photos)"
 printf 'y\n' >> src/a.txt; printf 'n\n' > made.txt
 clear_log; pair "$(call Bash c2 A "$(sh_in 'make test')")"; eq "T5 다음 명령 앞에서 정산과 새 사진이 한 번이다" 1 "$(photos)"
-eq "T5 앞 명령이 바꾼 파일이 이 세션의 파일이다" "$R/made.txt $R/src/a.txt" "$(LC_ALL=C sort "$S/mine" | tr '\n' ' ' | sed 's/ $//')"
+# 맡긴 에이전트의 명령이 바꾼 파일은 본 세션 몫(mine)이 아니라 그 에이전트의 것(held)으로 적힌다(계획 20270102-auto-a345e4)
+eq "T5 앞 명령이 바꾼 파일이 그 에이전트의 파일이다" "A $R/made.txt A $R/src/a.txt" "$(LC_ALL=C sort "$S/held" | LC_ALL=C awk -F'\t' '{ printf "%s%s %s", (NR == 1 ? "" : " "), $1, $2 }')"
+eq "T5 본 세션의 파일로는 적히지 않는다" "" "$(cat "$S/mine" 2>/dev/null)"
 [[ "$(cat "$S"/pend.*)" == "$(want)" ]] && ok "T5 명령 앞의 사진이 맞다" || bad "T5 명령 앞의 사진이 다르다"
 clear_log; hook gate-any "$(call Read r1 A "$(jq -cn --arg f "$R/src/a.txt" '{file_path:$f}')")" >/dev/null; hook gate-any "$(call Read r2 A "$(jq -cn --arg f "$R/src/b.txt" '{file_path:$f}')")" >/dev/null
 eq "T5 읽기 도구 둘에는 정산 한 번뿐이다" 1 "$(photos)"

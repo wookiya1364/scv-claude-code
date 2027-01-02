@@ -116,7 +116,7 @@ lead_marks_file() {
 
 # @effect lead_now
 # 이유: 지금 시각(초)을 읽는다
-lead_now() { date +%s 2>/dev/null || printf '0'; }
+lead_now() { if [[ "${SCV_NOW:-}" =~ ^[0-9]+$ ]]; then printf '%s' "$SCV_NOW"; else date +%s 2>/dev/null || printf '0'; fi; }
 
 # @effect lead_mtime
 # 이유: 파일이 마지막으로 바뀐 시각(초)을 읽는다 — GNU 와 BSD 의 stat 둘 다 된다
@@ -295,6 +295,13 @@ lead_settle_auto() {
   done <<< "$(LC_ALL=C awk -F'\t' -v a="$1" '($1 == "launch" || $1 == "made") && $4 == a && $5 !~ /^temp-/ && !s[$5]++ { print $5 }' "$LEDGER" 2>/dev/null)"
 }
 
+# @effect settle_behind
+# 이유: 다 끝난 계획을 훅 뒤에서 닫는다 — 에이전트의 끝 줄이 적힌 바로 뒤가, 그 에이전트가 도는 동안 미뤄 둔 계획까지 닫을 수 있는 때다. 계획 폴더를 훑는 명령(plan-link.sh settle scan)을 떼어 놓고 기다리지 않는다. 훑기가 늦거나 실패해도 계획이 열린 채 남을 뿐, 다음 끝이나 세션을 열 때 다시 닫는다. 시험은 SCV_SETTLE_WAIT=1 로 끝을 기다린다
+settle_behind() {
+  { bash "$SCRIPT_DIR/plan-link.sh" settle scan </dev/null >/dev/null 2>&1 & }
+  [[ -z "${SCV_SETTLE_WAIT:-}" ]] || wait
+}
+
 # @effect lead_answer_time
 # 이유: 이 세션의 선택 창 답이 적힌 시각을 읽는다 — 답 파일이 없으면 아무것도 내지 않는다
 lead_answer_time() {
@@ -457,6 +464,7 @@ case "$CMD" in
     IFS=$'\t' read -r plan steps why <<< "$fact"
     lead_append "$(scv_lead_ledger_row end "$(lead_now)" "$SESSION" "$AGENT" "$plan" "$steps" "auto" "$(scv_lead_said_kind "$NOTE")" "$why")"
     lead_settle_auto "$AGENT"
+    settle_behind
     ;;
   fill-ends)
     # 매 턴 훅 · 턴 끝 훅 · 세션 시작 훅이 뒤에서 부른다(훅은 기다리지 않는다): 끝 훅이 호스트의 제한에 끊기면 끝 줄이 남지 않아 그 에이전트가
@@ -466,7 +474,7 @@ case "$CMD" in
     lead_on || exit 0
     [[ -n "$SESSION" && "$TRANSCRIPT" == */* ]] || exit 0
     command -v jq >/dev/null 2>&1 || exit 0
-    seen="$(lead_rows)"; raw="$(lead_my_rows_raw)"; rows="$(scv_lead_one_name "$raw")"
+    filled=""; seen="$(lead_rows)"; raw="$(lead_my_rows_raw)"; rows="$(scv_lead_one_name "$raw")"
     names="$(scv_lead_sessions "$raw" "$SESSION")"
     while IFS=$'\t' read -r tag who plan rest; do
       [[ "$tag" == "worker" && -n "$who" ]] || continue
@@ -487,10 +495,11 @@ case "$CMD" in
       # 그 사이 장부에 줄이 늘었으면(끝 줄이 적혔거나 새 말이 갔을 수 있다) 적지 않고 다음 부름에 맡긴다
       [[ "$(lead_rows)" == "$seen" ]] || break
       lead_append "$(scv_lead_ledger_row end "${left%%$'\n'*}" "$SESSION" "$who" "$plan" "$steps" "auto" "$(scv_lead_said_kind "${left#*$'\n'}")" "$why")"
-      seen="$(lead_rows)"
+      seen="$(lead_rows)"; filled=1
       lead_settle_auto "$who"
     done <<< "$(scv_lead_ledger_state "$rows")"
     lead_close_over "$names"
+    [[ -z "$filled" ]] || settle_behind
     ;;
   auto-message)
     # 훅(on-agent-message.sh)이 부른다: 본 세션이 이미 띄운 에이전트에게 말을 보냈다 — 다시 맡김 줄을 적는다. 장부에 띄움 줄이 없는
@@ -694,8 +703,12 @@ case "$CMD" in
     printf '%s\n' "$kind" >> "$mark" 2>/dev/null || exit 0
     at="$(lead_setting SCV_LEAD_STOP_AT)"; [[ "$at" =~ ^[0-9]+$ ]] || at=3
     out="$(scv_lead_stop_at "$(<"$mark")" "$at")"
-    # 멈췄다는 표시를 남기지 못하면 멈추지 않는다 — 같은 턴에 거듭 막지 않게.
-    [[ -n "$out" ]] && printf 'stopped\n' >> "$mark" 2>/dev/null && printf '%s\n' "$out"
+    [[ -n "$out" ]] || exit 0
+    # 한 번에 보낸 부름들의 훅은 동시에 돌아 서로의 stopped 를 못 본다 — 저마다 번호를 덧붙이고, 맨 먼저 적힌 하나만 멈춘다.
+    # 표시를 남기지 못하면 멈추지 않는다 — 같은 턴에 거듭 막지 않게.
+    printf 'claim %s\n' "$$" >> "$mark" 2>/dev/null || exit 0
+    [[ "$(grep -m 1 '^claim ' "$mark" 2>/dev/null)" == "claim $$" ]] || exit 0
+    printf 'stopped\n' >> "$mark" 2>/dev/null && printf '%s\n' "$out"
     ;;
   edited)
     # 쓰기 훅(guard.sh)이 부른다: 뒤에서 도는 에이전트가 파일을 고치려 한다. 매 턴 글이 "고치는 파일"로 보여, 같은 파일의 말이 오면 새로

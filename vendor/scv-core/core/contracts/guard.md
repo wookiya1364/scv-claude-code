@@ -317,12 +317,19 @@ see it only after the wait is over, so the call is refused before it runs.
 
 - In `gate-any` mode, a tool call is refused when its input carries a wait of 60 seconds or more (the field
   `wait_for_output_ms`), or when its shell command is not sent to the background (the field
-  `run_in_background`) and waits by sleeping — one sleep of 30 seconds or more, or a sleep inside an
-  `until` / `while` loop of any length. A command sent to the background is never refused.
+  `run_in_background`) and waits by sleeping. A command sent to the background is never refused.
+- The sleeping is asked in two steps. First a cheap question about the text: one sleep of 30 seconds or more,
+  or a sleep inside an `until` / `while` loop. Only when that says yes, `scripts/shell-waits.py` reads the
+  command in order and adds up the seconds it can sleep in the foreground. It is refused at 60 seconds or
+  more, and when the time is not known (a loop with no limit written in the command, no python). Parts sent
+  to the background with `&` and text only written to a file do not count (v0.140.0+; before it the first
+  question alone decided, and 57 of 77 refusals in one real project were waits under 60 seconds).
+- A call whose own time limit (the field `timeout`, `SCV_TIMEOUT_FIELD`) is under 60 seconds is not refused
+  for sleeping, nor is a tool that always runs in the background (`SCV_BACKGROUND_TOOLS`, names separated by
+  spaces; `Monitor` when not set).
 - The reason tells the model to run the work in the background and read the result when its notice comes.
   The decision and the text are pure functions: `lib/wait-gate.sh` (`scv_wait_kind`, `scv_wait_reason`).
 - A wrapper whose host names the two fields differently sets `SCV_WAIT_FIELD` and `SCV_BACKGROUND_FIELD`.
-  Core names no tool.
 - Off: the project setting or the environment value `SCV_BACKGROUND_FIRST=off`.
 
 ## Rule L — the lead session hands work over instead of doing it (v0.128.0+)

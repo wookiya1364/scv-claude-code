@@ -38,6 +38,51 @@ for x in '{"wait_for_output_ms":5000}' '{"command":"sleep 600 && make all","run_
 done
 [[ "$n" == 0 ]] && ok "T8 짧은 대기 · 뒤로 보낸 명령 · 보통 명령 · 잠자기 2초: 이 규칙의 거절 0건" || bad "T8 거절 $n건"
 
+# ---------- T8b · T8c — 앞에서 잠드는 시간으로 가린다 (계획 20270102-auto-a345e4) ----------
+if command -v python3 >/dev/null 2>&1; then
+  nl=$'\n'
+  PASS=(
+    "sleep 45; tail -4 run.log"
+    "sleep 59"
+    "cat > wait.sh <<'E'${nl}while pgrep -f job >/dev/null; do sleep 3; done${nl}E${nl}echo ok"
+    "(until [ -s a.txt ]; do sleep 5; done; bash next.sh) > a.log 2>&1 &${nl}cat b.txt"
+    "(node job.mjs > a.log 2>&1; echo end >> a.log) & sleep 50; cat a.log"
+    "n=0; until grep -q DONE a.log || [ \$n -ge 11 ]; do n=\$((n+1)); sleep 5; done; cat a.log"
+    "until grep -q DONE a.log; do [[ \$((SECONDS)) -gt 50 ]] && break; sleep 2; done"
+    "timeout 50 sh -c 'until grep -q DONE a.log; do sleep 2; done'"
+  )
+  KEEP=(
+    "sleep 60; cat a.log"
+    "sleep 1m; true; sleep 30"
+    "sleep 30; cat a.log; sleep 30"
+    "sleep 45 & sleep 30; wait"
+    "n=0; until grep -q DONE a.log || [ \$n -ge 110 ]; do n=\$((n+1)); sleep 5; done"
+    "n=0; until grep -q DONE a.log && [ \$n -ge 5 ]; do n=\$((n+1)); sleep 5; done"
+    "until grep -q DONE a.log || [ \$n -ge 5 ]; do n=\$((n+1)); sleep 5; done"
+    "n=0; until grep -q DONE a.log || [ \$n -ge 5 ]; do sleep 5; done"
+    "timeout 165 sh -c ' until grep -q DONE a.log; do sleep 2; done'"
+    "for i in 1 2 3; do sleep 30; done"
+    "f() { sleep 40; }; f; f"
+    "cat > wait.sh <<'E'${nl}while pgrep -f job >/dev/null; do sleep 3; done${nl}E${nl}bash wait.sh"
+    "bash <<'E'${nl}sleep 90${nl}E"
+    "cat <<'E' | bash${nl}sleep 90${nl}E"
+    "bash <(echo sleep 90)"
+    "xargs -n1 sleep <<< 90; sleep 30"
+    "sleep 90 & tail --pid=\$! -f /dev/null; sleep 30"
+    "x=\$(sleep 90); echo \$x"
+    "ssh box 'true; sleep 90'"
+  )
+  n=0; for c in "${PASS[@]}"; do r="$(gate "$P" "$(jq -cn --arg c "$c" '{command:$c}')")"; [[ "$(mine "$r")" == 0 ]] || { n=$((n+1)); echo "  막힘: $c" >&2; }; done
+  [[ "$n" == 0 ]] && ok "T8b 앞에서 60초 안에 끝나는 잠자기 ${#PASS[@]}가지: 거절 0건" || bad "T8b 거절 ${n}건"
+  n=0; for c in "${KEEP[@]}"; do r="$(gate "$P" "$(jq -cn --arg c "$c" '{command:$c}')")"; [[ "$(mine "$r")" == 1 ]] || { n=$((n+1)); echo "  풀림: $c" >&2; }; done
+  [[ "$n" == 0 ]] && ok "T8c 60초 이상이거나 끝을 모르는 잠자기 ${#KEEP[@]}가지: 모두 거절" || bad "T8c 풀림 ${n}건"
+fi
+LOOP='until grep -q DONE a.log; do sleep 2; done'
+m1="$( cd "$P" && jq -cn --arg c "$P" --arg s "$LOOP" '{session_id:"s1",cwd:$c,tool_name:"Monitor",tool_input:{command:$s,timeout_ms:900000}}' \
+  | SCV_GUARD_MODE=gate-any SCV_GUARD_SCRIPTS="$CORE/scripts" SCV_GUARD_STATE="$WORK/gs" bash "$GUARD" 2>/dev/null )"
+m2="$(gate "$P" "$(jq -cn --arg c "$LOOP" '{command:$c,timeout:58000}')")"; m3="$(gate "$P" "$(jq -cn --arg c "$LOOP" '{command:$c,timeout:300000}')")"
+[[ "$(mine "$m1")" == 0 && "$(mine "$m2")" == 0 && "$(mine "$m3")" == 1 ]] && ok "T8d 본래 뒤에서 도는 도구 · 60초 안에 끊기는 호출은 지나가고, 한도가 긴 호출은 거절" || bad "T8d $(mine "$m1") $(mine "$m2") $(mine "$m3")"
+
 # ---------- T9 — 끄는 설정 ----------
 Q="$(mkproj t9 '{"SCV_LANG":"korean","SCV_BACKGROUND_FIRST":"off"}')"
 d="$(gate "$Q" '{"wait_for_output_ms":200000}')"; e="$(gate "$Q" '{"command":"sleep 120 && tail -3 run.log"}')"

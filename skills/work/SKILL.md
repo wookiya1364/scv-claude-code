@@ -505,6 +505,17 @@ step at once and never ask the person mid-work. Review steps are settled once, a
 confirmed → `done`, something to fix → `doing` again. Only a step that needs no look from a person is `done`
 straight away.
 
+**The plan ends with the work.** The step records close the plan:
+
+- Every step `done` → the plan becomes `done` by itself. It is never archived by itself.
+- Only looks are left → the plan becomes `done` too, with `look: 2,3` (the steps nobody has looked at yet) in its
+  frontmatter and "만들기 끝 · 사람 확인 전" in its history. Say so as it is: made, not yet looked at. All such plans
+  are asked about together (the list shown when a session opens; `plan-link.sh settle scan` prints it).
+  Confirmed → `plan-link.sh settle accept <plan>`. Something to fix → `progress … --state doing`; the plan opens again.
+- An agent that works on the plan is still running → nothing closes (`SETTLE_LATER`). It closes when that agent ends.
+- An agent that made or changed something and wrote no record of it is asked once, at its end, to write one
+  line — also when the work was outside the project (a copy, another repo, a published page). A temporary plan becomes a real one then.
+
 **Long work runs in the background (0.104.0+).** A test suite, a build, a wait for a remote check, a measurement
 run: start it so that its end is announced to you (a background command, a background agent), say so in one
 line, and go on with other work or end the turn — never sit in a foreground wait (a long wait value on a tool, a

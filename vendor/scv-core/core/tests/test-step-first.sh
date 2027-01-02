@@ -103,6 +103,20 @@ printf '%s' "bash $PL progress d-old --step 1 --note '이어감'" | bash "$TC" r
 v="$(verdict)"; git reset -q --hard HEAD~1
 [[ "$v" == pass ]] && ok "S6b 턴 전부터 있던 계획 → 막지 않음" || bad "S6b $v"
 
+# S6c — 시작하지 않은(planned) 계획은 멈출 일이 없다: "그 계획 다음에 만든다"고 차례만 적은 새 계획은 막지 않는다 (계획 20270102-auto-a345e4)
+reset; new_plan e-next '아직 시작하지 않은 계획이다.'; git add -A && git commit -qm e-next
+start; bash "$TC" step --session s1 --tool tool_step
+new_plan f-after '앞 계획 e-next 다음에 만든다.'
+W src/a.ts; printf 'x\n' >> src/a.ts; bash "$PL" progress f-after --step 1 --note '시작' >/dev/null 2>&1
+v="$(verdict)"; sed -i.bak 's/^status: planned/status: in_progress/' scv/promote/e-next/PLAN.md; rm -f scv/promote/e-next/PLAN.md.bak; v2="$(verdict)"; git reset -q --hard HEAD~1
+[[ "$v" == pass && "$v2" == block ]] && ok "S6c 시작 안 한 계획의 이름을 적음 → pass, 진행 중이면 그대로 block" || bad "S6c $v $v2"
+
+# S6d — 단계 도구는 진행 중 계획만 받는다: 이 턴의 기록이 모두 이미 끝난(done) 계획에 있으면 단계 보고를 시키지 않는다
+reset; new_plan g-done '끝난 일이다.'; sed -i.bak 's/^status: planned/status: in_progress/' scv/promote/g-done/PLAN.md; rm -f scv/promote/g-done/PLAN.md.bak; git add -A && git commit -qm g-done
+start; W src/a.ts; printf 'x\n' >> src/a.ts; bash "$PL" progress g-done --step 1 --note '한 일' >/dev/null 2>&1
+o="$(bash "$TC" end --session s1)"; sed -i.bak 's/^status: in_progress/status: done/' scv/promote/g-done/PLAN.md; rm -f scv/promote/g-done/PLAN.md.bak; v="$(verdict)"; git reset -q --hard HEAD~1
+[[ "$o" == *"TURN_PLAN: block"*"[SCV 단계 보고]"* && "$v" == pass ]] && ok "S6d 진행 중 계획에 적은 턴은 단계 보고를 시키고, 끝난 계획에만 적은 턴은 시키지 않음" || bad "S6d [$o] $v"
+
 echo "── S7 도구 앞 훅"
 reset; start
 IN="$(jq -cn --arg p "$R/src/a.ts" --arg c "$R" '{tool_name:"Edit",session_id:"s1",cwd:$c,transcript_path:"",tool_input:{file_path:$p,old_string:"a",new_string:"b"}}')"

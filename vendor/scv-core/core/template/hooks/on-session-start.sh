@@ -188,9 +188,11 @@ elif [[ -f "$_scv_recap" ]]; then
   _scv_recap_txt="$(SCV_DIR=scv bash "$_scv_recap" 2>/dev/null || true)"
 fi
 # 계획 마무리(0.132.0+): 쌓인 계획도 세션을 열 때 같은 길로 정리한다 — 단계가 모두 끝난 계획은 묻지 않고 완료로, 확인 기다림만 남은 계획은
-# 이 글이 모아서 묻게 한다. 이 훅은 읽기만 한다 — 닫는 것은 글이 알리는 명령 한 번이다. 사람을 붙잡지 않는 자리다 — 일하는 중간이나 턴 끝이 아니다.
+# 이 글이 모아서 묻게 한다. 글을 먼저 만든 뒤 닫기는 뒤에서 돌리고 기다리지 않는다(세션이 열리는 시간을 늘리지 않는다). 사람을 붙잡지 않는 자리다 — 일하는 중간이나 턴 끝이 아니다.
 if [[ -f "$CORE_HOME/scripts/plan-link.sh" && -d scv/promote ]]; then
   _scv_settle="$(SCV_DIR=scv bash "$CORE_HOME/scripts/plan-link.sh" settle note 2>/dev/null || true)"
+  { SCV_DIR=scv bash "$CORE_HOME/scripts/plan-link.sh" settle scan </dev/null >/dev/null 2>&1 & }
+  [[ -z "${SCV_SETTLE_WAIT:-}" ]] || wait
   [[ -z "$_scv_settle" ]] || _scv_recap_txt="${_scv_recap_txt:+$_scv_recap_txt$'\n\n'}$_scv_settle"
 fi
 

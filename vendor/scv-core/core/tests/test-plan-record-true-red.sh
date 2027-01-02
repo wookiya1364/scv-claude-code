@@ -90,6 +90,20 @@ unset SCV_RECORD_MAX_FILES
 # ================= R4 · 안 바꾼 파일을 적은 것은 계속 잡는다. 앞 일의 파일을 다시 적은 것은 아니다 =================
 setup extra; t_edit "$R/src/a.js"; note "src/a.js, src/keep.js"
 has "R4 진짜: 고친 적 없는 파일을 적으면 잡는다" "남음: src/keep.js" "$(chk)"
+# 안내대로 바로잡은 기록은 옛 줄 때문에 또 막히지 않는다(계획 20270102-auto-a345e4)
+has "R4b 갈 길을 말한다" "그 이름을 빼고 한 줄을 새로 적는다" "$(chk)"
+setup fixed; t_edit "$R/src/a.js"; note "src/a.js, src/keep.js, src/b.js"
+has "R4b 안 바뀐 둘을 적으면 막는다" "남음: src/keep.js, src/b.js" "$(chk)"
+tick; note "src/a.js, src/b.js"; o="$(chk)"; hasnt "R4b 뺀 이름은 더 묻지 않는다" "keep.js" "$o"; has "R4b 빼지 않은 이름은 계속 막는다" "남음: src/b.js" "$o"
+setup fixed2; t_edit "$R/src/a.js"; note "src/a.js, src/keep.js"; chk >/dev/null
+has "R4b 바로잡지 않고 다시 끝내면 계속 막는다" "남음: src/keep.js" "$(chk)"
+tick; note src/a.js; has "R4b 바로잡으면 확인으로 간다" "읽을 파일: src/a.js" "$(chk)"
+wake; t_edit "$R/src/b.js"; note src/b.js; hasnt "R4b 다음 일에서도 다시 나오지 않는다" "남음" "$(chk)"
+note "src/b.js, src/keep.js"; has "R4b 바로잡은 뒤 또 잘못 적으면 다시 막는다" "남음: src/keep.js" "$(chk)"
+# 폴더 이름은 끝의 / 가 없어도 그 아래에 바뀐 파일이 있으면 폴더로 본다. 바뀐 파일이 없는 폴더는 계속 막는다
+setup dir; mkdir -p "$R/art/new"; t_edit "$R/art/new/one.js"; t_edit "$R/art/new/two.js"; note "art/new"
+o="$(chk)"; hasnt "R4c / 없는 폴더 이름은 남음이 아니다" "남음" "$o"; has "R4c 그 아래 파일을 적은 것으로 본다" "읽을 파일: art/new/one.js art/new/two.js" "$o"
+note "art/new, src"; has "R4c 바뀐 것이 없는 폴더는 계속 막는다" "남음: src" "$(chk)"
 setup again; t_edit "$R/src/a.js"; note src/a.js; finish >/dev/null
 wake; t_edit "$R/src/b.js"; note "src/a.js, src/b.js"
 o="$(chk)"; hasnt "R4 틀린 경보: 앞에서 고친 파일을 함께 적어도 남음이 아니다" "남음" "$o"
